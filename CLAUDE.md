@@ -90,7 +90,10 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   „ausgeliefert“ innerhalb der Frist der Box gesichert ist, sonst 200
   `type=NONE` mit `keys_version` – höchstens einmal, auch wenn das Sichern
   erst nach der Frist landet; ein Poll ohne Neues sichert nichts;
-  `api/ack.php` antwortet immer `OK`), die Verlaufs-Ereignisse (Kategorie, nur Admin,
+  `api/ack.php` antwortet immer `OK`; ein `late_ack` sichert nichts Festes,
+  `State.Ack` liefert den Eintrag mit, er geht nur über den flüchtigen
+  Verlauf; Journal-Zeilen zu gescheitertem Sichern höchstens einmal pro
+  Minute und Art über `Core.WarnRarely`), die Verlaufs-Ereignisse (Kategorie, nur Admin,
   freigegebene Felder) in `internal/logview/events.go` (wie
   `log_event_types()`; ein neues Ereignis braucht dort eine Zeile, in
   `internal/model` seinen Namen samt Eintrag in `AllEvents` und in
