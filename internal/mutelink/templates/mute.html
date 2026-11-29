@@ -1,0 +1,9 @@
+{{/*
+Seite des Kurzbefehl-Links für Browser (PHP: mute_page in
+nas_dashboard/api/mute.php) – eine Zeile ohne Zeilenumbruch, Byte für Byte
+wie PHP (TestPageEqualsPHP). Rahmen und Stylesheet der Anmeldeseite, keine
+Inline-Styles (CSP), weder Token noch Bark-Key. .: pageData – Tone = ok,
+warn oder crit (Farbe der Lampe), Headline, Detail; die Adressen mit ?v=.
+*/ -}}
+<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#000000"><meta name="color-scheme" content="dark light"><title>Alarm-Wächter – Arbeitsmodus</title><link rel="icon" href="{{.Favicon}}" type="image/svg+xml"><script src="{{.ThemeBoot}}"></script><link rel="stylesheet" href="{{.CSS}}"></head><body><main class="login"><section class="login-card mute-card"><h1 class="mute-state mute-state-{{.Tone}}"><span class="lamp lamp-{{.Tone}}" aria-hidden="true"></span><span>{{.Headline}}</span></h1><p class="mute-detail">{{.Detail}}</p></section><p class="login-foot">Alarm-Wächter, Arbeitsmodus. Diese Seite kannst du schließen.</p></main></body></html>
+{{- /* ohne Zeilenumbruch am Ende, wie PHP */ -}}

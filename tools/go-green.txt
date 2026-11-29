@@ -9,3 +9,5 @@ tests/backend/go-box.test.mjs
 tests/backend/go-storage.test.mjs
 tests/backend/box-poll-ack.test.mjs
 tests/backend/box-keys.test.mjs
+tests/backend/mute-link.test.mjs
+tests/backend/dashboard-keys.test.mjs

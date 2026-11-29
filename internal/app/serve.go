@@ -20,6 +20,7 @@ import (
 	"fwalarm/internal/control"
 	"fwalarm/internal/core"
 	"fwalarm/internal/dashapi"
+	"fwalarm/internal/mutelink"
 	"fwalarm/internal/notify"
 	"fwalarm/internal/store"
 	"fwalarm/internal/web"
@@ -279,6 +280,7 @@ func routes(c *core.Core, rt *web.Router) {
 	rt.Handle("/api/status.php", web.SecurityHeaders(c, box.StatusHandler(c)))
 	rt.Handle("/api/poll.php", web.SecurityHeaders(c, box.PollHandler(c)))
 	rt.Handle("/api/ack.php", web.SecurityHeaders(c, box.AckHandler(c)))
+	rt.Handle("/api/mute.php", web.SecurityHeaders(c, mutelink.Handler(c)))
 }
 
 // errStopping: reload oder flush, während der Server schon schließt.

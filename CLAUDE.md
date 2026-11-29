@@ -65,7 +65,7 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   `cmd/fw-alarm/` verteilt nur auf die Unterbefehle (einzige Stelle mit
   `os.Exit`), alles andere liegt in `internal/` (`clock`, `bg`, `textde`,
   `config`, `model`, `store`, `bark`, `core`, `notify`, `logview`, `mutes`,
-  `web`, `box`, `dashapi`, `control`, `app`, weitere folgen laut Plan). Die Zugangsregeln aller
+  `web`, `box`, `mutelink` (Kurzbefehl-Link), `dashapi`, `control`, `app`, weitere folgen laut Plan). Die Zugangsregeln aller
   Dashboard-Aktionen stehen als EINE Tabelle in `internal/dashapi/actions.go`
   (wie `DASHBOARD_ACTIONS`), die Arten der Meldungen an den Admin samt
   Möglichkeiten in `internal/notify/types.go` (wie `admin_notify_types()`/

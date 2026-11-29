@@ -3,7 +3,7 @@
 // die dort nur unter PHP gelten. Nur Go.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { BACKEND_KIND, box, session, startBackend } from './harness.mjs';
+import { BACKEND_KIND, box, request, session, startBackend } from './harness.mjs';
 
 describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
   let backend;
@@ -94,4 +94,89 @@ describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
       assert.equal(delivered.length, 1);
     });
   });
+
+  describe('mute-link.test.mjs', () => {
+    const ANNA_KEY = 'annakey00001';
+    const STORAGE = 'ok=0\nerror=speichern fehlgeschlagen\n';
+    // So meldet sich ein Browser, der eine Seite öffnet.
+    const BROWSER = { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' };
+    let anna;
+    beforeEach(async () => { anna = await admin.addKey('Anna', ANNA_KEY); });
+    const muteUrl = (query) => `${backend.base}/api/mute.php?${new URLSearchParams(query)}`;
+    const link = (state, token = anna.mute_token) => muteUrl({ t: token, state });
+    const call = (state, headers = {}) => request(link(state), { headers });
+    // Eine Seite für Menschen ohne Token und Bark-Key.
+    function assertStoragePage(r) {
+      assert.equal(r.status, 500);
+      assert.match(r.headers.get('content-type'), /^text\/html/);
+      assert.match(r.headers.get('cache-control'), /no-store/);
+      assert.match(r.text, /^<!doctype html>/i);
+      assert.match(r.text, /Nicht gespeichert/);
+      assert.equal(r.text.includes(anna.mute_token), false);
+      assert.equal(r.text.includes(ANNA_KEY), false);
+    }
+    // Wäre etwas gezählt worden, käme unter den nächsten 20 Fehlversuchen
+    // schon ein 429.
+    async function nothingCounted() {
+      assert.equal(await backend.state.muteFailures(), 0);
+      for (let i = 0; i < 20; i++) {
+        assert.equal((await request(link('on', 'gibtesnicht12'))).status, 404, `Fehlversuch ${i + 1}`);
+      }
+      assert.equal((await request(link('on', 'gibtesnicht12'))).status, 429);
+    }
+
+    // Scheitert das Sichern, antwortet der Link wie PHP mute_storage_failed
+    // (500, als Text und als Seite) - und keiner dieser Aufrufe zählt als
+    // Fehlversuch, auch nicht in der Bremse, die nicht auf die Platte wartet.
+    // (Hängt das Sichern statt zu scheitern: TestLinkDeadline in Go.)
+    it('Kurzbefehl-Link ohne Speichern: 500, nichts gezählt', async () => {
+      await backend.storage.fail('durable');
+      try {
+        // Immer "stumm": "laut" stimmt bei Anna schon und braucht kein Sichern.
+        for (let i = 0; i < 5; i++) {
+          const r = await call('on');
+          assert.equal(r.status, 500);
+          assert.equal(r.text, STORAGE);
+          assert.match(r.headers.get('cache-control'), /no-store/);
+        }
+        assertStoragePage(await call('on', BROWSER));
+        assert.equal(await backend.state.muteFailures(), 0);
+      } finally {
+        await backend.storage.repair('durable');
+      }
+      assert.equal((await admin.keys()).keys.find((k) => k.id === anna.id).muted, false);
+      await nothingCounted();
+      assert.equal((await call('on')).text, 'ok=1\nmuted=1\n', 'danach schaltet derselbe Link');
+    });
+
+    // Gegenstück zu "Liste samt Sicherung unlesbar: 500 'speichern
+    // fehlgeschlagen' - und kein Fehlversuch" (php-storage): In Go heißt das
+    // Notbetrieb (state.json und state.prev.json unlesbar). Statt die Dateien
+    // zu löschen (in Go ein Neuanfang ohne Annas Token) kommt danach der
+    // gesicherte Stand zurück - die Fehlversuche zählen dann wie in PHP.
+    it('Notbetrieb: 500 "speichern fehlgeschlagen" - und kein Fehlversuch', async () => {
+      await backend.stopServer();
+      const saved = { state: backend.files.text('state.json'), prev: backend.files.text('state.prev.json') };
+      backend.files.corrupt('state.json');
+      if (saved.prev !== null) backend.files.corrupt('state.prev.json');
+      await backend.startServer({ expectUnhealthy: true });
+      assert.equal((await backend.health()).state, 'emergency', 'Notbetrieb');
+      for (let i = 0; i < 5; i++) {
+        const r = await call(i % 2 ? 'off' : 'on');
+        assert.equal(r.status, 500);
+        assert.equal(r.text, STORAGE);
+        assert.match(r.headers.get('cache-control'), /no-store/);
+      }
+      assertStoragePage(await call('on', BROWSER));
+      assert.equal(await backend.state.muteFailures(), 0);
+
+      await backend.stopServer();
+      backend.files.write('state.json', saved.state);
+      if (saved.prev !== null) backend.files.write('state.prev.json', saved.prev);
+      await backend.startServer();
+      await nothingCounted();
+      assert.equal((await call('on')).text, 'ok=1\nmuted=1\n', 'mit lesbarer Liste schaltet der Link wieder');
+    });
+  });
+
 });
