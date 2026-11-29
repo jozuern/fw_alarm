@@ -160,7 +160,8 @@ func TestFormDecodesLikePHP(t *testing.T) {
 
 // Namen mit "[" ergäben in PHP eine Liste (oder einen umgebauten Namen) –
 // solche Felder gibt es nicht, auch nicht verschlüsselt (%5B). Ein Name
-// nur mit "]" bleibt wie in PHP ein gewöhnliches Feld.
+// nur mit "]" bleibt wie in PHP ein gewöhnliches Feld. Dass es eine Liste
+// gab, sagt IsList.
 func TestFormSkipsBrackets(t *testing.T) {
 	body := "token[]=a&token[x]=b&a%5B%5D=c&[x]=d&b[=e&ok=1&c]=2"
 	mpType, mpBody := multipartBody(t, "token[]", "a", "token[x]", "b", "b[", "e", "ok", "1", "c]", "2")
@@ -175,6 +176,11 @@ func TestFormSkipsBrackets(t *testing.T) {
 			}
 			if f.Has("token") || f.Has("token[]") || f.Has("a") {
 				t.Error("ein Name mit Klammern ist als Feld lesbar")
+			}
+			// Gemerkt wird nur, was PHP zur Liste machte: Name vor "[" und ein "]" dahinter.
+			if !f.IsList("token") || f.IsList("b") || f.IsList("ok") || f.IsList("") || f.IsList("c") {
+				t.Errorf("IsList: token=%v b=%v ok=%v leer=%v c=%v",
+					f.IsList("token"), f.IsList("b"), f.IsList("ok"), f.IsList(""), f.IsList("c"))
 			}
 		})
 	}

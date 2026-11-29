@@ -42,8 +42,10 @@ const (
 	requestTimeout = 10 * time.Second
 	roundPause     = 500 * time.Millisecond
 
-	// guardErr ist das Ergebnis eines Jobs, den die Probe-Sperre nicht hinauslässt.
-	guardErr = "Probe-Sperre: nicht gesendet"
+	// GuardErr ist das Ergebnis (Err) eines Jobs, den die Probe-Sperre nicht
+	// hinauslässt – ein fester Text: Alarm, Entwarnung und Test-Push zeigen
+	// ihn so beim Empfänger und erkennen daran, dass die Sperre zurückhielt.
+	GuardErr = "Probe-Sperre: nicht gesendet"
 
 	errNoConfig  = "Konfiguration fehlt"
 	errNoHost    = "Bark-Host fehlt"
@@ -152,7 +154,7 @@ func (c *Client) PostMany(ctx context.Context, jobs []Job, tries int) []Result {
 	for i, j := range jobs {
 		switch {
 		case locked && !allowed[j.Key]:
-			results[i] = Result{Err: guardErr}
+			results[i] = Result{Err: GuardErr}
 			held++
 		case forbiddenField(j.Fields):
 			results[i] = Result{Err: errBadField}

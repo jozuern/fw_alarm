@@ -167,6 +167,9 @@ func TestAccessOrder(t *testing.T) {
 	// "Lese-Aktion noch ohne Handler" wird einer für die Dauer des Tests
 	// weggenommen.
 	withHandle(t, "settings_list", nil)
+	// Ebenso seit Aufgabe 20 jede ändernde Aktion: für "Aktion noch ohne
+	// Handler" wird alarm weggenommen.
+	withHandle(t, "alarm", nil)
 	tok := func(s string) [2]string { return [2]string{"X-CSRF-Token", s} }
 	add := url.Values{"action": {"keys_add"}}
 	cases := []struct {

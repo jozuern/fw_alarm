@@ -48,6 +48,9 @@ type bench struct {
 	barkMu     sync.Mutex
 	barkReqs   []barkReq
 	barkStatus int
+	// barkHook (falls gesetzt) läuft vor jeder Antwort der Attrappe, nachdem
+	// die Anfrage festgehalten ist – etwa um einen Empfänger zu verzögern.
+	barkHook func(r barkReq)
 }
 
 // barkReq ist eine Anfrage an die Bark-Attrappe.
@@ -68,12 +71,20 @@ var benchDir = filepath.FromSlash("/daten")
 // Dateien gelegt hat (etwa einen Verlauf).
 func newBenchOn(t *testing.T, f *storetest.FaultFS) *bench {
 	t.Helper()
+	return newBenchWith(t, f, clock.NewFake(t0))
+}
+
+// newBenchWith: wie newBenchOn, die Ablage aber mit der Uhr storeClk – etwa
+// der echten, wenn ein Test eine Wartefrist der Ablage (LogAndWait) ablaufen
+// lässt.
+func newBenchWith(t *testing.T, f *storetest.FaultFS, storeClk clock.Clock) *bench {
+	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	b := &bench{t: t, clk: clock.NewFake(t0), fs: f}
 	// Zuerst angelegt, zuletzt geschlossen: Arbeit nebenher darf bis zum Ende senden.
 	srv := httptest.NewServer(http.HandlerFunc(b.serveBark))
 	t.Cleanup(srv.Close)
-	st, _, err := store.Open(benchDir, f, clock.NewFake(t0), log)
+	st, _, err := store.Open(benchDir, f, storeClk, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,10 +118,14 @@ func (b *bench) serveBark(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		b.t.Errorf("Bark-Attrappe: %v", err)
 	}
+	got := barkReq{Key: strings.TrimPrefix(r.URL.Path, "/"), Fields: r.PostForm}
 	b.barkMu.Lock()
-	b.barkReqs = append(b.barkReqs, barkReq{Key: strings.TrimPrefix(r.URL.Path, "/"), Fields: r.PostForm})
-	status := b.barkStatus
+	b.barkReqs = append(b.barkReqs, got)
+	status, hook := b.barkStatus, b.barkHook
 	b.barkMu.Unlock()
+	if hook != nil {
+		hook(got)
+	}
 	if status == 0 {
 		status = http.StatusOK
 	}

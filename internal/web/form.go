@@ -27,8 +27,9 @@ const maxFormPairs = 1000
 // seines ersten Auftretens, mit seinem letzten Wert. Namen und Werte sind
 // gültiges UTF-8.
 type Form struct {
-	pairs []formPair     // Paare in der Reihenfolge des Rumpfs
-	index map[string]int // Name → Stelle in pairs
+	pairs []formPair      // Paare in der Reihenfolge des Rumpfs
+	index map[string]int  // Name → Stelle in pairs
+	lists map[string]bool // Namen, die in PHP eine Liste wären (a[]=…, a[x]=…)
 }
 
 type formPair struct{ name, value string }
@@ -109,6 +110,12 @@ func (f *Form) Has(name string) bool {
 	return ok
 }
 
+// IsList sagt, ob der Rumpf name als Liste trug (name[]=… oder name[x]=…) –
+// in PHP wäre $_POST[name] dann gesetzt, aber kein Text. Als Feld ist so
+// etwas nie lesbar (Get/Has); wer "vorhanden, aber unbrauchbar" ablehnen
+// muss (die Auswahl einer Nachsendung), fragt hier.
+func (f *Form) IsList(name string) bool { return f.lists[name] }
+
 // Each ruft fn für jedes Feld: jeder Name einmal, in der Reihenfolge seines
 // ersten Auftretens, mit dem letzten Wert. Liefert fn false, ist Schluss.
 func (f *Form) Each(fn func(name, value string) bool) {
@@ -122,9 +129,21 @@ func (f *Form) Each(fn func(name, value string) bool) {
 // add nimmt ein Feld auf. Übergangen werden ein leerer Name und Namen mit
 // "[" – daraus machte PHP eine Liste (a[], a[b]) oder einen umgebauten
 // Namen (a[b → a_b), unter seinem eigenen Namen wäre es dort nie lesbar.
+// Eine Liste merkt sich IsList.
 func (f *Form) add(name, value string) {
 	name = strings.ToValidUTF8(name, "\uFFFD")
-	if name == "" || strings.Contains(name, "[") {
+	if i := strings.IndexByte(name, '['); i >= 0 {
+		// PHP: Name vor "[" mit einem "]" dahinter = eine Liste dieses Namens
+		// (ohne "]" wird der Name umgebaut \u2013 unter keinem unserer Namen).
+		if i > 0 && strings.Contains(name[i:], "]") {
+			if f.lists == nil {
+				f.lists = map[string]bool{}
+			}
+			f.lists[name[:i]] = true
+		}
+		return
+	}
+	if name == "" {
 		return
 	}
 	value = strings.ToValidUTF8(value, "\uFFFD")

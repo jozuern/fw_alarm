@@ -248,7 +248,7 @@ func TestUnusableHostSendsNothing(t *testing.T) {
 	guardOn(cfg, "2026-11-18 14:00", "keyadmin1")
 	c := New(func() *config.Config { return cfg }, clock.NewFake(t0), quietLog())
 	r := c.PostMany(context.Background(), jobs("keyadmin1", "key0000a"), 1)
-	if r[0].Err != errNoHost || r[1].Err != guardErr {
+	if r[0].Err != errNoHost || r[1].Err != GuardErr {
 		t.Errorf("%+v", r)
 	}
 }
@@ -271,7 +271,7 @@ func TestSendGuardReadOnceEndsDuringCall(t *testing.T) {
 	if m.n("keyadmin1") != 2 {
 		t.Errorf("gelisteter Key: %d Anfragen", m.n("keyadmin1"))
 	}
-	if r[1].Err != guardErr || r[2].Err != guardErr {
+	if r[1].Err != GuardErr || r[2].Err != GuardErr {
 		t.Errorf("%+v", r)
 	}
 	// Der nächste Aufruf sieht die abgelaufene Sperre.

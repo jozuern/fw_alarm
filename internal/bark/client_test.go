@@ -257,7 +257,7 @@ func TestSendGuardBlocksEveryOtherKey(t *testing.T) {
 		t.Errorf("gelisteter Key lief nicht: %+v", r[0])
 	}
 	for i := 1; i < 6; i++ {
-		if r[i] != (Result{OK: false, HTTP: 0, Err: guardErr}) {
+		if r[i] != (Result{OK: false, HTTP: 0, Err: GuardErr}) {
 			t.Errorf("Ergebnis %d: %+v", i, r[i])
 		}
 	}
@@ -274,7 +274,7 @@ func TestSendGuardBlocksWithoutNetwork(t *testing.T) {
 		guardOn(c, "2026-11-18 14:00", "keyadmin1")
 	})
 	r := c.PostMany(context.Background(), jobs("key0000a"), 3)
-	if r[0] != (Result{Err: guardErr}) {
+	if r[0] != (Result{Err: GuardErr}) {
 		t.Errorf("%+v", r[0])
 	}
 }
@@ -325,7 +325,7 @@ func TestSendGuardReadPerSend(t *testing.T) {
 	guardOn(&next, "2026-11-18 14:00", "keyadmin1")
 	cfg = &next
 	r := c.PostMany(context.Background(), jobs("key0000a"), 1)
-	if r[0].Err != guardErr || m.n("key0000a") != 1 {
+	if r[0].Err != GuardErr || m.n("key0000a") != 1 {
 		t.Errorf("%+v, Anfragen %d", r[0], m.n("key0000a"))
 	}
 }

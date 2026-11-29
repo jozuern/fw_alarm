@@ -3,7 +3,7 @@
 // die dort nur unter PHP gelten. Nur Go.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { BACKEND_KIND, box, request, session, startBackend } from './harness.mjs';
+import { BACKEND_KIND, box, now, request, session, startBackend } from './harness.mjs';
 
 describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
   let backend;
@@ -176,6 +176,140 @@ describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
       await backend.startServer();
       await nothingCounted();
       assert.equal((await call('on')).text, 'ok=1\nmuted=1\n', 'mit lesbarer Liste schaltet der Link wieder');
+    });
+  });
+
+  describe('alarm-send.test.mjs', () => {
+    const KEY_A = 'annakey00001';
+    const KEY_B = 'benkey000001';
+    const NOT_KEY = 'startkey0001';    // Not-Liste (bark_keys_alarm) des Prüfstands
+    const ALARM_TITLE = 'FEUERWEHR-ALARM (manuell)';
+    const ALARM_BODY = 'Manuelle Alarmierung ueber das Dashboard!';
+    const alarm = (who = admin) => who.post({ action: 'alarm', expect_demo: '0' });
+    const keysHit = (mark) => [...new Set(backend.bark.since(mark).map((r) => r.key))].sort();
+    // Die Felder eines lauten Alarms ohne den Text.
+    const ALARM_FIELDS = { title: ALARM_TITLE, sound: 'alarm_fw', level: 'critical', volume: '10', call: '1' };
+    // Zeitstempel im Bark-Text: "[TT.MM.JJJJ HH:MM]" in der Zeitzone des Servers.
+    const clock = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    function stamp(ts) {
+      const p = Object.fromEntries(clock.formatToParts(new Date(ts * 1000)).map((x) => [x.type, x.value]));
+      return `[${p.day}.${p.month}.${p.year} ${p.hour}:${p.minute}]`;
+    }
+    // Genau EINE Anfrage an jeden dieser Keys, mit den Feldern des Alarms und
+    // dem Text mit Zeitstempel (zwischen started_at und dem Stempeln kann die
+    // Minute umspringen - beides gilt); sonst nichts.
+    function assertAlarmTo(keys, mark, res) {
+      const sent = backend.bark.since(mark);
+      assert.equal(sent.length, keys.length, `genau ${keys.length} Anfragen`);
+      for (const key of keys) {
+        const got = sent.filter((r) => r.key === key);
+        assert.equal(got.length, 1, `genau eine Meldung an ${key}`);
+        assert.equal(got[0].method, 'POST');
+        const { body, ...rest } = Object.fromEntries(Object.entries(got[0].fields).map(([k, v]) => [k, String(v)]));
+        assert.deepEqual(rest, ALARM_FIELDS, `Felder an ${key}`);
+        const allowed = [res.started_at, res.started_at + 5].map((t) => `${stamp(t)} ${ALARM_BODY}`);
+        assert.ok(allowed.includes(body), `Text "${body}" - erwartet "${allowed[0]}"`);
+      }
+    }
+    // In den Notbetrieb: Server anhalten, Zustand und Vorfassung unlesbar
+    // machen, prepare (etwa die Not-Kopie ändern), mit dem Rest neu starten;
+    // liefert eine frische Anmeldung.
+    async function emergency(prepare = () => {}) {
+      await backend.stopServer();
+      backend.files.corrupt('state.json');
+      if (backend.files.exists('state.prev.json')) backend.files.corrupt('state.prev.json');
+      prepare();
+      await backend.startServer({ expectUnhealthy: true });
+      assert.equal((await backend.health()).state, 'emergency', 'Notbetrieb');
+      return session(backend);
+    }
+
+    // Gegenstück zu "der Alarm geht auch raus, wenn ..." (php-storage,
+    // alarm-send): In Go sind das die drei Teile der Ablage zugleich - der
+    // Alarm braucht kein Sichern (Entwurf §6.2).
+    it('der Alarm geht raus, wenn nichts gesichert werden kann', async () => {
+      await admin.addKey('Anna', KEY_A);
+      await admin.addKey('Ben', KEY_B);
+      await backend.storage.fail('durable');
+      await backend.storage.fail('volatile');
+      await backend.storage.fail('history');
+      try {
+        const mark = backend.bark.mark();
+        const res = await alarm();
+        assert.equal(res.http, 200);
+        assert.equal(res.ok, true, JSON.stringify(res));
+        assert.equal(res.message, '2/2 Empfänger erreicht.');
+        assertAlarmTo([KEY_A, KEY_B], mark, res);
+      } finally {
+        await backend.storage.repair('history');
+        await backend.storage.repair('volatile');
+        await backend.storage.repair('durable');
+      }
+    });
+
+    // Gegenstück zu "Liste UND Sicherung unlesbar: ebenfalls die Not-Liste"
+    // (php-storage): Davor liegt in Go die Not-Kopie, die der Server selbst
+    // aktuell hält; erst ohne sie gilt die Not-Liste der Konfiguration.
+    it('Notbetrieb: Alarm geht an die Not-Kopie, ohne sie an die Not-Liste', async () => {
+      await admin.addKey('Anna', KEY_A);
+      await admin.addKey('Ben', KEY_B);
+      let who = await emergency();
+      assert.equal(backend.files.exists('recipients.rescue.json'), true, 'die Not-Kopie liegt da');
+      let mark = backend.bark.mark();
+      let res = await alarm(who);
+      assert.equal(res.http, 200);
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.equal(res.message, '2/2 Empfänger erreicht.');
+      assert.deepEqual(res.results.map((r) => [r.label, r.key, r.ok]), [['Anna', 'anna...', true], ['Ben', 'benk...', true]]);
+      assertAlarmTo([KEY_A, KEY_B], mark, res);
+
+      who = await emergency(() => backend.files.remove('recipients.rescue.json'));
+      mark = backend.bark.mark();
+      res = await alarm(who);
+      assert.equal(res.http, 200);
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.equal(res.message,
+        `1/1 Empfänger erreicht. ACHTUNG: Fallback-Liste aus ${backend.words.configFile} verwendet, die Dashboard-Liste ist leer!`);
+      assert.deepEqual(res.results.map((r) => [r.id, r.label, r.key]), [[0, '', 'star...']]);
+      assertAlarmTo([NOT_KEY], mark, res);
+      assert.deepEqual(keysHit(mark), [NOT_KEY]);
+    });
+
+    // Gegenstück zu "von Hand verdorbene Liste: nur die gültigen, einmaligen,
+    // ersten 10 werden alarmiert" (php-storage): In Go lässt sich eine solche
+    // Liste nicht speichern (eine verdorbene state.json ist unlesbar) - die
+    // nachsichtig gelesene Not-Kopie trägt dieselbe Regel.
+    it('Notbetrieb mit von Hand verdorbener Not-Kopie: die gültigen, einmaligen, ersten 10', async () => {
+      const valid = Array.from({ length: 12 }, (_, i) => `handkey${String(i + 1).padStart(5, '0')}`);
+      const handEntry = (id, key) => ({
+        id, label: `Hand ${id}`, key, muted: false, muted_at: 0, mute_volume: 0, mute_permanent: false,
+      });
+      await admin.addKey('Anna', KEY_A);
+      const who = await emergency(() => backend.files.write('recipients.rescue.json', {
+        schema: 1,
+        written_at: now() - 60,
+        demo_key_id: 0,
+        recipients: [
+          handEntry(1, valid[0]),
+          handEntry(2, 'kurz'),                 // zu kurz
+          'kein Eintrag',                       // gar kein Objekt
+          handEntry(3, valid[0]),               // doppelt
+          handEntry(4, 'un gueltig!'),          // verbotene Zeichen
+          ...valid.slice(1).map((key, i) => handEntry(10 + i, key)),
+        ],
+      }));
+      const mark = backend.bark.mark();
+      const res = await alarm(who);
+      assert.equal(res.http, 200);
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.equal(res.message, '10/10 Empfänger erreicht.');
+      assert.deepEqual(res.results.map((r) => r.id), [1, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+      assert.deepEqual(res.results.map((r) => r.key), valid.slice(0, 10).map((k) => `${k.slice(0, 4)}...`));
+      assertAlarmTo(valid.slice(0, 10), mark, res);
+      assert.deepEqual(keysHit(mark), valid.slice(0, 10));
     });
   });
 
