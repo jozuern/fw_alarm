@@ -26,7 +26,7 @@ import (
 
 // Hooks sind die Antworten des Servers auf die Befehle.
 type Hooks struct {
-	Check  func(ctx context.Context) string // voller Prüf-Lauf, seine Zeile
+	Check  func(ctx context.Context) (string, error) // voller Prüf-Lauf, seine Zeile; Fehler = kein Lauf
 	Health func() Health
 	Flush  func(ctx context.Context) error
 	Reload func() error
@@ -188,7 +188,12 @@ func run(w http.ResponseWriter, r *http.Request, cmd string, h Hooks) {
 			reply(w, http.StatusOK, notAvailable)
 			return
 		}
-		reply(w, http.StatusOK, answer{OK: true, Output: h.Check(r.Context())})
+		line, err := h.Check(r.Context())
+		if err != nil {
+			reply(w, http.StatusOK, answer{Output: "Fehler: kein Prüf-Lauf: " + oneLine(err.Error())})
+			return
+		}
+		reply(w, http.StatusOK, answer{OK: true, Output: line})
 	case "flush":
 		if h.Flush == nil {
 			reply(w, http.StatusOK, notAvailable)

@@ -74,7 +74,9 @@ var (
 //     doppelt aus).
 //  8. Sichern gescheitert, Frist abgelaufen: 500 "speichern fehlgeschlagen",
 //     nicht gezählt. Landet das Sichern nach der Frist doch, gilt die
-//     Änderung samt Verlauf und Meldung (UpdateThen).
+//     Änderung samt Verlauf und Meldung (UpdateThen) – aber nur, wenn ihr
+//     Sichern überhaupt begann: Verbraucht schon mutes.Expire die ganze
+//     Frist (2 s), endet die eigene Änderung mit ErrDropped und gilt nie.
 //  9. Kurzbefehl: "ok=1 / muted=…"; Browser: 303 auf die Bestätigungsseite.
 //
 // Ein Fehlversuch zählt in der Bremse "mute" (nur er – ein gültiger Token

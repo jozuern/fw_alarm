@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"fwalarm/internal/alive"
 	"fwalarm/internal/bark"
 	"fwalarm/internal/bg"
 	"fwalarm/internal/box"
@@ -23,6 +24,7 @@ import (
 	"fwalarm/internal/mutelink"
 	"fwalarm/internal/notify"
 	"fwalarm/internal/store"
+	"fwalarm/internal/watch"
 	"fwalarm/internal/web"
 )
 
@@ -52,9 +54,12 @@ type ServeOptions struct {
 // Steuer-Socket (ein verwaister wird ersetzt) → listen → Kopie der
 // Konfiguration in den Datenordner → Anfragen. Er läuft, bis ctx endet
 // (Signal), fw-alarm stop kommt oder der HTTP-Server bzw. der Steuer-Zugang
-// unerwartet endet (dann mit Fehler); beim Beenden: HTTP zu (offene
-// Anfragen höchstens 10 s, Socket von listen fort), kein reload/flush mehr,
-// Ablage schließen (alles sichern, Sperre frei), zuletzt der Steuer-Socket.
+// unerwartet endet (dann mit Fehler); beim Beenden: Prüf-Lauf aus (ein
+// laufender bricht ab), HTTP zu (offene Anfragen höchstens 10 s, Socket von
+// listen fort), kein reload/flush/check mehr, letztes Lebenszeichen, Ablage
+// schließen (alles sichern, Sperre frei), zuletzt der Steuer-Socket. Neben
+// den Anfragen läuft der Prüf-Lauf (internal/watch): Lebenszeichen jede
+// Minute, der erste volle Lauf 60 s nach dem Start.
 // Gelöscht wird eine Socket-Datei nur, solange sie noch die eigene ist. nil
 // nach einem geordneten Ende; ein Fehler, wenn der Start scheiterte, der
 // Server unerwartet endete oder beim Beenden nicht alles gesichert wurde.
@@ -78,6 +83,7 @@ func Serve(ctx context.Context, o ServeOptions) error {
 		}
 		return fmt.Errorf("Datenordner %s: %w", cfg.StateDir, err)
 	}
+	startedAt := clk.Now()
 	closeStore := func() error {
 		cctx, cancel := context.WithTimeout(context.Background(), closeLimit)
 		defer cancel()
@@ -99,8 +105,10 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	}
 	watchConfig(c, prov)
 	setLoginNotices()
+	checker := watch.New(c, startedAt)
+	checker.ApplyStart(info)
 	rt := web.NewRouter(c)
-	routes(c, rt)
+	routes(c, rt, startedAt)
 
 	stopRequested := make(chan struct{})
 	var stopOnce sync.Once
@@ -112,8 +120,20 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	defer stopNow()
 	var ops gate
 	hooks := control.Hooks{
-		// Der Prüf-Lauf kommt mit Aufgabe 21.
-		Check:  func(context.Context) string { return "NOCH_NICHT_GEBAUT" },
+		// Ein voller Prüf-Lauf: hinter derselben Schranke wie flush und reload
+		// (er fasst den Datenordner an) – sobald der Server schließt, keiner
+		// mehr. Läuft schon einer, kommt dessen Zeile.
+		Check: func(ctx context.Context) (string, error) {
+			if !ops.enter() {
+				return "", errStopping
+			}
+			defer ops.leave()
+			line, err := checker.Full(ctx)
+			if errors.Is(err, watch.ErrStopped) {
+				return "", errStopping
+			}
+			return line, err
+		},
 		Health: func() control.Health { return health(c, prov) },
 		Flush: func(ctx context.Context) error {
 			if !ops.enter() {
@@ -166,6 +186,20 @@ func Serve(ctx context.Context, o ServeOptions) error {
 		prov.Run(provCtx)
 	}()
 
+	// Der Prüf-Lauf: Lebenszeichen jede Minute, volle Läufe und Minutentakt.
+	watchCtx, watchCancel := context.WithCancel(context.Background())
+	defer watchCancel()
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		defer func() {
+			if r := recover(); r != nil { // Run fängt seine Schleifen selbst; dies ist der Rahmen
+				log.Error("Laufzeitfehler im Prüf-Lauf abgefangen – er steht bis zum Neustart", "art", fmt.Sprintf("%T", r))
+			}
+		}()
+		checker.Run(watchCtx)
+	}()
+
 	srv := rt.Server(httpSock != nil)
 	srvDone := make(chan error, 1)
 	go func() { srvDone <- srv.Serve(httpAccept) }()
@@ -183,6 +217,10 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	// jetzt noch kommt, ändert nichts: Hier wartet nichts mehr darauf, und
 	// jedes Warten unten endet von selbst (Frist, oder der Server ist schon
 	// fort und wird nicht noch einmal abgewartet).
+	// 0. Der Prüf-Lauf: kein neuer Lauf, ein laufender bricht ab und wird
+	//    abgewartet (Run schreibt danach ein Lebenszeichen).
+	watchCancel()
+	<-watchDone
 	// 1. HTTP: keine neuen Verbindungen, offene Anfragen höchstens drainLimit,
 	//    der Socket ist zu (seine Datei fort, wenn sie noch die eigene ist).
 	dctx, cancel := context.WithTimeout(context.Background(), drainLimit)
@@ -204,12 +242,13 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	if err := httpLn.Close(); err != nil && httpSock != nil {
 		log.Warn("Socket von listen nicht sauber geschlossen", "pfad", httpSock.Path(), "err", err)
 	}
-	// 2. Kein reload und kein flush mehr (laufende werden abgewartet).
+	// 2. Kein reload, flush oder check mehr (laufende werden abgewartet).
 	ops.close()
 	// 3. Der Prüfer der Konfiguration (er schreibt die Kopie).
 	provCancel()
 	<-provDone
-	// 4. Die Ablage: alles sichern, Sperre frei.
+	// 4. Das letzte Lebenszeichen, dann die Ablage: alles sichern, Sperre frei.
+	st.Lifebeat()
 	closeErr := closeStore()
 	if closeErr != nil {
 		log.Error("Ablage nicht sauber geschlossen", "err", closeErr)
@@ -270,7 +309,7 @@ func setLoginNotices() {
 // routes trägt die dynamischen Adressen ein (die statischen Dateien hat
 // NewRouter schon), jede mit den Sicherheits-Kopfzeilen: "/" wie index.php
 // (bei Nginx die Index-Datei), classic.php leitet nur um.
-func routes(c *core.Core, rt *web.Router) {
+func routes(c *core.Core, rt *web.Router, startedAt time.Time) {
 	index := web.SecurityHeaders(c, web.IndexHandler(c))
 	rt.Handle("/", index)
 	rt.Handle("/index.php", index)
@@ -281,9 +320,10 @@ func routes(c *core.Core, rt *web.Router) {
 	rt.Handle("/api/poll.php", web.SecurityHeaders(c, box.PollHandler(c)))
 	rt.Handle("/api/ack.php", web.SecurityHeaders(c, box.AckHandler(c)))
 	rt.Handle("/api/mute.php", web.SecurityHeaders(c, mutelink.Handler(c)))
+	rt.Handle("/api/alive.php", web.SecurityHeaders(c, alive.Handler(c, startedAt)))
 }
 
-// errStopping: reload oder flush, während der Server schon schließt.
+// errStopping: reload, flush oder check, während der Server schon schließt.
 var errStopping = errors.New("der Server wird gerade beendet")
 
 // gate lässt Arbeit herein, bis close gerufen wird; close wartet auf die,

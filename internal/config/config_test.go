@@ -950,3 +950,23 @@ func sameValues(t testing.TB, got, want *Config) {
 		t.Fatalf("Werte weichen ab:\n got %+v\nwant %+v", g, w)
 	}
 }
+
+// check_interval_seconds wird vor der Umrechnung in eine Dauer begrenzt: 0
+// und weniger = keine Läufe, höchstens ein Jahr (ein riesiger Wert würde
+// sonst negativ, und der Zeitplan kreiste).
+func TestCheckIntervalClamped(t *testing.T) {
+	for _, tc := range []struct {
+		seconds int
+		want    time.Duration
+	}{
+		{0, 0}, {-5, 0}, {1, time.Second}, {900, 15 * time.Minute},
+		{MaxLockoutWindowSeconds, MaxLockoutWindowSeconds * time.Second},
+		{MaxLockoutWindowSeconds + 1, MaxLockoutWindowSeconds * time.Second},
+		{math.MaxInt, MaxLockoutWindowSeconds * time.Second},
+	} {
+		c := &Config{CheckIntervalSeconds: tc.seconds}
+		if got := c.CheckInterval(); got != tc.want {
+			t.Errorf("%d: %v, erwartet %v", tc.seconds, got, tc.want)
+		}
+	}
+}

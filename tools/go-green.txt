@@ -13,3 +13,5 @@ tests/backend/mute-link.test.mjs
 tests/backend/dashboard-keys.test.mjs
 tests/backend/alarm-send.test.mjs
 tests/backend/go-guard.test.mjs
+tests/backend/alive.test.mjs
+tests/backend/dashboard-access.test.mjs

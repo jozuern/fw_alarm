@@ -266,6 +266,17 @@ func (c *Config) LoginLockoutWindow() int { return clampLockout(c.LoginLockoutWi
 
 func clampLockout(s int) int { return min(MaxLockoutWindowSeconds, max(60, s)) }
 
+// CheckInterval ist der Abstand der selbsttätigen vollen Prüf-Läufe: 0 =
+// keine (check_interval_seconds ≤ 0), sonst höchstens ein Jahr – ein
+// größerer Wert liefe bei der Umrechnung in eine Dauer über, würde negativ,
+// und der Zeitplan kreiste.
+func (c *Config) CheckInterval() time.Duration {
+	if c.CheckIntervalSeconds <= 0 {
+		return 0
+	}
+	return time.Duration(min(c.CheckIntervalSeconds, MaxLockoutWindowSeconds)) * time.Second
+}
+
 // SendGuard sagt, ob die Probe-Sperre zum Zeitpunkt now gilt, und für welche
 // Keys. Sie gilt, solange send_guard_keys nicht leer ist und send_guard_until
 // nach now liegt – sie endet also von selbst.

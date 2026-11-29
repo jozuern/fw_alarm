@@ -3,7 +3,9 @@
 // die dort nur unter PHP gelten. Nur Go.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { BACKEND_KIND, box, now, request, session, startBackend } from './harness.mjs';
+import {
+  BACKEND_KIND, WATCHER_TOKEN, box, now, postForm, request, session, sha256, startBackend, waitFor,
+} from './harness.mjs';
 
 describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
   let backend;
@@ -313,4 +315,35 @@ describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
     });
   });
 
+  describe('alive.test.mjs', () => {
+    // Gegenstück zu "lässt sich der Aufruf nicht speichern: trotzdem 200 und
+    // ok=1, aber stored=0": Der Aufruf wartet nie auf die Platte, stored ist
+    // das Ergebnis des letzten Sicherns der flüchtigen Daten – 0 also ab dem
+    // Aufruf NACH dem gescheiterten Sichern (Entwurf §7).
+    const LINES = ['ok', 'nonce', 'stored', 'box_age_s', 'cron_age_s', 'cron_configured', 'nas_send_failed'];
+    const knock = () => postForm(`${backend.base}/api/alive.php`, { token: WATCHER_TOKEN, nonce: 'abc' });
+
+    it('`stored` meldet das letzte Sichern', async () => {
+      await backend.configure({ watcher_token_sha256: sha256(WATCHER_TOKEN) });
+      assert.equal((await knock()).kv.stored, '1');
+      await backend.storage.fail('volatile');
+      try {
+        const r = await waitFor(async () => {
+          const x = await knock();
+          assert.equal(x.status, 200);
+          assert.equal(x.kv.ok, '1');
+          assert.equal(x.kv.nonce, 'abc');
+          assert.deepEqual(x.text.slice(0, -1).split('\n').map((line) => line.slice(0, line.indexOf('='))), LINES);
+          return x.kv.stored === '0' && x;
+        }, 'ein Aufruf mit stored=0');
+        assert.equal(r.kv.ok, '1');
+      } finally {
+        await backend.storage.repair('volatile');
+      }
+      // Danach wird wieder gesichert.
+      await waitFor(async () => (await knock()).kv.stored === '1', 'wieder stored=1');
+      const seen = await backend.state.watcher();
+      assert.ok(Math.abs(seen.seen_at - now()) <= 3, `seen_at ${seen.seen_at}`);
+    });
+  });
 });

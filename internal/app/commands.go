@@ -61,8 +61,10 @@ func RunServe(configPath, lastGoodPath, version string, stdout, stderr io.Writer
 // an den laufenden Server über den Steuer-Socket aus control_socket.
 //
 //   - health und check: die Antwort auf stdout (health: running=1, version=…,
-//     state=…, save_ok=…, config_ok=…, hint=…); 0 nur, wenn der Server
-//     gesund ist bzw. der Lauf stattfand.
+//     state=…, save_ok=…, config_ok=…, hint=…; check: die Zeile des Laufs);
+//     0 nur, wenn der Server gesund ist bzw. der Lauf stattfand. Lehnt der
+//     Server den Lauf ab (er wird gerade beendet): "Fehler: …" auf stderr
+//     und 1.
 //   - flush, reload, stop: bei Erfolg die Meldung auf stdout und 0, sonst
 //     "Fehler: …" auf stderr und 1. stop kehrt erst zurück, wenn der Server
 //     fort ist (höchstens 60 s).
@@ -84,7 +86,7 @@ func RunControl(command, configPath, lastGoodPath string, stdout, stderr io.Writ
 		return 1
 	}
 	switch {
-	case command == "health" || command == "check":
+	case command == "health" || command == "check" && ok:
 		if out != "" && !strings.HasSuffix(out, "\n") {
 			out += "\n"
 		}

@@ -85,14 +85,22 @@ func storageFailed(w http.ResponseWriter, html bool) { reply(w, html, ansStorage
 
 // writePage schreibt die Seite. Die Vorlage füllt erst einen Puffer –
 // scheitert sie (ein Fehler im Programm), geht eine 500 ohne Rumpf hinaus
-// statt einer halben Seite.
+// statt einer halben Seite – als Klartext ausgewiesen (sonst riete der
+// Browser den Typ).
 func writePage(w http.ResponseWriter, status int, tone, headline, detail string) {
+	writePageWith(pageTemplate, w, status, tone, headline, detail)
+}
+
+// writePageWith: writePage mit der Vorlage tmpl.
+func writePageWith(tmpl *template.Template, w http.ResponseWriter, status int, tone, headline, detail string) {
 	var buf bytes.Buffer
-	err := pageTemplate.Execute(&buf, pageData{
+	err := tmpl.Execute(&buf, pageData{
 		Favicon: assetURL("assets/favicon.svg"), ThemeBoot: assetURL("assets/app/theme-boot.js"), CSS: assetURL("assets/app.css"),
 		Tone: tone, Headline: headline, Detail: detail,
 	})
 	if err != nil {
+		w.Header().Set("Content-Type", "text/plain; charset=UTF-8")
+		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}

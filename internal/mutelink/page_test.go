@@ -1,6 +1,7 @@
 package mutelink
 
 import (
+	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -208,5 +209,22 @@ func TestDonePageParameters(t *testing.T) {
 	// Die Bestätigungsseite schaltet nichts.
 	if a := b.anna(); a.Muted || b.c.Store.State().KeysVersion != 3 {
 		t.Errorf("geschaltet: %+v", a)
+	}
+}
+
+// Scheitert die Vorlage (ein Fehler im Programm), geht eine 500 ohne Rumpf
+// hinaus – als Klartext ausgewiesen, nicht zwischenspeicherbar.
+func TestPageTemplateFailureIsPlainText(t *testing.T) {
+	broken := template.Must(template.New("kaputt").Parse(`{{.Fehlt}}`))
+	rec := httptest.NewRecorder()
+	writePageWith(broken, rec, http.StatusOK, "ok", "Titel", "Text")
+	if rec.Code != http.StatusInternalServerError || rec.Body.Len() != 0 {
+		t.Errorf("%d %q", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/plain; charset=UTF-8" {
+		t.Errorf("Content-Type %q", ct)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control %q", cc)
 	}
 }

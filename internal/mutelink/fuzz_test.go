@@ -3,6 +3,7 @@ package mutelink
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -26,6 +27,8 @@ func FuzzMuteQuery(f *testing.F) {
 		{"GET", "t[]=x&state[a]=on&key[=1", "", "", ""},
 		{"POST", "t=annatoken001", "state=%6Fn&t=%61nnatoken001", "", ""},
 		{"GET", "t=%ff%fe&state=%00on", "", "", "\xff"},
+		{"GET", "t=%61nnatoken%30%301&state=on", "", "", ""},
+		{"POST", "", "key=annakey000%301&state=+on+", "", ""},
 	} {
 		f.Add(s.method, s.query, s.body, s.accept, s.agent)
 	}
@@ -58,9 +61,53 @@ func FuzzMuteQuery(f *testing.F) {
 		if loc := rec.Header().Get("Location"); loc != "" && !strings.HasPrefix(loc, "mute.php?done=") {
 			t.Fatalf("Umleitung %q", loc)
 		}
-		if b.anna().Muted && !strings.Contains(query+body, "annatoken001") && !strings.Contains(query+body, "annakey00001") &&
-			!strings.Contains(query+body, "%") && !strings.Contains(query+body, "+") {
+		if b.anna().Muted && !carries(query, body) {
 			t.Fatalf("umgeschaltet ohne Token: %q %q", query, body)
 		}
 	})
+}
+
+// carries: Trägt die Anfrage Annas Token oder Key – roh oder nach dem
+// Entschlüsseln von Adresse und Rumpf (%xx, +)? Eine Umschaltung ohne das
+// ist ein Fehler, auch für prozent- oder plus-kodierte Varianten.
+func carries(query, body string) bool {
+	has := func(s string) bool { return strings.Contains(s, annaToken) || strings.Contains(s, annaKey) }
+	if has(query + body) {
+		return true
+	}
+	for _, raw := range []string{query, body} {
+		vals, _ := url.ParseQuery(raw) // auch bei einem Fehler: die lesbaren Paare
+		for name, vs := range vals {
+			if has(name) {
+				return true
+			}
+			for _, v := range vs {
+				if has(v) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Die Prüfung "umgeschaltet ohne Token" sieht auch prozent- und
+// plus-kodierte Tokens und Keys – sie lässt keine Eingabe mehr aus, nur weil
+// sie % oder + enthält.
+func TestCarriesSeesEncodedSecrets(t *testing.T) {
+	for _, tc := range []struct {
+		query, body string
+		want        bool
+	}{
+		{"t=annatoken001", "", true},
+		{"t=%61nnatoken%30%301&state=on", "", true},
+		{"", "key=annakey000%301&state=+on+", true},
+		{"", "t=+annatoken001+", true},
+		{"t=%61nnatoken%30%302", "", false},
+		{"t=anna+token001", "state=on%2B", false},
+	} {
+		if got := carries(tc.query, tc.body); got != tc.want {
+			t.Errorf("%q %q: %v", tc.query, tc.body, got)
+		}
+	}
 }

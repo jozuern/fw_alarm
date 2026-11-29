@@ -213,8 +213,13 @@ func TestServeStartAndStop(t *testing.T) {
 		if code != 0 || out != want || errOut != "" {
 			t.Errorf("health: %d\n%s%s", code, out, errOut)
 		}
-		if code, out, _ := b.run("check"); code != 0 || out != "NOCH_NICHT_GEBAUT\n" {
-			t.Errorf("check: %d %q", code, out)
+		// Ein voller Lauf ohne die Abschnitte der Aufgaben 22/23: nur die
+		// Aufräumarbeiten, die nichts zu sagen haben – eine leere Zeile.
+		if code, out, errOut := b.run("check"); code != 0 || out != "" || errOut != "" {
+			t.Errorf("check: %d %q %q", code, out, errOut)
+		}
+		if !strings.Contains(logs.String(), "msg=Prüf-Lauf") {
+			t.Errorf("die Zeile des Laufs steht nicht im Journal:\n%s", logs)
 		}
 		if code, out, errOut := b.run("flush"); code != 0 || out != "Alles gesichert.\n" {
 			t.Errorf("flush: %d %q %q", code, out, errOut)

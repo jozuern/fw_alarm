@@ -3,10 +3,14 @@
 // Zurückspielen einer älteren Sicherung), hebt der Server seine sofort
 // darüber – PHP zählte sie erst bei der nächsten Änderung mit
 // (php-storage.test.mjs: "nach Verlust des Datenordners zählt die Version
-// weiter …"). Nur Go.
+// weiter …"). Und api/alive.php ohne "noch nie": Der Prüf-Lauf läuft im
+// Server, cron_age_s ist vor dem ersten vollen Lauf die Zeit seit dem Start
+// (Entwurf §6.5) – PHP sagte -1 (php-storage.test.mjs, alive). Nur Go.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { BACKEND_KIND, box, session, settle, startBackend, waitFor } from './harness.mjs';
+import {
+  BACKEND_KIND, WATCHER_TOKEN, box, now, postForm, session, settle, sha256, sleep, startBackend, waitFor,
+} from './harness.mjs';
 
 describe('Box-Protokoll (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
   let backend;
@@ -51,6 +55,62 @@ describe('Box-Protokoll (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, 
       assert.equal(await version(), 0);
       await b.status({ keys_version: '7' });
       await reaches(8, 'Listen-Version 8 nach dem Push der eingestellten Box');
+    });
+  });
+
+  // Gegenstücke zu den drei alive-Fällen in php-storage.test.mjs: alles,
+  // was dort weiter gilt – nur cron_age_s ist nie -1.
+  describe('alive.php', () => {
+    const WATCHER = { watcher_token_sha256: sha256(WATCHER_TOKEN) };
+    const LINES = ['ok', 'nonce', 'stored', 'box_age_s', 'cron_age_s', 'cron_configured', 'nas_send_failed'];
+    const knock = (fields = {}) => postForm(`${backend.base}/api/alive.php`, { token: WATCHER_TOKEN, nonce: 'n1', ...fields });
+    const near = (actual, expected, slack = 3) => Math.abs(Number(actual) - expected) <= slack;
+    const recent = (age) => Number(age) >= 0 && Number(age) <= 30;
+    beforeEach(async () => { await backend.configure(WATCHER); });
+
+    it('alive.php: sieben Zeilen in fester Reihenfolge, als Klartext und nicht zwischenspeicherbar', async () => {
+      const r = await knock({ nonce: 'abc123' });
+      assert.equal(r.status, 200);
+      assert.match(r.headers.get('content-type'), /^text\/plain/);
+      assert.match(r.headers.get('cache-control'), /no-store/);
+      assert.ok(r.text.endsWith('\n'));
+      const lines = r.text.slice(0, -1).split('\n');
+      assert.deepEqual(lines.map((line) => line.slice(0, line.indexOf('='))), LINES);
+      // Frisch aufgesetzt: noch kein Status der Box, noch kein voller Lauf –
+      // cron_age_s ist die Zeit seit dem Start.
+      assert.match(r.text,
+        /^ok=1\nnonce=abc123\nstored=1\nbox_age_s=-1\ncron_age_s=\d+\ncron_configured=1\nnas_send_failed=0\n$/);
+      assert.ok(recent(r.kv.cron_age_s), `frisch: ${r.kv.cron_age_s}`);
+    });
+
+    it('cron_age_s: vor dem ersten Lauf die Zeit seit dem Start, danach sein Alter', async () => {
+      const first = Number((await knock()).kv.cron_age_s);
+      assert.ok(recent(first), `vor dem ersten Lauf: ${first}`);
+      await sleep(2100);
+      const later = Number((await knock()).kv.cron_age_s);
+      assert.ok(later >= first + 1 && recent(later), `die Zeit seit dem Start wächst: ${first} → ${later}`);
+      await backend.runWatchdog();
+      const fresh = await knock();
+      assert.equal(fresh.kv.cron_configured, '1');
+      assert.ok(recent(fresh.kv.cron_age_s), `frisch: ${fresh.kv.cron_age_s}`);
+      await backend.state.setMarks({ last_run_at: now() - 1000 });
+      const aged = await knock();
+      assert.ok(near(aged.kv.cron_age_s, 1000), `nach 1000 s: ${aged.kv.cron_age_s}`);
+    });
+
+    it('cron_configured=0 ohne bark_key_status (leer und nur Leerzeichen)', async () => {
+      assert.equal((await knock()).kv.cron_configured, '1');
+      await backend.configure({ ...WATCHER, bark_key_status: '' });
+      assert.equal((await knock()).kv.cron_configured, '0');
+      await backend.configure({ ...WATCHER, bark_key_status: '   ' });
+      assert.equal((await knock()).kv.cron_configured, '0');
+      // Auch ein Lauf ohne Status-Key ist ein voller Lauf: Er hält seinen
+      // Zeitpunkt fest (PHP: keiner, -1).
+      await backend.configure({ ...WATCHER, bark_key_status: '' });
+      await backend.runWatchdog();
+      const r = await knock();
+      assert.equal(r.kv.cron_configured, '0');
+      assert.ok(recent(r.kv.cron_age_s), `nach dem Lauf: ${r.kv.cron_age_s}`);
     });
   });
 });

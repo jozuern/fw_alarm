@@ -65,11 +65,17 @@ type recorder struct {
 	stops   atomic.Int32
 	flush   atomic.Pointer[error]
 	reload  atomic.Pointer[error]
+	check   atomic.Pointer[error]
 }
 
 func (r *recorder) hooks() Hooks {
 	return Hooks{
-		Check:  func(context.Context) string { return "WEB_OK Probe" },
+		Check: func(context.Context) (string, error) {
+			if e := r.check.Load(); e != nil {
+				return "", *e
+			}
+			return "WEB_OK Probe", nil
+		},
 		Health: func() Health { return *r.health.Load() },
 		Flush: func(context.Context) error {
 			r.flushes.Add(1)
@@ -139,6 +145,11 @@ func TestControlRoundTrip(t *testing.T) {
 
 	if out, ok := call(t, sock, "check"); out != "WEB_OK Probe" || !ok {
 		t.Errorf("check: %q %v", out, ok)
+	}
+	checkErr := errors.New("der Server wird gerade beendet")
+	r.check.Store(&checkErr)
+	if out, ok := call(t, sock, "check"); ok || out != "Fehler: kein Prüf-Lauf: der Server wird gerade beendet" {
+		t.Errorf("check abgelehnt: %q %v", out, ok)
 	}
 
 	if out, ok := call(t, sock, "flush"); !ok || out != "Alles gesichert." || r.flushes.Load() != 1 {
