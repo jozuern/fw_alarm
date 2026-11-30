@@ -162,6 +162,17 @@ func (b *bench) three(annaMutedAgo int64) {
 	})
 }
 
+// holdHistory hält das Anhängen an den Verlauf bis zum Ende des Tests an.
+// Einer Änderung mit Verlaufseintrag (Expire: key_unmuted) folgt sonst
+// nebenher das Nachsichern der outbox – ein zweites Sichern von state.json,
+// das je nach Takt noch im gezählten Fenster landet oder im nächsten (CI-Lauf
+// 46481508950: "2-mal gesichert"). Ohne Anhängen gibt es kein Nachsichern:
+// stateSaves zählt dann genau die Sicherungen von Expire selbst, und die
+// outbox behält ihre Einträge.
+func (b *bench) holdHistory() {
+	b.t.Cleanup(b.fs.HangOp(filepath.Join(dir, "history.jsonl"), "AppendSync"))
+}
+
 // stateSaves: wie oft state.json bisher gesichert wurde (Schreiben der
 // Zwischendatei).
 func (b *bench) stateSaves() int {
@@ -179,6 +190,7 @@ func (b *bench) stateSaves() int {
 // zeigt – sonst nichts (Expire läuft bei JEDEM Poll der Box).
 func TestExpireOnlyWhenStale(t *testing.T) {
 	b := newBench(t)
+	b.holdHistory() // gezählt wird nur, was Expire selbst sichert
 	ctx := context.Background()
 
 	// Leere Liste, frisch Stumme, dauerhaft Stumme, keine Höchstdauer: kein Sichern.
