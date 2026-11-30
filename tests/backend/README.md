@@ -171,8 +171,11 @@ Fixture, mit `--data` lehnt das Skript ab.
 (Abweichungen, Zusammenfassung der Übernahme, Fehler samt Ausgabe der
 Server), ersetzt jedes Kurzbefehl-Token, jede Telefonnummer, jeden Namen
 eines Empfängers und jeden Benutzernamen, den die Kopie kennt, durch
-`<token#n>`, `<telefon#n>`, `<name#n>`, `<benutzer#n>`; in Abweichungen
-werden solche Felder mit unbekanntem Wert ganz maskiert. Die Bark-Keys der
+`<token#n>`, `<telefon#n>`, `<name#n>`, `<benutzer#n>` – in jeder Form, in
+der er stehen kann (roh, als JSON, wie PHP ihn maskiert, und in der
+ASCII-Form der Bark-Texte: „Jürgen Weiß“ auch als „Juergen Weiss“), auch
+mit angehängtem s/es; in Abweichungen werden solche Felder mit unbekanntem
+Wert ganz maskiert, gekürzt wird erst nach dem Ersetzen. Die Bark-Keys der
 Kopie sind ohnehin erfunden. Geprüft in `parity.test.mjs` (läuft ohne
 Server, die Zusammenfassung der Übernahme nur mit `FW_GO_BIN`).
 

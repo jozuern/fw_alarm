@@ -125,6 +125,100 @@ describe('Gleichlauf: Ausgabe ohne persönliche Daten', () => {
   });
 });
 
+// Namen mit Umlauten, ß, Akzent, Schrägstrich und kyrillischen Buchstaben:
+// Die Server schreiben sie in Bark-Texten als ASCII (bark_ascii in PHP,
+// bark.ASCII in Go - dieselbe Tabelle): ä→ae, ß→ss, ë→e, sonst „?“.
+const ODD_LABELS = ['Jürgen Weiß', 'Zoë Brontë/Smith', 'Олег Иванов'];
+function oddCopy() {
+  return copyFixture({
+    edit: (w) => {
+      const path = join(w, 'data', 'alarm_keys.json.php');
+      const list = readPhp(path);
+      ODD_LABELS.forEach((label, i) => { list.keys[i].label = label; });
+      // Wie PHP schreibt: JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES, Umlaute als \u-Folge.
+      const text = JSON.stringify(list, null, 4).replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+      writeFileSync(path, DATA_FILE_GUARD + text);
+    },
+  });
+}
+
+describe('Gleichlauf: Namen auch in der ASCII-Form der Bark-Texte', () => {
+  it('eine erzwungene Abweichung im Text einer Bark-Meldung nennt die Namen nicht – weder roh noch als ASCII', () => {
+    const work = oddCopy();
+    scrubCopy(work);
+    const redact = makeRedactor(work);
+    const body = '[<stempel>] 3 Empfaenger sind stumm: Juergen Weiss, Zoe Bronte/Smith, ???? ??????. Noch aktuell?';
+    const php = { bark: [{ key: 'ersatzkey0007', fields: { body, title: 'Stumm' } }, { key: 'ersatzkey0001', fields: { body: 'Juergen Weiss ist laut' } }] };
+    const go = { bark: [{ key: 'ersatzkey0007', fields: { body: body.replace(', Zoe Bronte/Smith', ''), title: 'Stumm' } }] };
+    const found = [];
+    diff([], php, go, found);
+    const out = redact(found.map((d) => formatDifference(d, redact)).join('\n'));
+    for (const clear of ['Juergen', 'Weiss', 'Bronte', 'Zoe Bronte', 'Jürgen', 'Weiß', 'Zoë']) {
+      assert.ok(!out.includes(clear), `„${clear}“ steht in der Ausgabe:\n${out}`);
+    }
+    assert.match(out, /<name#\d+>/);
+  });
+
+  it('ß, Akzente, Schrägstrich (auch als \\/), kyrillisch: jede Form des Namens wird ersetzt', () => {
+    const work = oddCopy();
+    scrubCopy(work);
+    const redact = makeRedactor(work);
+    const out = redact([
+      'Jürgen Weiß', 'Juergen Weiss', 'Zoë Brontë/Smith', 'Zoe Bronte/Smith', 'Zoe Bronte\\/Smith', 'Олег Иванов',
+    ].join(' | '));
+    assert.equal(out.split(' | ').filter((part) => !/^<name#\d+>$/.test(part)).length, 0, out);
+    // Ein Name ganz aus nicht-lateinischen Buchstaben hat keine brauchbare
+    // ASCII-Form („???? ??????“): sie wird nicht ersetzt (sonst träfe sie jedes ????).
+    assert.equal(redact('Frage ???? ??????'), 'Frage ???? ??????');
+  });
+
+  it('ein Name mit angehängtem s (Genitiv) wird als Ganzes ersetzt, nicht ein kürzerer Teil', () => {
+    const work = copyFixture();
+    scrubCopy(work);
+    const redact = makeRedactor(work);
+    const out = redact('Anna Probes Handy, Dieter Dauers Meldung');
+    assert.ok(!out.includes('Anna') && !out.includes('Probe') && !out.includes('Dauer'), out);
+    assert.match(out, /^<name#\d+>s Handy, <name#\d+>s Meldung$/);
+  });
+
+  it('gekürzt wird erst NACH dem Ersetzen: ein Name an der 400-Zeichen-Grenze bleibt verdeckt', () => {
+    const work = oddCopy();
+    scrubCopy(work);
+    const redact = makeRedactor(work);
+    for (let pad = 380; pad <= 400; pad++) {
+      const d = { path: 'bark.0.fields.body', php: `${'x'.repeat(pad)} Juergen Weiss`, go: undefined };
+      const out = redact(formatDifference(d, redact));
+      assert.ok(!/Juerg|Jürg/.test(out), `bei ${pad}: ${out}`);
+    }
+  });
+
+  it('ein Name unter 2 Zeichen ist in einer Abweichung als Feld maskiert', () => {
+    const work = copyFixture({
+      edit: (w) => {
+        const path = join(w, 'data', 'alarm_keys.json.php');
+        const list = readPhp(path);
+        list.keys[0].label = 'Q';
+        writeFileSync(path, DATA_FILE_GUARD + JSON.stringify(list, null, 4));
+      },
+    });
+    scrubCopy(work);
+    const redact = makeRedactor(work);
+    const out = formatDifference({ path: 'antwort.body.keys.0', php: { id: 1, label: 'Q' }, go: undefined }, redact);
+    assert.ok(!out.includes('"Q"'), out);
+    assert.match(out, /<label maskiert>/);
+  });
+
+  it('eine kaputte config.json: Abbruch ohne einen Ausschnitt der Datei', () => {
+    const work = copyFixture({
+      edit: (w) => writeFileSync(join(w, 'config.json'), '{ "bark_key_status": "geheimwert0815", kaputt'),
+    });
+    assert.throws(() => scrubCopy(work), (error) => {
+      assert.equal(error.message, 'config.json nicht lesbar (kein gültiges JSON-Objekt)');
+      return true;
+    });
+  });
+});
+
 describe('Gleichlauf: Zeiten nur mit Grenzen', () => {
   it('Uhrzeiten in Text-Zeilen: HH:MM bis 1 min, HH:MM:SS bis 3 s – eine Stunde Versatz ist eine Abweichung', () => {
     assert.equal(closeText('OFFLINE seit 10:05', 'OFFLINE seit 10:06', true), true);

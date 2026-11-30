@@ -32,11 +32,12 @@
 // nur für die Fixture, nicht mit --data.
 import { execFileSync } from 'node:child_process';
 import {
-  chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
+  chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync,
+  writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { basename, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   ADMIN, MACHINE_TOKEN, READER, REPO, WATCHER_TOKEN, box, killAllServers, postForm, rawLogin, request, session, sleep,
   startBackend,
@@ -108,24 +109,68 @@ export function makeRedactor(work) {
       }
     }
   }
-  const pairs = [];
+  // Jeder Wert in jeder Form, in der er in einer Ausgabe stehen kann: roh,
+  // als JSON-Text, in PHPs \uXXXX-Form, mit \/ (PHP ohne
+  // JSON_UNESCAPED_SLASHES) - und dasselbe für seine ASCII-Form der
+  // Bark-Texte (barkAscii; eine Form ohne einen einzigen Buchstaben oder eine
+  // Ziffer, etwa „???? ??????“ für einen kyrillischen Namen, fällt weg - sie
+  // träfe jedes andere „????“).
+  const byForm = new Map();
   for (const map of Object.values(kinds)) {
     for (const [value, placeholder] of map) {
-      const json = JSON.stringify(value).slice(1, -1);
-      const php = json.replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-      for (const form of new Set([value, json, php])) pairs.push([form, placeholder]);
+      const ascii = barkAscii(value);
+      for (const base of /[A-Za-z0-9]/.test(ascii) ? [value, ascii] : [value]) {
+        const json = JSON.stringify(base).slice(1, -1);
+        const php = json.replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+        for (const form of [base, json, php]) {
+          for (const f of [form, form.replace(/\//g, '\\/')]) if (!byForm.has(f)) byForm.set(f, placeholder);
+        }
+      }
     }
   }
-  pairs.sort((a, b) => b[0].length - a[0].length);
+  // Ein Durchgang mit allen Formen, die längste zuerst: An jeder Stelle
+  // gewinnt der längste bekannte Wert, ein kürzerer greift nie in einen
+  // längeren. Davor steht kein Buchstabe und keine Ziffer; danach ebenso
+  // keiner - außer einem angehängten s oder es (Genitiv „Anna Probes“: der
+  // ganze Name wird ersetzt, das s bleibt).
+  const forms = [...byForm.keys()].sort((a, b) => b.length - a.length);
   const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const rules = pairs.map(([form, placeholder]) => [new RegExp(`(?<![\\p{L}\\p{N}])${escape(form)}(?![\\p{L}\\p{N}])`, 'gu'), placeholder]);
-  const fn = (text) => {
-    let out = String(text);
-    for (const [re, placeholder] of rules) out = out.replace(re, placeholder);
-    return out;
-  };
+  const edge = '[\\p{L}\\p{N}]';
+  const re = forms.length
+    ? new RegExp(`(?<!${edge})(?:${forms.map(escape).join('|')})(?=(?:e?s)?(?!${edge}))`, 'gu')
+    : null;
+  const fn = (text) => (re ? String(text).replace(re, (m) => byForm.get(m)) : String(text));
   fn.counts = Object.fromEntries(Object.entries(kinds).map(([k, m]) => [k, m.size]));
   return fn;
+}
+
+// bark_ascii (PHP, lib/common.php) bzw. bark.ASCII (Go, internal/bark) -
+// dieselbe feste Tabelle: So schreiben beide Server Namen in Bark-Texte.
+// Danach wird jedes übrige Zeichen außer Zeilenumbruch und druckbarem ASCII
+// zu „?“ (ein Zeichen, nicht ein Byte).
+const ASCII_TABLE = {
+  'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'Ä': 'Ae', 'Ö': 'Oe', 'Ü': 'Ue', 'ß': 'ss',
+  'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'å': 'a', 'æ': 'ae', 'ç': 'c',
+  'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e', 'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i',
+  'ñ': 'n', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'õ': 'o', 'ø': 'o',
+  'ù': 'u', 'ú': 'u', 'û': 'u', 'ý': 'y', 'ÿ': 'y',
+  'À': 'A', 'Á': 'A', 'Â': 'A', 'Ã': 'A', 'Å': 'A', 'Æ': 'Ae', 'Ç': 'C',
+  'È': 'E', 'É': 'E', 'Ê': 'E', 'Ë': 'E', 'Ì': 'I', 'Í': 'I', 'Î': 'I', 'Ï': 'I',
+  'Ñ': 'N', 'Ò': 'O', 'Ó': 'O', 'Ô': 'O', 'Õ': 'O', 'Ø': 'O',
+  'Ù': 'U', 'Ú': 'U', 'Û': 'U', 'Ý': 'Y',
+  'š': 's', 'Š': 'S', 'ž': 'z', 'Ž': 'Z', 'č': 'c', 'Č': 'C', 'ć': 'c', 'Ć': 'C',
+  'ł': 'l', 'Ł': 'L', 'ń': 'n', 'ś': 's', 'ź': 'z', 'ż': 'z', 'ę': 'e', 'ą': 'a',
+  'ğ': 'g', 'ş': 's', 'ı': 'i', 'İ': 'I',
+  '–': '-', '—': '-', '„': '"', '“': '"', '”': '"', '‘': "'", '’': "'", '…': '...',
+  '\r': '\n', '\t': ' ',
+};
+export function barkAscii(text) {
+  let out = '';
+  for (const ch of String(text).replace(/\r\n/g, '\n')) {
+    if (Object.hasOwn(ASCII_TABLE, ch)) out += ASCII_TABLE[ch];
+    else out += ch === '\n' || (ch >= ' ' && ch <= '~') ? ch : '?';
+  }
+  return out;
 }
 
 // Für die Ausgabe einer Abweichung: Felder aus SENSITIVE_FIELDS (an jeder
@@ -148,12 +193,13 @@ export function maskFields(value, path, redactFn) {
   return SENSITIVE_FIELDS.has(last) ? placeholder(last, value) : walk(value);
 }
 
-// Eine Abweichung als Text (vor redact): Pfad, dann beide Werte - je
-// höchstens 400 Zeichen, sensible Felder maskiert.
+// Eine Abweichung als Text: Pfad, dann beide Werte - sensible Felder
+// maskiert, ERST ersetzt, DANN auf 400 Zeichen gekürzt (ein an der Grenze
+// abgeschnittener Name wäre sonst nicht mehr zu erkennen und bliebe stehen).
 export function formatDifference(d, redactFn) {
   const show = (v) => {
     if (v === undefined) return '(fehlt)';
-    const text = JSON.stringify(maskFields(v, d.path, redactFn));
+    const text = redactFn(JSON.stringify(maskFields(v, d.path, redactFn)));
     return text.length > 400 ? `${text.slice(0, 400)}…` : text;
   };
   return `  ${d.path}\n    PHP: ${show(d.php)}\n    Go:  ${show(d.go)}`;
@@ -308,11 +354,23 @@ function filesUnder(dir) {
 // zuerst - ein Key, der in einem anderen steckt, zerstört diesen so nicht),
 // danach jede Datei nach jedem alten Key durchsucht: Ein Fund bricht ab.
 // Liefert { map: alt → neu, invented: Set der neuen Keys }.
+// config.json lesen: ein JSON-Objekt. Der Fehler nennt nie einen Ausschnitt
+// der Datei (JSON.parse zitiert die Stelle - dort kann ein Geheimnis stehen).
+function readConfigJson(path) {
+  let value;
+  try {
+    value = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    value = null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('config.json nicht lesbar (kein gültiges JSON-Objekt)');
+  return value;
+}
+
 export function scrubCopy(work) {
   const dataDir = join(work, 'data');
   const configPath = join(work, 'config.json');
-  const config = JSON.parse(readFileSync(configPath, 'utf8'));
-  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('config.json ist kein JSON-Objekt');
+  const config = readConfigJson(configPath);
   const files = [...filesUnder(dataDir), configPath];
   const old = [...new Set([...collectKeys(dataDir, config), ...sweepKeys(files)])];
   // Ein Key unter 5 Zeichen (ungültig) stünde als Teiltext in vielem anderen
@@ -358,7 +416,7 @@ export function scrubCopy(work) {
     throw new Error(`Bark-Keys ersetzt: ${old.length}, verblieben: ${left.length} (in ${[...new Set(left)].length} Datei(en)) – Abbruch, kein Server gestartet`);
   }
   // Auch die gesammelten Stellen tragen jetzt nur erfundene Keys.
-  const again = [...collectKeys(dataDir, JSON.parse(readFileSync(configPath, 'utf8'))), ...sweepKeys(files)];
+  const again = [...collectKeys(dataDir, readConfigJson(configPath)), ...sweepKeys(files)];
   const foreign = again.filter((key) => !invented.has(key));
   if (foreign.length) throw new Error(`nach dem Ersetzen ${foreign.length} Key(s), die nicht erfunden sind – Abbruch, kein Server gestartet`);
   say(`Bark-Keys ersetzt: ${old.length}, verblieben: 0`);
@@ -998,7 +1056,7 @@ function makePlan(seed) {
     testId: Number(entries[0].id),
     testKey: String(entries[0].key).trim(),
     deviceId: (() => {
-      const configured = JSON.parse(readFileSync(seed.configJson, 'utf8')).box_device_id;
+      const configured = readConfigJson(seed.configJson).box_device_id;
       if (typeof configured === 'string' && configured.trim() !== '') return configured.trim();
       const seen = readPhpJson(join(seed.data, 'latest_status.json.php'))?.device_id;
       return typeof seen === 'string' && seen !== '' ? seen : 'fw-box-1';
@@ -1172,7 +1230,16 @@ async function main() {
 
 // Nur als Programm laufen (die Tests importieren die Teile oben). Auch ein
 // unerwarteter Fehler geht durch redact - nie ein roher Stack.
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Als Programm gestartet? Verglichen über den echten Pfad (Verknüpfung,
+// Schreibweise des Laufwerks). Heißt die gestartete Datei parity.mjs, ohne
+// als diese erkannt zu werden, endet der Lauf laut mit 2 - nie still mit 0.
+const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+const realOf = (path) => {
+  try { return realpathSync.native(path); } catch { return null; }
+};
+const selfPath = realOf(fileURLToPath(import.meta.url));
+const startedPath = process.argv[1] ? realOf(resolve(process.argv[1])) : null;
+if (selfPath && startedPath && samePath(selfPath, startedPath)) {
   const fail = (error) => {
     sayErr(`Gleichlauf abgebrochen: ${error?.message ?? error}`);
     process.exitCode = 2;
@@ -1180,4 +1247,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   process.on('uncaughtException', (error) => { fail(error); process.exit(2); });
   process.on('unhandledRejection', (error) => { fail(error); process.exit(2); });
   main().then((code) => { process.exitCode = code; }, fail);
+} else if (process.argv[1] && basename(process.argv[1]) === 'parity.mjs') {
+  console.error('Gleichlauf nicht gestartet: parity.mjs wurde nicht als das gestartete Programm erkannt (Pfad?) – bitte mit node tests/backend/parity.mjs aufrufen.');
+  process.exitCode = 2;
 }

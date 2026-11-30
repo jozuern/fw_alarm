@@ -576,9 +576,12 @@ export function seedOwnedConfig(bark, seedConfig) {
 
 // config.json eines seed lesen: ein JSON-Objekt (wie json_encode(require
 // 'config.php')), sonst wirft es.
+// Der Fehler nennt nie einen Ausschnitt der Datei (JSON.parse zitierte die
+// Stelle - dort kann ein Geheimnis stehen).
 export function readSeedConfig(seed) {
-  const value = JSON.parse(readFileSync(seed.configJson, 'utf8'));
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`seed.configJson ist kein JSON-Objekt: ${seed.configJson}`);
+  let value = null;
+  try { value = JSON.parse(readFileSync(seed.configJson, 'utf8')); } catch { /* unten derselbe Fehler */ }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`seed.configJson nicht lesbar (kein gültiges JSON-Objekt): ${seed.configJson}`);
   return value;
 }
 
