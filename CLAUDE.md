@@ -672,8 +672,9 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   `important_notify_flags()` nur diese Schalter, nicht die ganze Tabelle).
   (7) `heartbeat_ok=0` zählt
   nur als Fehler, wenn `last_heartbeat` nicht `nie` ist — Schwellen für
-  `box_health` stehen doppelt (`cron/check_offline.php` und
-  `assets/app/logic.js`), beide Stellen anpassen.
+  `box_health` stehen dreifach (`cron/check_offline.php`,
+  `internal/watch/health.go` der Go-Fassung und `assets/app/logic.js`),
+  alle Stellen anpassen.
   Der Kurzbefehl-Link leitet Browser nach dem Umschalten per 303 auf
   `mute.php?done=…` um (ohne Token, schaltet nichts), damit Neu-Laden nicht
   erneut schaltet. NICHT einstellbar ist, was die Firmware selbst sendet

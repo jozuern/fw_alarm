@@ -679,7 +679,7 @@ Ruhezeit, Stellvertreter) gelten also auch für sie. Texte ASCII:
 
 | Anlass | Titel | Wiederholung |
 |---|---|---|
-| Notbetrieb (§6.3) | `Dashboard NOTBETRIEB` – Empfängerliste nicht lesbar; an wie viele Empfänger ein Alarm jetzt ginge und woher (Not-Kopie/Not-Liste); die Box behält ihre gespeicherte Liste (war zuletzt Demo-Modus: evtl. nur den Demo-Empfänger); Ausweg: Sicherung zurückspielen (`server/README.md`) | sofort, dann alle 24 h |
+| Notbetrieb (§6.3) | `Dashboard NOTBETRIEB` – Empfängerliste nicht lesbar; an wie viele Empfänger ein Alarm jetzt ginge und woher (Not-Kopie/Not-Liste); die Box behält ihre gespeicherte Liste (war zuletzt Demo-Modus: evtl. nur den Demo-Empfänger; das Dashboard zeigt dann den Demo-Modus der Not-Kopie, und Bestätigung wie Versand richten sich nach ihm – `demo_sync_ok` bleibt dabei aus, das Band warnt also vorsichtig, ein Relaisalarm ginge evtl. noch an alle, obwohl die Box vielleicht schon die Demo-Liste hält); Ausweg: Sicherung zurückspielen (`server/README.md`) | sofort, dann alle 24 h |
 | Rücksprung (§6.3) | `Dashboard: Stand zurueckgesetzt` – woraus gestartet wurde; die letzte Änderung kann fehlen (Stumm/Laut, Empfänger prüfen) | einmal (vorgemerkt, bis Bark sie angenommen hat) |
 | `runtime.json`/`sessions.json` nicht lesbar | `Dashboard: Laufzeitdaten verworfen` – alle melden sich neu an, die Box gilt bis zum nächsten Status als nie gesehen | einmal (vorgemerkt wie oben) |
 | Konfiguration fehlerhaft (§6.8) | `Dashboard: Konfiguration fehlerhaft` – es gilt die letzte gültige, alle Sitzungen wurden beendet, `fw-alarm check-config` nennt den Fehler | sofort, dann alle 24 h |
