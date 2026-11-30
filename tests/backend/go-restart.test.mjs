@@ -131,23 +131,33 @@ describe('Neustart und hartes Ende (nur Go)', { skip: BACKEND_KIND !== 'go' && '
 
   // Die Box ist bekannt (ihr letzter Status ist gesichert), dann kommt der
   // Push mit dem Alarm. Der Server antwortet darauf, bevor er etwas sichert
-  // (vor der Antwort nur Flüchtiges): Ein hartes Ende gleich danach verliert
-  // den Push samt Eintrag, der nächste Push der Box (sie meldet denselben
-  // Alarm weiter) verbucht ihn. Ein hartes Ende nach dem Sichern verbucht
-  // ihn nicht noch einmal.
+  // (vor der Antwort nur Flüchtiges). Zwei Wege, beide erzwungen:
+  //   verloren:  Die flüchtigen Daten lassen sich nicht sichern
+  //              (storage.fail('volatile')), dann hartes Ende - der Push
+  //              samt Eintrag ist fort; der nächste Push der Box (sie meldet
+  //              denselben Alarm weiter) verbucht ihn, genau einmal.
+  //   gesichert: Der Eintrag steht im Verlauf, dann hartes Ende - der
+  //              nächste Push verbucht ihn nicht noch einmal.
   const pushes = [['neue Firmware', (x) => (f) => x.status(f)], ['alte Firmware', (x) => (f) => x.oldStatus(f)]];
   for (const [firmware, push] of pushes) {
-    for (const [when, settleFirst] of [['gleich nach dem Push', false], ['nach dem Sichern', true]]) {
-      it(`hartes Ende ${when} eines Relaisalarms: genau ein relay_alarm (${firmware})`, async () => {
+    for (const [when, lost] of [['bevor der Push gesichert ist', true], ['nach dem Sichern', false]]) {
+      it(`hartes Ende ${when}: genau ein relay_alarm (${firmware})`, async () => {
         const send = push(b);
         const alarmFields = { last_alarm: '30.11.2026 10:05:00', ...(firmware === 'neue Firmware' ? { alarm_seq: '1' } : {}) };
         assert.equal((await send({ uptime_s: '360000' })).text, 'OK\n');
         assert.equal((await backend.state.boxStatus()).uptime_s, '360000', 'die Box ist bekannt und gesichert');
+        if (lost) await backend.storage.fail('volatile');
         assert.equal((await send({ uptime_s: '360010', ...alarmFields })).text, 'OK\n');
-        if (settleFirst) {
+        if (lost) {
+          const onDisk = backend.files.read('runtime.json');
+          assert.equal(onDisk.box.fields.find(([name]) => name === 'uptime_s')[1], '360000', 'der Push ist nicht gesichert');
+          assert.equal((backend.files.read('history.jsonl') ?? []).some((e) => e.event === 'relay_alarm'), false,
+            'der Eintrag ist nicht im Verlauf');
+        } else {
           assert.equal((await stored('relay_alarm')).length, 1, 'gesichert vor dem Abbruch');
         }
         await backend.hardKill();
+        if (lost) await backend.storage.repair('volatile');
         await backend.startServer();
         for (const uptime of ['360070', '360130']) {
           assert.equal((await send({ uptime_s: uptime, ...alarmFields })).text, 'OK\n');
@@ -208,12 +218,16 @@ describe('Neustart und hartes Ende (nur Go)', { skip: BACKEND_KIND !== 'go' && '
 
   it('kaputte Zustandsdatei: Rückfall mit Rücksprung, dann Notbetrieb', async () => {
     const anna = await admin.addKey('Anna', 'annakey00001');
+    // Ein Befehl, ausgeliefert, aber nicht quittiert.
+    await ok(admin.post({ action: 'enqueue', type: 'TEST' }));
+    assert.equal((await b.poll({ nonce: 'r0' })).kv.type, 'TEST');
     await admin.addKey('Ben', 'benkey000001');
     // Der gesicherte Stand nach Ben (jede Änderung ist vor ihrer Antwort
     // gesichert) - er wird gleich die Vorfassung.
     const older = backend.files.text('state.json');
     const prev = JSON.parse(older);
     assert.deepEqual(prev.recipients.map((k) => k.label), ['Anna', 'Ben']);
+    assert.equal(prev.commands.current.state, 'delivered');
     await admin.addKey('Carla', 'carlakey0001');
     await backend.stopServer();
     const cur = backend.files.read('state.json');
@@ -236,8 +250,26 @@ describe('Neustart und hartes Ende (nur Go)', { skip: BACKEND_KIND !== 'go' && '
       'die Empfänger der Vorfassung');
     assert.equal(list.version, prev.keys_version + 1000);
     assert.ok(list.version > cur.keys_version);
-    assert.equal((await b.poll({ nonce: 'r1' })).kv.keys_version, String(prev.keys_version + 1000));
+    const poll1 = await b.poll({ nonce: 'r1' });
+    assert.equal(poll1.kv.keys_version, String(prev.keys_version + 1000));
+    assert.equal(poll1.kv.type, 'NONE', 'der abgebrochene Befehl geht nicht noch einmal hinaus');
+    // Der ausgelieferte, nicht quittierte Befehl ist abgebrochen (die Box
+    // könnte ihn sonst ein zweites Mal ausführen).
+    const cancelledCmd = await backend.state.command();
+    assert.equal(cancelledCmd.id, prev.commands.current.id);
+    assert.equal(cancelledCmd.state, 'cancelled');
+    assert.equal(cancelledCmd.cancelled_by, 'system');
+    assert.equal(cancelledCmd.cancel_reason, 'Stand des Servers zurückgesetzt – nicht ausgeliefert.');
+    assert.equal((await admin.get('status')).command.state, 'cancelled');
+    // Die Befehlsnummer springt ebenfalls um 1000.
+    await ok(admin.post({ action: 'enqueue', type: 'TEST' }));
+    const poll2 = await b.poll({ nonce: 'r2' });
+    assert.equal(poll2.kv.type, 'TEST');
+    assert.equal(poll2.kv.id, String(prev.commands.next_id + 1000));
+    assert.ok(Number(poll2.kv.id) > cur.commands.next_id);
     const history = await backend.state.log();
+    assert.equal(history.filter((e) => e.event === 'cancelled' && e.command?.id === prev.commands.current.id).length, 1,
+      'der Abbruch steht im Verlauf');
     assert.equal(history.filter((e) => e.event === 'state_rewound').length, 1);
     assert.equal(new Set(history.map((e) => e.uid)).size, history.length, 'kein Eintrag doppelt im Verlauf');
     assert.equal(history.filter((e) => e.event === 'key_added' && e.label === 'Carla').length, 1,

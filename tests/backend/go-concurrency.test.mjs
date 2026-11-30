@@ -44,12 +44,21 @@ describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'n
   const linkOf = (entry, state) => `${backend.base}/api/mute.php?${new URLSearchParams({ t: entry.mute_token, state })}`;
   const events = async (name) => (await backend.state.log()).filter((e) => e.event === name);
   // Ein Alarm an den langsamen Empfänger läuft: Er ist gestartet und die
-  // Anfrage an Bark ist da (die Antwort kommt erst nach slowMs).
+  // Anfrage an Bark ist da (die Antwort kommt erst nach slowMs). Liefert
+  // { result, settled }: result = die Antwort des Alarms (Promise), settled =
+  // ob sie schon da ist. Bewusst KEIN Promise als Rückgabe – eine
+  // async-Funktion, die ein Promise liefert, übernähme es, und
+  // "await alarmRunning()" wartete dann das Ende des Alarms ab.
   async function alarmRunning() {
     const mark = backend.bark.mark();
-    const running = alarm();
-    await waitFor(() => backend.bark.to(SLOW_KEY, mark).length > 0, 'Alarm-Anfrage an den langsamen Empfänger');
-    return running;
+    const run = { settled: false };
+    run.result = alarm().finally(() => { run.settled = true; });
+    await waitFor(() => run.settled || backend.bark.to(SLOW_KEY, mark).length > 0,
+      'Alarm-Anfrage an den langsamen Empfänger');
+    // (Die Meldung erst bilden, wenn er schon fertig ist - ein await im
+    // Meldungstext wartete sonst immer das Ende des Alarms ab.)
+    if (run.settled) assert.fail(`der Alarm ist schon beantwortet: ${JSON.stringify(await run.result)}`);
+    return run;
   }
 
   it('20 Polls zugleich, ein wartender Befehl: genau eine Antwort trägt ihn, alle 200', async () => {
@@ -114,15 +123,13 @@ describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'n
   it('Status-Push alle 20 ms während "Alarm an alle" an einen langsamen Empfänger: jede Antwort 200 in unter 1 s', async () => {
     await admin.addKey('Langsam', SLOW_KEY);
     backend.bark.slowMs = 3000;
-    const running = alarmRunning();
-    let done = false;
-    const finished = running.then((res) => { done = true; return res; });
+    const run = await alarmRunning();
     const pushes = [];
-    for (let i = 0; !done; i++) {
+    for (let i = 0; !run.settled; i++) {
       pushes.push(timed(() => b.status({ uptime_s: String(360000 + i), rssi: String(-60 - (i % 10)) })));
       await sleep(20);
     }
-    const res = await finished;
+    const res = await run.result;
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.equal(res.message, '1/1 Empfänger erreicht.');
     const results = await Promise.all(pushes);
@@ -180,6 +187,13 @@ describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'n
         return r;
       },
     };
+    // Was "die Info kommt danach" von außen beweist: Die Antwort kam in unter
+    // 1 s, die Attrappe antwortet dem langsamen Empfänger erst nach 4 s – die
+    // Antwort hat also nicht auf Barks Antwort gewartet; und die Info kommt
+    // überhaupt an (nebenher, nach dem Zurückschalten). NICHT beweisbar von
+    // außen: ob die Anfrage an Bark erst nach der Antwort abging (die
+    // Attrappe merkt sich den Eingang, nicht das Ende) – das hält in Go
+    // TestExpireMessagesAfterUpdate (internal/mutes) fest.
     for (const [name, call] of Object.entries(calls)) {
       it(`überfällige Stummschaltung: ${name} antwortet in unter 1 s, die Info "wieder laut" kommt danach`, async () => {
         await overdue();
@@ -197,11 +211,12 @@ describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'n
     }
 
     it('während "Alarm an alle" an einen langsamen Empfänger antwortet keys_add in unter 1 s', async () => {
-      const running = await alarmRunning();
+      const run = await alarmRunning();
       const { ms, value } = await timed(() => admin.post({ action: 'keys_add', label: 'Neu', key: 'neukey000001' }));
+      assert.equal(run.settled, false, 'keys_add kam zurück, während der Alarm noch lief');
       assert.equal(value.ok, true, JSON.stringify(value));
       assert.ok(ms < QUICK_MS, `keys_add brauchte ${Math.round(ms)} ms`);
-      const res = await running;
+      const res = await run.result;
       assert.equal(res.ok, true, JSON.stringify(res));
       assert.equal(res.message, '2/2 Empfänger erreicht.');
     });

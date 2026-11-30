@@ -10,7 +10,7 @@ Server-Seite ändert oder ergänzt, schreibt den Test dazu hier.
 ```bash
 node --test "tests/backend/*.test.mjs"            # alles gegen PHP (ca. 1 min)
 node --test "tests/backend/box-poll-ack.test.mjs" # eine Datei
-bash tools/test-go.sh                             # alles gegen Go (ca. 3 min)
+bash tools/test-go.sh                             # alles gegen Go (ca. 2 min)
 bash tools/test-go.sh tests/backend/session.test.mjs   # gegen Go: genau diese Datei
 ```
 

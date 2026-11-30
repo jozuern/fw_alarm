@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  ADMIN, BACKEND_KIND, OTHER_PASSWORD_HASH, READER, STATUS_KEY, rawLogin, session, settle, startBackend, waitFor,
+  ADMIN, BACKEND_KIND, OTHER_PASSWORD_HASH, READER, STATUS_KEY, rawLogin, session, settle, sleep, startBackend, waitFor,
 } from './harness.mjs';
 
 const FAILED = 'Login fehlgeschlagen.';
@@ -56,7 +56,7 @@ describe('Kaputte Konfiguration (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur
     assert.match(notice.fields.body, STAMP);
     assert.match(notice.fields.body.replace(STAMP, ''), /^config\.toml ist fehlerhaft/);
     // Weiter kaputt: keine zweite Meldung bei jeder Prüfung (alle 2 s).
-    await new Promise((resolve) => { setTimeout(resolve, 4500); });
+    await sleep(4500);
     assert.equal(toAdmin(mark).length, 1);
   });
 
