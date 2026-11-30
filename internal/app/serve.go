@@ -170,6 +170,14 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	if err := prov.KeepCopies(cfg.StateDir); err != nil {
 		log.Warn("Kopie der Konfiguration nicht geschrieben", "err", err)
 	}
+	// Meldungen über Störungen des Servers selbst (Rücksprung, verworfene
+	// Laufzeitdaten, Notbetrieb, fehlerhafte Konfiguration): erst jetzt, da
+	// der Start nicht mehr scheitern kann – sie werden sofort versucht, und
+	// erst Run wartet beim Beenden auf diesen Versuch. Vor dem Steuer-Zugang
+	// (reload) und dem Konfig-Prüfer.
+	prov.OnChange(checker.OnConfig)
+	checker.OnStart(info)
+	checker.OnConfig(prov.OK())
 	// Was die Server annehmen; Schließen schließt immer auch das Original.
 	var httpAccept, ctlAccept net.Listener = httpLn, ctlLn
 	if o.wrapListener != nil {

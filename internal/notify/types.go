@@ -339,7 +339,7 @@ func typesFor(cfg *config.Config) []TypeDef {
 // admin_notify_global_specs). Den Stellvertreter (extra_id) wählt der Admin
 // aus der gepflegten Empfängerliste – so wird hier kein weiterer Bark-Key
 // eingetippt und gespeichert.
-func GlobalSpecs(c *core.Core) []OptionDef { return globalSpecsFor(c.Store.State()) }
+func GlobalSpecs(c *core.Core) []OptionDef { return globalSpecsFor(source(c)) }
 
 func globalSpecsFor(st *model.State) []OptionDef {
 	hours := make([]Choice, 24)

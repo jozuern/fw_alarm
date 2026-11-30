@@ -38,15 +38,43 @@ func (k KindSettings) Int(key string) int {
 // Konfiguration (sekundengenau), und ein Wert, den es nicht mehr gibt (etwa
 // der frühere Standard aus der Konfiguration oder ein gelöschter
 // Stellvertreter), fällt still auf den Standard. Gelesen wird nur aus dem
-// Speicher.
-func Settings(c *core.Core) Resolved { return resolve(c.Cfg(), c.Store.State()) }
+// Speicher – im Notbetrieb aus der Not-Kopie (source).
+func Settings(c *core.Core) Resolved { return resolve(c.Cfg(), source(c)) }
+
+// source: der Stand, aus dem die Einstellungen der Meldungen gelesen werden
+// – die EINE Stelle dafür. Im Notbetrieb ist der Zustand leer (alles fiele
+// auf die Standards: leise, abgeschaltete Arten wieder an, kein
+// Stellvertreter – gerade wenn "Dashboard NOTBETRIEB" durchkommen muss);
+// dann gelten die Einstellungen und die Empfänger der Not-Kopie, wie sie
+// beim Start gelesen wurde. Ohne lesbare Kopie: der (leere) Zustand, also
+// die Standards.
+func source(c *core.Core) *model.State {
+	if c.Store.Emergency() {
+		if r, ok := c.Store.Rescue(); ok {
+			return rescueState(r)
+		}
+	}
+	return c.Store.State()
+}
+
+// rescueState: ein Zustand nur mit dem, was die Meldungen brauchen – den
+// Einstellungen und den Empfängern (id, Key, Name: Stellvertreter und
+// seine Auswahl) der Not-Kopie.
+func rescueState(r model.Rescue) *model.State {
+	st := model.NewState()
+	st.Notify = r.Notify.Clone()
+	for _, x := range r.Recipients {
+		st.Recipients = append(st.Recipients, model.Recipient{ID: x.ID, Key: x.Key, Label: x.Label})
+	}
+	return st
+}
 
 // Snapshot liefert Arten, globale Einstellungen und den geltenden Stand aus
 // EINEM Stand von Konfiguration und Zustand – für eine Antwort, in der alle
 // drei zusammenpassen müssen (notify_list: jeder Wert ist eine der gezeigten
 // Möglichkeiten).
 func Snapshot(c *core.Core) (types []TypeDef, global []OptionDef, set Resolved) {
-	cfg, st := c.Cfg(), c.Store.State()
+	cfg, st := c.Cfg(), source(c)
 	return typesFor(cfg), globalSpecsFor(st), resolve(cfg, st)
 }
 
@@ -109,7 +137,7 @@ func Enabled(c *core.Core, kind string) bool { return Settings(c).Types[kind].En
 // outside_watcher wertet der Aufrufer nur aus, wenn der Außen-Wächter
 // eingerichtet ist).
 func ImportantFlags(c *core.Core) (boxOffline, nasWeb, outsideWatcher bool) {
-	types := c.Store.State().Notify.Types
+	types := source(c).Notify.Types
 	on := func(kind string) bool { return types[kind]["enabled"] != "0" }
 	return on(KindBoxOffline), on(KindNasWeb), on(KindOutsideWatcher)
 }

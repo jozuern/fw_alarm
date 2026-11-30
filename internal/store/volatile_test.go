@@ -377,3 +377,33 @@ func TestCloseWritesEverything(t *testing.T) {
 		t.Errorf("outbox nach Close nicht leer: %d", n)
 	}
 }
+
+// Die Not-Kopie folgt auch den Einstellungen der Meldungen an den Admin
+// (Aufgabe 23): Im Notbetrieb gelten die aus der Kopie.
+func TestRescueFollowsNotifySettings(t *testing.T) {
+	f := storetest.New()
+	s, _ := openFake(t, f)
+	rescue := func() model.Rescue {
+		b, _ := f.Get(at("recipients.rescue.json"))
+		return model.DecodeRescueLenient(b)
+	}
+	update(t, s, addRecipient("Dora", nil))
+	flush(t, s)
+	if r := rescue(); len(r.Notify.Types) != 0 {
+		t.Fatalf("Einstellungen vor der Änderung: %+v", r.Notify)
+	}
+	update(t, s, func(d *model.State) error {
+		d.Notify.Types["nas_web"] = map[string]string{"level": "critical"}
+		d.Notify.Global["extra_id"] = "1"
+		return nil
+	})
+	flush(t, s)
+	r := rescue()
+	if r.Notify.Types["nas_web"]["level"] != "critical" || r.Notify.Global["extra_id"] != "1" {
+		t.Errorf("Not-Kopie nach der Änderung der Meldungen: %+v", r.Notify)
+	}
+	got, _ := s.Rescue()
+	if len(got.Notify.Types) != 0 {
+		t.Errorf("außerhalb des Notbetriebs geliefert: %+v", got)
+	}
+}

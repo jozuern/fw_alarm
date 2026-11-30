@@ -53,7 +53,9 @@ type Checks struct {
 func NewChecks() *Checks { return &Checks{selfTestWait: 10 * time.Second} }
 
 // Register hängt die Abschnitte an w – in der Reihenfolge von
-// check_offline.php – und "Box offline/wieder da" an den Minutentakt.
+// check_offline.php, danach die Meldungen über Störungen des Servers
+// selbst – und "Box offline/wieder da" sowie diese Meldungen an den
+// Minutentakt.
 func (k *Checks) Register(w *Watcher) {
 	for _, s := range []Section{
 		k.begin,
@@ -65,11 +67,13 @@ func (k *Checks) Register(w *Watcher) {
 		k.boxHealth,      // 5) Auffälligkeiten an der Box
 		k.weeklyReport,   // 6) Wochenbericht
 		k.outsideWatcher, // 7) Außen-Wächter verstummt?
+		k.ownFaultsFull,  // neu: Störungen des Servers selbst (ownfaults.go)
 		k.end,
 	} {
 		w.AddFull(s)
 	}
 	w.AddMinute(k.minute)
+	w.AddMinute(ownFaultsMinute)
 }
 
 // pass ist der Zustand eines Laufs: was für alle Abschnitte gilt und welche
@@ -158,6 +162,21 @@ func (k *Checks) minute(ctx context.Context, w *Watcher, now time.Time) string {
 		return ""
 	}
 	return boxOfflineSection(ctx, w, now, p)
+}
+
+// listSection: ein Abschnitt, der aus der Empfängerliste liest
+// (Erinnerungen an Demo-Modus und Stumme, Wochenbericht) – im Notbetrieb
+// ausgesetzt: Dann ist der Zustand leer (die Liste ist nicht lesbar), der
+// Bericht meldete "0 Empfaenger", die Erinnerungen schwiegen, obwohl die
+// Not-Kopie im Demo-Modus stehen kann. Was sie sagen würden (Empfänger,
+// Demo-Empfänger, Stumme), trägt alle 24 h die Meldung "Dashboard
+// NOTBETRIEB" (ownfaults.go); ihre Merker bleiben unberührt.
+func (k *Checks) listSection(ctx context.Context, w *Watcher, fn func(p *pass) string) string {
+	if w.c.Store.Emergency() {
+		k.cur(w)
+		return ""
+	}
+	return k.fullSection(ctx, w, fn)
 }
 
 // fullSection: ein Abschnitt des vollen Laufs, nur mit Status-Key und

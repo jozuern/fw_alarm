@@ -16,7 +16,7 @@ import (
 // DemoEnabled statt nur des Schalters: Bei unplausiblem Demo-Key alarmiert
 // der Server die volle Liste – dann wäre "ALLE Alarme gehen nur an X" falsch.
 func (k *Checks) demo(ctx context.Context, w *Watcher, now time.Time) string {
-	return k.fullSection(ctx, w, func(p *pass) string {
+	return k.listSection(ctx, w, func(p *pass) string {
 		c := w.c
 		st := c.Store.State()
 		wa := c.Store.Runtime().Watch
@@ -79,7 +79,7 @@ func mutedLabels(w *Watcher, now time.Time, p *pass) (timed, permanent []string)
 // erinnern – stumme Empfänger bekommen echte Alarme nur OHNE Ton. Namen
 // setzt notify.Send auf ASCII um.
 func (k *Checks) mutes(ctx context.Context, w *Watcher, now time.Time) string {
-	return k.fullSection(ctx, w, func(p *pass) string {
+	return k.listSection(ctx, w, func(p *pass) string {
 		c := w.c
 		labels, _ := mutedLabels(w, now, p)
 		wa := c.Store.Runtime().Watch
@@ -107,7 +107,7 @@ func (k *Checks) mutes(ctx context.Context, w *Watcher, now time.Time) string {
 // Ganz verschweigen wäre falsch – wer seit Monaten lautlos ist, wurde
 // vielleicht schlicht vergessen.
 func (k *Checks) permanentMutes(ctx context.Context, w *Watcher, now time.Time) string {
-	return k.fullSection(ctx, w, func(p *pass) string {
+	return k.listSection(ctx, w, func(p *pass) string {
 		c := w.c
 		_, labels := mutedLabels(w, now, p)
 		wa := c.Store.Runtime().Watch

@@ -24,8 +24,9 @@ func (s *Store) readRescue() {
 
 // Rescue liefert die Not-Kopie, wie sie beim Start im Notbetrieb EINMAL
 // nachsichtig gelesen wurde – aus dem Speicher, ohne Auslegung; jeder
-// Aufruf bekommt eine eigene Liste. false: keine lesbare Kopie (keine
-// Datei, nicht lesbar) oder kein Notbetrieb – nur dort wird sie gelesen.
+// Aufruf bekommt eine eigene Liste und eigene Tabellen der Einstellungen.
+// false: keine lesbare Kopie (keine Datei, nicht lesbar) oder kein
+// Notbetrieb – nur dort wird sie gelesen.
 // Ließ sich die Datei lesen, war aber kein JSON, ist die Kopie leer;
 // Targets meldet dann ok=false (Aufgabe 20: Not-Liste der Konfiguration).
 func (s *Store) Rescue() (model.Rescue, bool) {
@@ -34,5 +35,6 @@ func (s *Store) Rescue() (model.Rescue, bool) {
 	}
 	r := *s.rescue
 	r.Recipients = slices.Clone(r.Recipients)
+	r.Notify = r.Notify.Clone()
 	return r, true
 }

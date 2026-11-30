@@ -65,7 +65,7 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   `cmd/fw-alarm/` verteilt nur auf die Unterbefehle (einzige Stelle mit
   `os.Exit`), alles andere liegt in `internal/` (`clock`, `bg`, `textde`,
   `config`, `model`, `store`, `bark`, `core`, `notify`, `logview`, `mutes`,
-  `web`, `box`, `mutelink` (Kurzbefehl-Link), `dashapi`, `alive` (api/alive.php), `watch` (Prüf-Lauf im Server: Abschnitte, Reihenfolge und Kennwörter wie `cron/check_offline.php`, die drei Ausfall-Abläufe getrennt in `selfcheck.go`/`offline.go`/`outside.go`), `control`, `app`, weitere folgen laut Plan). Die Zugangsregeln aller
+  `web`, `box`, `mutelink` (Kurzbefehl-Link), `dashapi`, `alive` (api/alive.php), `watch` (Prüf-Lauf im Server: Abschnitte, Reihenfolge und Kennwörter wie `cron/check_offline.php`, die drei Ausfall-Abläufe getrennt in `selfcheck.go`/`offline.go`/`outside.go`; Störungen des Servers selbst in `ownfaults.go`, einmalige in `watch.pending` vorgemerkt, bis Bark annimmt; im Notbetrieb gelten die Meldungs-Einstellungen der Not-Kopie), `control`, `app`, weitere folgen laut Plan). Die Zugangsregeln aller
   Dashboard-Aktionen stehen als EINE Tabelle in `internal/dashapi/actions.go`
   (wie `DASHBOARD_ACTIONS`), die Arten der Meldungen an den Admin samt
   Möglichkeiten in `internal/notify/types.go` (wie `admin_notify_types()`/

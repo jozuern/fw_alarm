@@ -206,7 +206,8 @@ func (s *Store) sessionsRun() (bool, error) {
 }
 
 // rescueRun schreibt die Not-Kopie aus dem geltenden Zustand neu, wenn sich
-// Liste oder Demo-Modus seit dem letzten Schreiben geändert haben. Erst die
+// Liste, Demo-Modus oder Einstellungen der Meldungen seit dem letzten
+// Schreiben geändert haben. Erst die
 // Version, dann der Zustand lesen (commit setzt erst den Zeiger, dann die
 // Version): Die Kopie ist mindestens so neu wie die Version.
 func (s *Store) rescueRun() (bool, error) {

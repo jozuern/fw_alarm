@@ -17,7 +17,7 @@ import (
 const reportHistory = 3000
 
 func (k *Checks) weeklyReport(ctx context.Context, w *Watcher, now time.Time) string {
-	return k.fullSection(ctx, w, func(p *pass) string {
+	return k.listSection(ctx, w, func(p *pass) string {
 		c := w.c
 		kind := p.kind("weekly_report")
 		local := now.In(p.loc)

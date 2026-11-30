@@ -36,7 +36,7 @@ type Used struct {
 //
 //  1. Status-Key (bark_key_status) und Einstellungen aus EINEM Stand von
 //     Konfiguration und Zustand (nur Speicher, keine Sperre – gesendet wird
-//     nie unter einer Sperre der Ablage).
+//     nie unter einer Sperre der Ablage; im Notbetrieb die Not-Kopie).
 //  2. Unbekannte Art (ein Tippfehler im Programm): "failed", bei leerem
 //     Status-Key "off" – nie still "off" bei eingetragenem Key, sonst hakte
 //     der Prüf-Lauf den Fall als erledigt ab.
@@ -63,7 +63,7 @@ type Used struct {
 // Bark-Clients dauert Send nie.
 func Send(ctx context.Context, c *core.Core, kind, title, body string, force bool) (result string, used Used) {
 	cfg := c.Cfg()
-	st := c.Store.State()
+	st := source(c) // im Notbetrieb die Not-Kopie
 	key := config.TrimPHP(cfg.BarkKeyStatus)
 	set := resolve(cfg, st)
 	row, known := set.Types[kind]

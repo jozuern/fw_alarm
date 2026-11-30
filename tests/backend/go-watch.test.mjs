@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  BACKEND_KIND, STATUS_KEY, box, now, session, startBackend,
+  BACKEND_KIND, STATUS_KEY, box, now, session, startBackend, waitFor,
 } from './harness.mjs';
 
 describe('Prüf-Lauf (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
@@ -159,5 +159,26 @@ describe('Prüf-Lauf (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () 
     out = await run();
     assert.ok(parts(out).includes('NOTIFIED_OFFLINE'), out);
     assert.equal(toAdmin(mark).length, 1);
+  });
+  // Störungen des Servers selbst (Entwurf §7): Eine unlesbare runtime.json
+  // legt der Start beiseite und fängt leer an - die Meldung darüber geht
+  // sofort hinaus, genau einmal; ein weiterer Neustart sendet nichts.
+  it('verworfene Laufzeitdaten: eine Meldung', async () => {
+    await backend.stopServer();
+    backend.files.corrupt('runtime.json');
+    const mark = backend.bark.mark();
+    await backend.startServer({ expectUnhealthy: true });
+    await waitFor(() => toAdmin(mark).length > 0, 'Meldung "Laufzeitdaten verworfen"');
+    let sent = toAdmin(mark);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].fields.title, 'Dashboard: Laufzeitdaten verworfen');
+    assert.match(text(sent[0]), /^runtime\.json war nicht lesbar und liegt beiseite /);
+
+    await backend.stopServer();
+    await backend.startServer();
+    const out = await run(); // ein voller Lauf versucht alles Vorgemerkte
+    assert.ok(!says(out, 'PENDING_NOTIFIED'), out);
+    sent = toAdmin(mark);
+    assert.equal(sent.length, 1, `nach dem Neustart: ${sent.map((m) => m.fields.title).join(', ')}`);
   });
 });

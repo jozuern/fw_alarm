@@ -207,3 +207,48 @@ func TestRescueRoundTrip(t *testing.T) {
 		t.Errorf("verändert:\n%s\n%s", b, mustJSON(t, out))
 	}
 }
+
+// Die Not-Kopie trägt die gespeicherten Einstellungen der Meldungen an den
+// Admin (Aufgabe 23) – kopiert, nicht geteilt; der nachsichtige Leser nimmt
+// sie, wie sie stehen (nur Texte), und eine ältere Kopie ohne das Feld
+// ergibt leere Einstellungen (= die Standards).
+func TestRescueCarriesNotify(t *testing.T) {
+	st := sampleState()
+	r := RescueFrom(st, t0)
+	if !reflect.DeepEqual(r.Notify, st.Notify) {
+		t.Fatalf("Einstellungen: %+v statt %+v", r.Notify, st.Notify)
+	}
+	r.Notify.Global["quiet_from"] = "23"
+	r.Notify.Types["box_offline"]["level"] = "passive"
+	if st.Notify.Global["quiet_from"] != "22" || st.Notify.Types["box_offline"]["level"] != "critical" {
+		t.Error("Not-Kopie teilt die Tabellen mit dem Zustand")
+	}
+
+	text := `{"schema":1,"recipients":[],"notify":{"global":{"extra_id":"7","sound":17,"x":null},` +
+		`"types":{"box_offline":{"enabled":"1","level":"critical","n":[1]},"kaputt":"keine Tabelle","mute_changed":{"enabled":"1"}}}}`
+	got := DecodeRescueLenient([]byte(text)).Notify
+	want := NotifyChoices{
+		Global: map[string]string{"extra_id": "7"},
+		Types: map[string]map[string]string{
+			"box_offline":  {"enabled": "1", "level": "critical"},
+			"mute_changed": {"enabled": "1"},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("nachsichtig gelesen: %+v", got)
+	}
+	for _, old := range []string{`{"schema":1,"recipients":[]}`, `{"notify":"kein Objekt"}`, `{"notify":{"global":[],"types":7}}`, "kaputt"} {
+		n := DecodeRescueLenient([]byte(old)).Notify
+		if n.Global == nil || n.Types == nil || len(n.Global) != 0 || len(n.Types) != 0 {
+			t.Errorf("%s: %+v", old, n)
+		}
+	}
+
+	// Rundweg mit Einstellungen und ohne (nil schreibt leere Tabellen).
+	for _, in := range []Rescue{RescueFrom(st, t0), {Schema: Schema}} {
+		b := mustJSON(t, in)
+		if again := mustJSON(t, DecodeRescueLenient(b)); string(again) != string(b) {
+			t.Errorf("verändert:\n%s\n%s", b, again)
+		}
+	}
+}

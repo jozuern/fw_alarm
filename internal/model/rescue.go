@@ -13,6 +13,13 @@ type Rescue struct {
 	WrittenAt  int64             `json:"written_at"`
 	DemoKeyID  int               `json:"demo_key_id"` // 0 = kein Demo-Modus
 	Recipients []RescueRecipient `json:"recipients"`
+	// Notify: die gespeicherten Einstellungen der Meldungen an den Admin, wie
+	// in state.json (Aufgabe 23) – im Notbetrieb gelten sie (notify.Settings),
+	// damit "Dashboard NOTBETRIEB" so dringlich ankommt, wie der Admin es
+	// eingestellt hat, abgeschaltete Arten abgeschaltet bleiben und der
+	// Stellvertreter erreicht wird. Fehlt das Feld (ältere Kopie), sind die
+	// Tabellen leer: Es gelten die Standards.
+	Notify NotifyChoices `json:"notify"`
 }
 
 // RescueRecipient ist ein Empfänger der Not-Kopie.
@@ -26,22 +33,36 @@ type RescueRecipient struct {
 	MutePermanent bool   `json:"mute_permanent"`
 }
 
-// MarshalJSON schreibt eine fehlende Liste als [] statt null.
+// MarshalJSON schreibt eine fehlende Liste als [] und fehlende Tabellen als
+// {} statt null.
 func (r Rescue) MarshalJSON() ([]byte, error) {
 	type plain Rescue
 	if r.Recipients == nil {
 		r.Recipients = []RescueRecipient{}
 	}
+	r.Notify = r.Notify.Clone()
 	return json.Marshal(plain(r))
+}
+
+// Clone liefert eine tiefe Kopie der Einstellungen; fehlende Tabellen
+// (nil) legt sie leer an.
+func (n NotifyChoices) Clone() NotifyChoices {
+	out := NotifyChoices{Global: copyMap(n.Global), Types: make(map[string]map[string]string, len(n.Types))}
+	for kind, values := range n.Types {
+		out.Types[kind] = copyMap(values)
+	}
+	return out
 }
 
 // RescueFrom baut die Not-Kopie aus dem festen Zustand (Spec §6.3): je
 // Empfänger id, Key, Name und Stumm-Zustand – nie Telefonnummer oder
-// Stumm-Token –, dazu der Demo-Empfänger, wenn der Demo-Modus an ist; now ist
+// Stumm-Token –, dazu der Demo-Empfänger, wenn der Demo-Modus an ist, und
+// die gespeicherten Einstellungen der Meldungen an den Admin; now ist
 // der Zeitpunkt des Schreibens. Was Targets daraus macht, ist genau das, was
 // Effective aus dem Zustand macht (TestRescueFrom).
 func RescueFrom(st *State, now time.Time) Rescue {
-	r := Rescue{Schema: Schema, WrittenAt: now.Unix(), Recipients: make([]RescueRecipient, 0, len(st.Recipients))}
+	r := Rescue{Schema: Schema, WrittenAt: now.Unix(), Recipients: make([]RescueRecipient, 0, len(st.Recipients)),
+		Notify: st.Notify.Clone()}
 	if st.Demo.Enabled {
 		r.DemoKeyID = st.Demo.KeyID
 	}
@@ -106,7 +127,7 @@ func (r Rescue) Targets(now time.Time, muteMax int) (targets []Target, demo bool
 // Unbrauchbare Daten ergeben eine leere Kopie. DemoKeyID bleibt, wie sie
 // steht – ob ein Empfänger dieser id übrig ist, entscheidet der Aufrufer.
 func DecodeRescueLenient(data []byte) Rescue {
-	out := Rescue{Recipients: []RescueRecipient{}}
+	out := Rescue{Recipients: []RescueRecipient{}, Notify: NotifyChoices{}.Clone()}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var doc any
@@ -121,6 +142,7 @@ func DecodeRescueLenient(data []byte) Rescue {
 	out.Schema = int(head.Int("schema"))
 	out.WrittenAt = head.Int("written_at")
 	out.DemoKeyID = int(head.Int("demo_key_id"))
+	out.Notify = lenientNotify(top["notify"])
 	list, _ := top["recipients"].([]any) // keine Liste: keine Empfänger
 	seen := make(map[string]bool, MaxRecipients)
 	for _, item := range list {
@@ -146,6 +168,35 @@ func DecodeRescueLenient(data []byte) Rescue {
 			MuteVolume:    int(min(10, max(0, e.Int("mute_volume")))),
 			MutePermanent: e.Bool("mute_permanent"),
 		})
+	}
+	return out
+}
+
+// lenientNotify liest die Einstellungen der Meldungen aus der Not-Kopie
+// nachsichtig: nur Texte zählen (so speichert sie state.json), alles andere
+// fällt weg – was notify daraus macht, prüft es ohnehin gegen die
+// angebotenen Werte. Kein Objekt: leere Tabellen (die Standards).
+func lenientNotify(v any) NotifyChoices {
+	out := NotifyChoices{}.Clone()
+	top, _ := v.(map[string]any)
+	out.Global = stringsOf(top["global"])
+	types, _ := top["types"].(map[string]any)
+	for kind, row := range types {
+		if m, ok := row.(map[string]any); ok {
+			out.Types[kind] = stringsOf(m)
+		}
+	}
+	return out
+}
+
+// stringsOf: die Texte eines Objekts; kein Objekt = leer.
+func stringsOf(v any) map[string]string {
+	out := map[string]string{}
+	m, _ := v.(map[string]any)
+	for k, x := range m {
+		if s, ok := x.(string); ok {
+			out[k] = s
+		}
 	}
 	return out
 }

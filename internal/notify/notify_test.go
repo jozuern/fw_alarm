@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"fwalarm/internal/config"
 	"fwalarm/internal/model"
+	"fwalarm/internal/store/storetest"
 )
 
 // Ruhezeit in vollen Stunden der Ortszeit; über Mitternacht; gleiche Stunden
@@ -703,4 +705,75 @@ func TestLoginNotices(t *testing.T) {
 	if reqs := b.take(); len(reqs) != 0 {
 		t.Errorf("abgeschaltet, trotzdem gesendet: %v", reqs)
 	}
+}
+
+// emergencyBench: ein Server im Notbetrieb (state.json unlesbar, keine
+// Vorfassung) mit dieser Not-Kopie.
+func emergencyBench(t *testing.T, rescue string) *bench {
+	t.Helper()
+	f := storetest.New()
+	f.Put(filepath.Join(filepath.FromSlash("/daten"), "state.json"), []byte("{kaputt"))
+	f.Put(filepath.Join(filepath.FromSlash("/daten"), "recipients.rescue.json"), []byte(rescue))
+	b := newBenchOn(t, f)
+	if !b.c.Store.Emergency() {
+		t.Fatal("kein Notbetrieb")
+	}
+	return b
+}
+
+// Im Notbetrieb gelten die Einstellungen der Meldungen aus der Not-Kopie
+// (Aufgabe 23): Dringlichkeit, eingeschaltete Arten und der Stellvertreter
+// – sonst ginge gerade "Dashboard NOTBETRIEB" leise hinaus. Eine Kopie ohne
+// das Feld: die Standards. notify_list (Snapshot) zeigt, was gilt.
+func TestSettingsInEmergency(t *testing.T) {
+	const recipients = `"recipients":[{"id":3,"key":"` + annaKey + `","label":"Anna"},{"id":5,"key":"` + jensKey + `","label":"Jens"}]`
+	t.Run("mit Einstellungen", func(t *testing.T) {
+		b := emergencyBench(t, `{"schema":1,`+recipients+`,"notify":{"global":{"extra_id":"5"},`+
+			`"types":{"box_offline":{"level":"critical"},"nas_web":{"level":"timeSensitive"},"mute_changed":{"enabled":"1"}}}}`)
+		res, used := b.send(KindBoxOffline, false)
+		reqs := b.take()
+		if res != Sent || used.Level != "critical" {
+			t.Errorf("box_offline: %q %+v", res, used)
+		}
+		if got := sortedCopy(keysOf(reqs)); !slices.Equal(got, []string{jensKey, statusKey}) {
+			t.Errorf("an %v – der Stellvertreter aus der Kopie fehlt", got)
+		}
+		for _, r := range reqs {
+			if r.Fields.Get("level") != "critical" {
+				t.Errorf("%s: level %q", r.Key, r.Fields.Get("level"))
+			}
+		}
+		if res, _ := b.send("mute_changed", false); res != Sent {
+			t.Errorf("mute_changed (in der Kopie an): %q", res)
+		}
+		b.take()
+		if s := Settings(b.c); s.Types[KindNasWeb].Values["level"] != "timeSensitive" || s.Global["extra_id"] != "5" {
+			t.Errorf("Settings: %+v / %+v", s.Types[KindNasWeb], s.Global)
+		}
+		_, global, set := Snapshot(b.c)
+		if set.Types[KindBoxOffline].Values["level"] != "critical" || !set.Types["mute_changed"].Enabled {
+			t.Errorf("Snapshot: %+v", set.Types[KindBoxOffline])
+		}
+		var extra []string
+		for _, g := range global {
+			if g.Key == "extra_id" {
+				for _, ch := range g.Choices {
+					extra = append(extra, ch.Value+"="+ch.Text)
+				}
+			}
+		}
+		if !slices.Equal(extra, []string{"0=niemand", "3=Anna", "5=Jens"}) {
+			t.Errorf("Auswahl des Stellvertreters: %v", extra)
+		}
+	})
+	t.Run("ältere Kopie ohne Einstellungen: Standards", func(t *testing.T) {
+		b := emergencyBench(t, `{"schema":1,`+recipients+`}`)
+		res, used := b.send(KindBoxOffline, false)
+		if res != Sent || used.Level != "passive" || len(b.take()) != 1 {
+			t.Errorf("box_offline: %q %+v", res, used)
+		}
+		if res, _ := b.send("mute_changed", false); res != Off {
+			t.Errorf("mute_changed (ab Werk aus): %q", res)
+		}
+	})
 }

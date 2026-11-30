@@ -57,11 +57,18 @@ type bench struct {
 
 func newBench(t *testing.T) *bench {
 	t.Helper()
+	return newBenchOn(t, storetest.New())
+}
+
+// newBenchOn: der Prüfstand auf einem vorbereiteten Datenordner (etwa einem
+// im Notbetrieb).
+func newBenchOn(t *testing.T, fsys *storetest.FaultFS) *bench {
+	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	b := &bench{t: t, clk: clock.NewFake(t0)}
 	srv := httptest.NewServer(http.HandlerFunc(b.serveBark))
 	t.Cleanup(srv.Close)
-	st, _, err := store.Open(filepath.FromSlash("/daten"), storetest.New(), clock.NewFake(t0), log)
+	st, _, err := store.Open(filepath.FromSlash("/daten"), fsys, clock.NewFake(t0), log)
 	if err != nil {
 		t.Fatal(err)
 	}
