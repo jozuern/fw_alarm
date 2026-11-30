@@ -70,7 +70,7 @@ import { createServer as createTcpServer } from 'node:net';
 import { join } from 'node:path';
 import {
   ADMIN, COMMAND_FIELDS, MARK_KINDS, MACHINE_TOKEN, READER, RECIPIENT_FIELDS, STATUS_KEY, TEST_PASSWORD_HASH,
-  now, sha256, sleep, stateError,
+  now, readSeedConfig, seedOwnedConfig, sha256, sleep, stateError,
 } from './harness.mjs';
 
 // ---- Feste Werte -----------------------------------------------------------
@@ -128,10 +128,80 @@ function tomlString(text) {
     const code = ch.codePointAt(0);
     if (ch === '"') out += '\\"';
     else if (ch === '\\') out += '\\\\';
+    // ' als Maskierung (Rückstrich u0027): drei ' hintereinander verböte der
+    // Wächter (HOST_RULE) - so
+    // geht auch ein übernommener Text mit ''' (seed) durch.
+    else if (ch === "'") out += '\\u0027';
     else if (code < 0x20 || code === 0x7f) out += `\\u${code.toString(16).padStart(4, '0')}`;
     else out += ch;
   }
   return `${out}"`;
+}
+
+// Liest die flache config.toml, die fw-alarm import-php schreibt (Ausgabe von
+// config.Write): Kommentare, leere Zeilen und je Zeile schlüssel = wert - Text
+// in "…" (Maskierungen \" \\ \b \t \n \f \r \uXXXX \UXXXXXXXX), ganze Zahl,
+// true/false oder eine Liste von Texten in einer Zeile. Alles andere wirft:
+// Der Treiber schreibt nie weiter, was er nicht verstanden hat.
+const SIMPLE_ESCAPES = { '"': '"', '\\': '\\', b: '\b', t: '\t', n: '\n', f: '\f', r: '\r' };
+function parseFlatToml(text) {
+  const values = {};
+  text.split('\n').forEach((raw, index) => {
+    const line = raw.replace(/\r$/, '');
+    if (line.trim() === '' || line.trimStart().startsWith('#')) return;
+    const fail = (why) => { throw new Error(`seed: config.toml der Übernahme, Zeile ${index + 1}: ${why}`); };
+    const m = /^([A-Za-z0-9_-]+) = (.*)$/.exec(line);
+    if (!m) fail(`nicht verstanden: ${line}`);
+    const [, key, rest] = m;
+    let pos = 0;
+    const str = () => {
+      if (rest[pos] !== '"') fail('Text erwartet');
+      pos++;
+      let out = '';
+      for (;;) {
+        if (pos >= rest.length) fail('Text ohne Ende');
+        const ch = rest[pos++];
+        if (ch === '"') return out;
+        if (ch !== '\\') { out += ch; continue; }
+        const esc = rest[pos++];
+        if (Object.hasOwn(SIMPLE_ESCAPES, esc)) { out += SIMPLE_ESCAPES[esc]; continue; }
+        const len = esc === 'u' ? 4 : esc === 'U' ? 8 : 0;
+        const hex = rest.slice(pos, pos + len);
+        if (!len || hex.length !== len || !/^[0-9A-Fa-f]+$/.test(hex)) fail(`unbekannte Maskierung \\${esc}`);
+        out += String.fromCodePoint(parseInt(hex, 16));
+        pos += len;
+      }
+    };
+    let value;
+    if (rest.startsWith('"')) {
+      value = str();
+    } else if (rest.startsWith('[')) {
+      value = [];
+      pos = 1;
+      if (rest[pos] === ']') pos++;
+      else {
+        for (;;) {
+          value.push(str());
+          if (rest.startsWith(', ', pos)) { pos += 2; continue; }
+          if (rest[pos] === ']') { pos++; break; }
+          fail('Liste nicht verstanden');
+        }
+      }
+    } else if (/^-?\d+$/.test(rest)) {
+      value = Number(rest);
+      pos = rest.length;
+      if (!Number.isSafeInteger(value)) fail('Zahl zu groß');
+    } else if (rest === 'true' || rest === 'false') {
+      value = rest === 'true';
+      pos = rest.length;
+    } else {
+      fail(`Wert nicht verstanden: ${rest}`);
+    }
+    if (pos !== rest.length) fail('nach dem Wert steht noch etwas');
+    if (Object.hasOwn(values, key)) fail(`${key} doppelt`);
+    values[key] = value;
+  });
+  return values;
 }
 
 function tomlValue(key, value) {
@@ -301,7 +371,7 @@ export async function startGo(root, bark, options = {}) {
   // "(manuell)"), Go ohne Eintrag den Wert aus dem PHP-Code - so sehen die
   // Tests unter beiden denselben Titel.
   if (!/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(bark.base)) throw new Error(`Bark-Attrappe nicht lokal: ${bark.base}`);
-  const baseConfig = {
+  let baseConfig = {
     bark_host: bark.base,
     state_dir: stateDir,
     listen: `127.0.0.1:${port}`,
@@ -992,9 +1062,52 @@ export async function startGo(root, bark, options = {}) {
     remove: (name) => rmBusy(checkName(name)),
   };
 
+  // ---- seed (harness.mjs) ---------------------------------------------------
+  // Die Daten der PHP-Fassung mit fw-alarm import-php in den (leeren)
+  // Datenordner übernehmen; aus der dabei geschriebenen config.toml werden
+  // die Werte des Prüfstands: bark_host, state_dir, listen, control_socket
+  // vorn, dann alles Übernommene, darüber die eigenen Zugänge und
+  // check_interval_seconds = 0. Die Datei der Übernahme selbst liest kein
+  // Server: Sie wird gleich wieder gelöscht (sie trägt das bark_host der
+  // Daten).
+  let seedReplaced = null;
+  const importSeed = async () => {
+    const imported = join(root, 'uebernahme.toml');
+    rmSync(imported, { force: true });
+    const r = await run(['import-php', '--data', options.seed.data, '--config-json', options.seed.configJson,
+      '--out-state', stateDir, '--out-config', imported], 120000);
+    if (r.code !== 0) throw new Error(`seed: fw-alarm import-php scheiterte (${r.code}):\n${r.stdout}${r.stderr}`);
+    let values;
+    try {
+      values = parseFlatToml(readFileSync(imported, 'utf8'));
+    } finally {
+      rmSync(imported, { force: true });
+    }
+    const owned = seedOwnedConfig(bark, readSeedConfig(options.seed));
+    const place = { state_dir: stateDir, listen: `127.0.0.1:${port}`, control_socket: socketPath };
+    const rest = { ...values };
+    for (const key of [...Object.keys(owned), ...Object.keys(place), 'check_interval_seconds']) delete rest[key];
+    const { bark_host: _host, ...ownedRest } = owned;
+    baseConfig = { bark_host: bark.base, ...place, ...rest, ...ownedRest, check_interval_seconds: 0 };
+    seedReplaced = [...Object.keys(owned), ...Object.keys(place), 'check_interval_seconds'];
+    return r.stdout;
+  };
+  let seedSummary = null;
+  // Das bark_host, das der Server liest: die eine Zeile der Datei (Wächter).
+  const configuredBarkHost = () => {
+    const line = readFileSync(configPath, 'utf8').split('\n').map((l) => l.replace(/\r$/, ''))
+      .find((l) => BENCH_HOST_LINE.test(l));
+    return line ? JSON.parse(line.slice(line.indexOf('=') + 1).trim()) : null;
+  };
+
   // ---- Start --------------------------------------------------------------
-  writeConfig({});
   try {
+    if (options.seed) seedSummary = await importSeed();
+    writeConfig({});
+    const barkHost = configuredBarkHost();
+    if (barkHost !== bark.base) {
+      throw new Error(`Go: bark_host der Konfiguration ist ${JSON.stringify(barkHost)}, nicht die eigene Attrappe ${bark.base} – kein Start`);
+    }
     await launch();
   } catch (error) {
     process.off('exit', killOnExit);
@@ -1006,6 +1119,9 @@ export async function startGo(root, bark, options = {}) {
     kind: 'go',
     base,
     dataDir: stateDir,
+    barkHost: configuredBarkHost(),
+    seedReplaced,
+    seedSummary,
     state,
     storage,
     files,
@@ -1100,6 +1216,7 @@ export async function startGo(root, bark, options = {}) {
       historyPieces = [];
       expectUnhealthy = false;
       configBroken = false;
+      if (options.seed) await importSeed();
       writeConfig({});
       await launch();
       if (failure) throw failure;

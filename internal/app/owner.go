@@ -1,7 +1,9 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -30,6 +32,22 @@ func checkOwner(dir string, euid int, command string) error {
 	}
 	return fmt.Errorf("der Datenordner %s gehört %s, dieser Aufruf läuft als Benutzer %d – was er dort anlegte, "+
 		"könnte der Server nicht lesen. Stattdessen: sudo -u %s fw-alarm %s", dir, name, euid, name, command)
+}
+
+// serveTarget: serve legt im Datenordner state.json, server.lock und Co. an
+// – von Hand als root gestartet (sudo fw-alarm serve) gehörten sie danach
+// root, und der Dienst könnte sie nicht lesen. Ein vorhandener Ordner muss
+// dem Aufrufer gehören (checkOwner); einen fehlenden legt der Server selbst
+// an – aber nie als root.
+func serveTarget(dir string, euid int) error {
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		if euid == 0 {
+			return fmt.Errorf("der Datenordner %s fehlt – als root angelegt gehörte er root, und der Dienst könnte ihn nicht lesen. "+
+				"Erst: install -d -o fwalarm -g fwalarm -m 0700 %s, dann: sudo -u fwalarm fw-alarm serve (oder systemctl start fw-alarm)", dir, dir)
+		}
+		return nil
+	}
+	return checkOwner(dir, euid, "serve")
 }
 
 // markerPlaces: wo report-failure den Merker crash-reported sucht und

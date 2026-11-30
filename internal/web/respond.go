@@ -17,6 +17,16 @@ func Text(w http.ResponseWriter, status int, body string) {
 	_, _ = io.WriteString(w, body) // scheitert nur, wenn der Aufrufer schon fort ist
 }
 
+// Forbidden antwortet auf ein falsches oder fehlendes Token (Box,
+// Außen-Wächter) wie PHPs http_response_code(403); exit('FORBIDDEN'): Rumpf
+// genau "FORBIDDEN", Inhaltstyp der Standard von PHP (text/html, UTF-8) –
+// die Antwort bleibt von außen dieselbe.
+func Forbidden(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = io.WriteString(w, "FORBIDDEN") // scheitert nur, wenn der Aufrufer schon fort ist
+}
+
 // JSON antwortet mit v als JSON (PHP: json_response), geschrieben wie
 // json_encode(…, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE):
 // "/" und <>& roh, alles außer ASCII als \uXXXX, ungültige Bytes als

@@ -116,11 +116,64 @@ die Chrome-Szenarien (`tests/dashboard/e2e/run.mjs`, README unter `tests/dashboa
 `harness.mjs` lädt ihn und hält alles Gemeinsame: Prüfstand, Bark-Attrappe,
 die Helfer der Tests und die Prüfungen der Eingaben, die für jeden Treiber
 gleich sind (dieselbe falsche Eingabe, derselbe Fehler). Ein Treiber liefert
-`kind`, `base`, `dataDir`, `words`, `configure()`, `reset()`,
+`kind`, `base`, `dataDir`, `words`, `barkHost`, `configure()`, `reset()`,
 `runWatchdog()`, `startServer()`/`stopServer()`, `serverLog()`, `stop()`
 und jeden Absichts-Helfer unter `state` und `storage`; `startBackend()`
 prüft all das gleich nach dem Start des Treibers und bricht ab, wenn etwas
 fehlt. Alles andere (Attrappe, übrige Helfer, Tests) bleibt gleich.
+`barkHost` ist das `bark_host`, das der Server wirklich liest (PHP: was
+`config.php` liefert, Go: die eine Zeile in `config.toml`): Jeder Treiber
+prüft VOR dem Start, dass es genau seine Bark-Attrappe ist, sonst startet
+er nicht.
+
+`startBackend({ kind, seed })`: `kind` (`'php'`/`'go'`) schlägt
+`FW_BACKEND`; `seed = { data: <Datenordner der PHP-Fassung>, configJson:
+<config.php als JSON> }` startet statt auf einem leeren Ordner auf diesen
+Daten – PHP kopiert den Ordner in seinen Datenordner und legt das JSON über
+seine Konfiguration, Go übernimmt die Daten mit `fw-alarm import-php` und
+nimmt die dabei geschriebene `config.toml`. Beide ersetzen gleich (Namen in
+`backend.seedReplaced`): `bark_host` (die eigene Attrappe), die Hashes der
+Tokens (Box; Außen-Wächter nur, wenn die Daten einen tragen), die Zugänge
+`ADMIN`/`READER`, und jeder behält seinen Ablageort (PHP `data_dir`,
+`health_check_url`; Go `state_dir`, `listen`, `control_socket`,
+`check_interval_seconds = 0`). `reset()` stellt dann die übernommenen Daten
+wieder her.
+
+## Gleichlauf: PHP und Go auf denselben Daten (`parity.mjs`)
+
+```bash
+node tests/backend/parity.mjs                                      # die Fixture
+node tests/backend/parity.mjs --data <ordner> --config-json <datei>  # andere Daten (nur auf dem PC)
+```
+
+Startet beide Fassungen nebeneinander auf einer Kopie derselben Daten
+(Standard: die künstliche Fixture `fixtures/php-data/`, neu erzeugt mit
+`php tests/backend/fixtures/php-data/make.php`), schickt beiden dieselbe
+Liste von Anfragen (jede Adresse mit GET/POST/HEAD/PUT/DELETE, Anmeldung,
+Lesen in beiden Rollen, Box alt und neu, Außen-Wächter, Kurzbefehl-Link,
+Wächter in vier Lagen, Alarm/Entwarnung LIVE und im Demo-Modus mit einem
+scheiternden Empfänger, Test-Push, Nachsendung) und vergleicht je Anfrage
+Status, die wichtigen Kopfzeilen, den Rumpf und was bei der Bark-Attrappe
+ankam (Zeitstempel maskiert, `server_time`/`csrf`/`seen_age_seconds` und
+Cookie-Werte fort, `?v=` maskiert, Zeitpunkte von „jetzt“ bis 3 s
+Unterschied gleich). Jede Abweichung steht mit beiden Werten in der
+Ausgabe; Rückgabe 1, sobald eine nicht in `ALLOWED` steht (dort jede
+bewusste Abweichung mit ihrem § des Entwurfs). Go baut das Skript selbst
+(oder `FW_GO_BIN`); `FW_PARITY_DUMP=<Teil des Namens>` zeigt beide
+Antworten der passenden Anfragen ganz.
+
+**Bark-Keys ersetzen, immer:** Vor jedem Start kopiert das Skript Ordner und
+JSON in einen eigenen Temp-Ordner (0700), ersetzt jeden Bark-Key
+(Empfänger in `alarm_keys.json` und `.bak`, Demo-Empfänger in
+`demo_mode.json` und `.bak`, `bark_keys_alarm`, `bark_key_status`) als
+Text in JEDER Datei der Kopie durch einen erfundenen (`ersatzkey0001` …),
+sucht danach jeden alten Key und bricht ab, wenn einer übrig ist – es gibt
+keinen Schalter, das zu lassen. Ausgabe `Bark-Keys ersetzt: <n>,
+verblieben: 0`. Erst dann starten die Server; beide müssen genau an ihre
+eigene Attrappe auf 127.0.0.1 senden, und am Ende prüft das Skript, dass
+jede Anfrage an beide Attrappen einen erfundenen Key trug. Der Temp-Ordner
+wird danach gelöscht (`FW_KEEP=1` lässt ihn liegen – bei echten Daten dann
+selbst löschen).
 
 **Go:** `bash tools/test-go.sh [dateien…]` baut `bin/fw-alarm` (ohne CGO, mit
 `vendor/`) und lässt die Dateien mit `FW_BACKEND=go` laufen; ohne Angabe alle

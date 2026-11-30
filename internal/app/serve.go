@@ -81,6 +81,12 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	}
 	cfg := prov.Get()
 
+	// Von Hand als root gestartet, legte der Server seine Dateien als root
+	// an – der Dienst könnte sie danach nicht lesen (wie state-bump).
+	if err := serveTarget(cfg.StateDir, os.Geteuid()); err != nil {
+		return fmt.Errorf("Start abgebrochen – %w", err)
+	}
+
 	st, info, err := store.Open(cfg.StateDir, store.OSFS(), clk, log)
 	if err != nil {
 		if errors.Is(err, store.ErrLocked) {

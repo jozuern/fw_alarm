@@ -47,4 +47,4 @@ func KeysVersion(c *core.Core) int {
 
 // forbidden: falsches oder fehlendes Maschinen-Token (PHP:
 // require_machine_auth) – 403, Rumpf genau "FORBIDDEN".
-func forbidden(w http.ResponseWriter) { web.Text(w, http.StatusForbidden, "FORBIDDEN") }
+func forbidden(w http.ResponseWriter) { web.Forbidden(w) }

@@ -158,7 +158,8 @@ func TestAliveAnswer(t *testing.T) {
 		"Token als Liste": b.call(http.MethodPost, "", url.Values{"token[]": {watcherToken}}),
 		"PUT":             b.call(http.MethodPut, "", url.Values{"token": {watcherToken}}),
 	} {
-		if rec.Code != 403 || rec.Body.String() != "FORBIDDEN" {
+		// Inhaltstyp wie PHP (Gleichlauf, parity.mjs): dessen Standard text/html.
+		if rec.Code != 403 || rec.Body.String() != "FORBIDDEN" || rec.Header().Get("Content-Type") != "text/html; charset=UTF-8" {
 			t.Errorf("%s: %d %q", name, rec.Code, rec.Body.String())
 		}
 	}

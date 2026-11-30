@@ -78,7 +78,7 @@ func Handler(c *core.Core, startedAt time.Time) web.Handler {
 		}
 		token := f.Get("token")
 		if r.Method != http.MethodPost || token == "" || !tokenMatches(expected, token) {
-			web.Text(w, http.StatusForbidden, "FORBIDDEN")
+			web.Forbidden(w)
 			return
 		}
 

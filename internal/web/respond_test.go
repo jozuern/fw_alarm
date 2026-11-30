@@ -15,6 +15,17 @@ func TestText(t *testing.T) {
 	}
 }
 
+// Forbidden antwortet wie PHPs http_response_code(403); exit('FORBIDDEN'):
+// Rumpf genau FORBIDDEN, Inhaltstyp der Standard von PHP (default_mimetype
+// text/html, default_charset UTF-8) – gefunden im Gleichlauf (parity.mjs).
+func TestForbiddenLikePHP(t *testing.T) {
+	rec := httptest.NewRecorder()
+	Forbidden(rec)
+	if rec.Code != 403 || rec.Body.String() != "FORBIDDEN" || rec.Header().Get("Content-Type") != "text/html; charset=UTF-8" {
+		t.Errorf("%d %q %q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
+	}
+}
+
 // JSON schreibt wie PHPs json_encode(…, JSON_UNESCAPED_SLASHES |
 // JSON_INVALID_UTF8_SUBSTITUTE): Schrägstriche und <>& roh, alles außer
 // ASCII als Rückstrich-u mit vier Hex-Ziffern, kaputte Bytes als U+FFFD,

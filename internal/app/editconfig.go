@@ -27,6 +27,10 @@ const (
 	// von einem abgebrochenen Lauf (Absturz, SIGKILL, Stromausfall) – eine
 	// laufende Sitzung schreibt ihre Kopie beim Speichern neu.
 	staleEditAge = time.Hour
+	// editorTermWait: so lange darf ein Editor nach SIGTERM (Abbruch) noch
+	// laufen, bevor er hart beendet wird – nano und vim stellen in der Zeit
+	// das Terminal wieder her (nano sichert den Text in <kopie>.save).
+	editorTermWait = time.Second
 )
 
 // errChangedMeanwhile: config.toml ist nicht mehr der Stand, von dem die
@@ -57,8 +61,10 @@ var errChangedMeanwhile = errors.New("config.toml wurde inzwischen geändert")
 //     Datei sofort neu (reload); sein Urteil wird ausgegeben.
 //
 // SIGINT (Ctrl-C), SIGTERM und SIGHUP (getrennte SSH-Verbindung) brechen
-// ab: Ein laufender Editor wird beendet, die Kopie gelöscht – sie trägt die
-// ganze Konfiguration samt Geheimnissen –, Rückgabe 1.
+// ab: Ein laufender Editor wird beendet (erst SIGTERM, nach editorTermWait
+// SIGKILL), die Kopie gelöscht – sie trägt die ganze Konfiguration samt
+// Geheimnissen –, ebenso was der Editor daneben anlegte (nano
+// <kopie>.save, vim .<kopie>.swp), Rückgabe 1.
 //
 // Rückgabe 0: ersetzt (der Server hat neu geladen oder läuft nicht) oder
 // nichts geändert. 1: verworfen, abgebrochen, der Editor scheiterte, die
@@ -128,11 +134,12 @@ type editSession struct {
 	getenv             func(string) string
 	stdout, stderr     io.Writer
 
-	mu        sync.Mutex
-	tmpPath   string
-	copyState int
-	aborted   bool
-	editor    *os.Process
+	mu         sync.Mutex
+	tmpPath    string
+	copyState  int
+	aborted    bool
+	editor     *os.Process
+	editorDone chan struct{} // geschlossen, sobald der laufende Editor fort ist
 }
 
 // run ist der Ablauf ohne Abbruch von außen (Schritte 1–5).
@@ -232,6 +239,9 @@ func (s *editSession) dropCopy() {
 }
 
 func (s *editSession) dropCopyLocked() {
+	if s.tmpPath != "" {
+		s.dropSideFilesLocked()
+	}
 	if s.copyState != copyOpen {
 		return
 	}
@@ -242,15 +252,46 @@ func (s *editSession) dropCopyLocked() {
 	s.copyState = copyGone
 }
 
-// abort: ein Signal kam. Ein laufender Editor wird beendet, die Kopie
-// gelöscht; war config.toml schon ersetzt, sagt es das.
+// editorSideFiles: was ein Editor neben der Kopie anlegt und was dieselben
+// Geheimnisse trägt – nano beim Ende durch SIGHUP/SIGTERM <kopie>.save, vim
+// seine Auslagerung .<kopie>.swp (bleibt nach SIGKILL liegen).
+func editorSideFiles(copyPath string) []string {
+	dir, name := filepath.Split(copyPath)
+	return []string{copyPath + ".save", filepath.Join(dir, "."+name+".swp")}
+}
+
+// dropSideFilesLocked löscht die Nebendateien des Editors zur Kopie (unter
+// mu): nur gewöhnliche Dateien (Lstat), die dem Aufrufer gehören.
+func (s *editSession) dropSideFilesLocked() {
+	euid := os.Geteuid()
+	for _, path := range editorSideFiles(s.tmpPath) {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if uid, _, ok := ownerOf(info); ok && uid != euid {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(s.stderr, "Hinweis: %s nicht gelöscht: %v\n", path, err)
+		}
+	}
+}
+
+// abort: ein Signal kam. Ein laufender Editor wird beendet (stopEditor),
+// die Kopie samt Nebendateien des Editors gelöscht; war config.toml schon
+// ersetzt, sagt es das. Auf den Editor wird außerhalb von mu gewartet:
+// aborted ist dann schon gesetzt, run kann nichts mehr ersetzen.
 func (s *editSession) abort(sig os.Signal) int {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.aborted = true
-	if s.editor != nil {
-		_ = s.editor.Kill() // ist er schon fort, ist das recht so
+	editor, exited := s.editor, s.editorDone
+	s.mu.Unlock()
+	if editor != nil {
+		stopEditor(editor, exited)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.copyState == copyReplaced {
 		fmt.Fprintf(s.stderr, "Abgebrochen (%v) – config.toml war schon ersetzt; ein laufender Server liest sie innerhalb weniger Sekunden selbst.\n", sig)
 		return 1
@@ -258,6 +299,26 @@ func (s *editSession) abort(sig os.Signal) int {
 	s.dropCopyLocked()
 	fmt.Fprintf(s.stderr, "Abgebrochen (%v) – Kopie gelöscht, config.toml unverändert.\n", sig)
 	return 1
+}
+
+// stopEditor beendet einen laufenden Editor: erst SIGTERM – nano und vim
+// stellen dann das Terminal wieder her –, nach editorTermWait SIGKILL.
+// Kehrt zurück, wenn er fort ist (exited zu) oder auch nach SIGKILL nicht
+// binnen editorTermWait endete. Wo es kein SIGTERM gibt (Windows), gleich
+// hart.
+func stopEditor(p *os.Process, exited <-chan struct{}) {
+	if err := p.Signal(syscall.SIGTERM); err == nil {
+		select {
+		case <-exited:
+			return
+		case <-time.After(editorTermWait):
+		}
+	}
+	_ = p.Kill() // ist er schon fort, ist das recht so
+	select {
+	case <-exited:
+	case <-time.After(editorTermWait):
+	}
 }
 
 // runEditor öffnet die Kopie im Editor: $VISUAL, sonst $EDITOR, sonst nano.
@@ -278,14 +339,16 @@ func (s *editSession) runEditor() error {
 		return errors.New("abgebrochen")
 	}
 	err := cmd.Start()
+	exited := make(chan struct{})
 	if err == nil {
-		s.editor = cmd.Process
+		s.editor, s.editorDone = cmd.Process, exited
 	}
 	s.mu.Unlock()
 	if err == nil {
 		err = cmd.Wait()
+		close(exited) // vor mu: abort wartet darauf, ohne mu zu halten
 		s.mu.Lock()
-		s.editor = nil
+		s.editor, s.editorDone = nil, nil
 		s.mu.Unlock()
 	}
 	if err != nil {
@@ -351,13 +414,15 @@ func askEditAgain(in *bufio.Reader, out io.Writer) bool {
 }
 
 // sweepStaleCopies löscht Kopien abgebrochener Läufe neben target: Name
-// genau ".<name>.<Zahl>.edit" (wie os.CreateTemp sie anlegt), eine
-// gewöhnliche Datei, die dem Aufrufer gehört, seit staleEditAge
-// unverändert. Eine laufende zweite Sitzung bleibt so unberührt (sie
-// schreibt ihre Kopie beim Speichern neu).
+// genau ".<name>.<Zahl>.edit" (wie os.CreateTemp sie anlegt) oder eine
+// Nebendatei des Editors dazu (editorSideFiles: ".<name>.<Zahl>.edit.save",
+// "..<name>.<Zahl>.edit.swp"), eine gewöhnliche Datei, die dem Aufrufer
+// gehört, seit staleEditAge unverändert. Eine laufende zweite Sitzung
+// bleibt so unberührt (sie schreibt ihre Kopie beim Speichern neu).
 func sweepStaleCopies(target string, now time.Time, stdout, stderr io.Writer) {
 	dir := filepath.Dir(target)
-	pattern := regexp.MustCompile(`^\.` + regexp.QuoteMeta(filepath.Base(target)) + `\.[0-9]+\.edit$`)
+	copyName := regexp.QuoteMeta(filepath.Base(target)) + `\.[0-9]+\.edit`
+	pattern := regexp.MustCompile(`^(?:\.` + copyName + `(?:\.save)?|\.\.` + copyName + `\.swp)$`)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return // dann scheitert gleich das Anlegen der Kopie mit einem klaren Fehler

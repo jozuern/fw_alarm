@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -23,6 +25,8 @@ import (
 //	unbreak                 diese Zeile wieder entfernen
 //	keep                    nichts ändern
 //	fail                    mit Rückgabe 3 enden
+//	term                    auf SIGTERM warten, dann <kopie>.save schreiben
+//	                        und enden (wie nano; FW_FAKE_EDITOR_TERM)
 //	race                    wie eine zweite Sitzung: config.toml selbst
 //	                        (FW_FAKE_EDITOR_ORIGINAL) bekommt eine Zeile,
 //	                        die Kopie eine gültige Änderung
@@ -66,6 +70,20 @@ func TestFakeEditor(t *testing.T) {
 	}
 	text := string(data)
 	switch {
+	case step == "term":
+		// Wie nano: wartet, bis SIGTERM kommt, sichert dann den Text in
+		// <kopie>.save und endet. FW_FAKE_EDITOR_TERM: Merker "SIGTERM
+		// bekommen"; <Merker>.bereit sagt, dass der Editor darauf wartet.
+		mark := os.Getenv("FW_FAKE_EDITOR_TERM")
+		sigs := make(chan os.Signal, 1)
+		signal.Notify(sigs, syscall.SIGTERM)
+		if err := os.WriteFile(mark+".bereit", nil, 0o600); err != nil {
+			os.Exit(2)
+		}
+		<-sigs
+		_ = os.WriteFile(path+".save", data, 0o600)
+		_ = os.WriteFile(mark, []byte("SIGTERM"), 0o600)
+		os.Exit(0)
 	case step == "fail":
 		os.Exit(3)
 	case step == "break":
@@ -304,13 +322,22 @@ func TestEditConfig(t *testing.T) {
 		stale := filepath.Join(dir, "."+base+".123456.edit")
 		fresh := filepath.Join(dir, "."+base+".987654.edit")
 		other := filepath.Join(dir, "."+base+".abc.edit") // kein Name von edit-config
-		for _, p := range []string{stale, fresh, other} {
+		// Was Editoren neben einer Kopie liegen lassen (tragen dieselben
+		// Geheimnisse): nano nach SIGHUP/SIGTERM <kopie>.save, vim nach
+		// SIGKILL .<kopie>.swp – alt weg, frisch (laufende Sitzung) bleibt,
+		// ein ähnlicher Name ebenso.
+		staleSave := stale + ".save"
+		staleSwap := filepath.Join(dir, ".."+base+".123456.edit.swp")
+		freshSwap := filepath.Join(dir, ".."+base+".987654.edit.swp")
+		otherSave := stale + ".save.bak"
+		otherSwap := filepath.Join(dir, "."+base+".123456.edit.swp") // ohne den Punkt von vim
+		for _, p := range []string{stale, fresh, other, staleSave, staleSwap, freshSwap, otherSave, otherSwap} {
 			if err := os.WriteFile(p, []byte("geheim"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
 		old := time.Now().Add(-2 * time.Hour)
-		for _, p := range []string{stale, other} {
+		for _, p := range []string{stale, other, staleSave, staleSwap, otherSave, otherSwap} {
 			if err := os.Chtimes(p, old, old); err != nil {
 				t.Fatal(err)
 			}
@@ -319,10 +346,12 @@ func TestEditConfig(t *testing.T) {
 		if r.code != 0 {
 			t.Fatalf("Rückgabe %d %s", r.code, r.stder)
 		}
-		if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("alte Kopie liegt noch da: %v", err)
+		for _, p := range []string{stale, staleSave, staleSwap} {
+			if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s liegt noch da: %v", filepath.Base(p), err)
+			}
 		}
-		for _, p := range []string{fresh, other} {
+		for _, p := range []string{fresh, other, freshSwap, otherSave, otherSwap} {
 			if _, err := os.Stat(p); err != nil {
 				t.Errorf("%s entfernt: %v", filepath.Base(p), err)
 			}
@@ -388,6 +417,14 @@ func TestEditConfigAbortDropsCopy(t *testing.T) {
 		getenv: func(string) string { return "" }, stdout: &bytes.Buffer{}, stderr: &errOut}
 	if !s.makeCopy() {
 		t.Fatal(errOut.String())
+	}
+	// Was ein Editor beim Abbruch neben der Kopie hinterlässt: nano
+	// <kopie>.save, vim .<kopie>.swp – beides trägt die Geheimnisse.
+	dir, name := filepath.Split(s.tmpPath)
+	for _, p := range []string{s.tmpPath + ".save", filepath.Join(dir, "."+name+".swp")} {
+		if err := os.WriteFile(p, original, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if code := s.abort(os.Interrupt); code != 1 || !strings.Contains(errOut.String(), "Abgebrochen") {
 		t.Errorf("abort: %d %q", code, errOut.String())

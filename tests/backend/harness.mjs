@@ -15,7 +15,7 @@
 // Aufruf: node --test "tests/backend/*.test.mjs"            (PHP)
 //         bash tools/test-go.sh [dateien…]                   (Go)
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -451,8 +451,25 @@ function contractHelpers(kind, part, impl, inputs) {
 }
 
 // ============================ START =========================================
+// options.kind: welche Fassung ('php' | 'go') - überschreibt FW_BACKEND (der
+//   Gleichlauf in parity.mjs startet beide nebeneinander).
 // options.config: Abweichungen von der Standard-Konfiguration ab dem Start.
 // options.port: fester Port statt eines freien (Handarbeit, serve.mjs).
+// options.seed: { data: <Datenordner der PHP-Fassung>, configJson: <config.php
+//   als JSON> } - statt leer startet der Server auf diesen Daten (nur gelesen,
+//   der Treiber arbeitet auf einer Kopie). PHP kopiert den Ordner in seinen
+//   Datenordner und legt das JSON über seine Konfiguration; Go übernimmt die
+//   Kopie mit fw-alarm import-php in seinen Datenordner und nimmt die dabei
+//   geschriebene config.toml. Beide ersetzen gleich (und nennen die Namen in
+//   backend.seedReplaced): bark_host (ihre eigene Bark-Attrappe), die Hashes
+//   der Tokens (Box, Außen-Wächter), die Zugänge des Dashboards (ADMIN,
+//   READER) - und jeder behält seinen eigenen Ablageort (PHP data_dir,
+//   health_check_url; Go state_dir, listen, control_socket,
+//   check_interval_seconds). reset() stellt die übernommenen Daten wieder
+//   her. Fremde Daten vorher von Bark-Keys befreien: das tut parity.mjs.
+// Jeder Treiber liefert backend.barkHost: das bark_host, das sein Server
+// wirklich liest - geprüft, BEVOR der Server startet (sonst wirft der Start):
+// genau die eigene Bark-Attrappe.
 // Treiber-Vertrag: kind, base, dataDir, configure, runWatchdog, reset, stop,
 // stopServer()/startServer() (Server anhalten/wieder starten: gleicher Port,
 // Daten unberührt), serverLog() sowie state, storage und words (siehe
@@ -509,8 +526,48 @@ function checkDriver(kind, driver) {
   if (missing.length) throw new Error(`Treiber "${kind}": ohne ${missing.join(', ')}`);
 }
 
+// Was als seed taugt: zwei vorhandene Pfade (Ordner und Datei).
+function checkSeed(seed) {
+  if (seed === undefined) return;
+  if (!seed || typeof seed !== 'object' || typeof seed.data !== 'string' || typeof seed.configJson !== 'string') {
+    throw new Error('startBackend: seed als { data: <Ordner>, configJson: <Datei> }');
+  }
+  if (!existsSync(seed.data) || !statSync(seed.data).isDirectory()) throw new Error(`startBackend: seed.data ist kein Ordner: ${seed.data}`);
+  if (!existsSync(seed.configJson) || !statSync(seed.configJson).isFile()) throw new Error(`startBackend: seed.configJson ist keine Datei: ${seed.configJson}`);
+}
+
+// Die Schlüssel der Konfiguration, die beide Treiber bei einem seed durch
+// ihre eigenen ersetzen (ohne den Ablageort, der je Fassung anders heißt).
+// Wert = was an ihre Stelle kommt; bark_host setzt jeder Treiber selbst.
+// Den Hash des Außen-Wächters nur, wenn die Daten selbst einen tragen (sonst
+// gäbe es die Meldungsart outside_watcher nur durch den Prüfstand - und die
+// Übernahme hätte ihre Einstellungen schon verworfen).
+export function seedOwnedConfig(bark, seedConfig) {
+  const owned = {
+    bark_host: bark.base,
+    machine_token_sha256: sha256(MACHINE_TOKEN),
+    watcher_token_sha256: sha256(WATCHER_TOKEN),
+    dashboard_user: ADMIN.user,
+    dashboard_password_hash: TEST_PASSWORD_HASH,
+    dashboard_readonly_user: READER.user,
+    dashboard_readonly_password_hash: TEST_PASSWORD_HASH,
+  };
+  const watcherHash = seedConfig?.watcher_token_sha256;
+  if (typeof watcherHash !== 'string' || watcherHash.trim() === '') delete owned.watcher_token_sha256;
+  return owned;
+}
+
+// config.json eines seed lesen: ein JSON-Objekt (wie json_encode(require
+// 'config.php')), sonst wirft es.
+export function readSeedConfig(seed) {
+  const value = JSON.parse(readFileSync(seed.configJson, 'utf8'));
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`seed.configJson ist kein JSON-Objekt: ${seed.configJson}`);
+  return value;
+}
+
 export async function startBackend(options = {}) {
-  const kind = BACKEND_KIND;
+  const kind = options.kind ?? BACKEND_KIND;
+  checkSeed(options.seed);
   if (!DRIVERS[kind]) {
     throw new Error(`Unbekanntes FW_BACKEND "${kind}" (vorhanden: ${Object.keys(DRIVERS).join(', ')})`);
   }
@@ -537,6 +594,13 @@ export async function startBackend(options = {}) {
     await bark.stop();
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     throw error;
+  }
+  // Letzte Prüfung vor dem ersten Aufruf: Der Server liest genau die
+  // eigene Bark-Attrappe (der Treiber prüfte es schon vor dem Start).
+  if (driver.barkHost !== bark.base) {
+    try { await driver.stop(); } finally { await bark.stop(); }
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    throw new Error(`Treiber "${kind}": bark_host des Servers ist ${JSON.stringify(driver.barkHost)}, nicht die eigene Attrappe ${bark.base}`);
   }
   const backend = {
     ...driver,

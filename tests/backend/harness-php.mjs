@@ -8,7 +8,8 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import {
-  ADMIN, MACHINE_TOKEN, READER, REPO, STATUS_KEY, TEST_PASSWORD_HASH, freePort, now, sha256, sleep, stateError,
+  ADMIN, MACHINE_TOKEN, READER, REPO, STATUS_KEY, TEST_PASSWORD_HASH, freePort, now, readSeedConfig, seedOwnedConfig,
+  sha256, sleep, stateError,
 } from './harness.mjs';
 
 const DATA_FILE_GUARD = '<?php http_response_code(404); exit; ?>\n';
@@ -374,7 +375,9 @@ export async function startPhp(root, bark, options = {}) {
 
   const port = options.port || await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const baseConfig = {
+  // Der eigene Ablageort - mit und ohne seed.
+  const place = { data_dir: phpPath(dataDir), health_check_url: `${base}/api/health.php` };
+  let baseConfig = {
     machine_token_sha256: sha256(MACHINE_TOKEN),
     dashboard_user: ADMIN.user,
     dashboard_password_hash: TEST_PASSWORD_HASH,
@@ -383,12 +386,34 @@ export async function startPhp(root, bark, options = {}) {
     bark_key_status: STATUS_KEY,
     bark_host: bark.base,
     bark_keys_alarm: ['startkey0001'],
-    data_dir: phpPath(dataDir),
-    health_check_url: `${base}/api/health.php`,
+    ...place,
   };
+  // seed (harness.mjs): die Konfiguration der Daten, darüber die eigenen
+  // Zugänge, bark_host und der eigene Ablageort; die Daten selbst kopiert
+  // fillData() in den Datenordner (beim Start und bei jedem reset).
+  let seedReplaced = null;
+  const fillData = () => {
+    if (options.seed) cpSync(options.seed.data, dataDir, { recursive: true });
+  };
+  if (options.seed) {
+    const seedConfig = readSeedConfig(options.seed);
+    const owned = seedOwnedConfig(bark, seedConfig);
+    baseConfig = { ...seedConfig, ...owned, ...place };
+    seedReplaced = [...Object.keys(owned), ...Object.keys(place)];
+    fillData();
+  }
   const writeConfig = (overrides) => writeFileSync(join(site, 'config.test.json'),
     JSON.stringify({ ...baseConfig, ...overrides }));
   writeConfig({});
+  // Was config.php dem Server wirklich liefert (Vorlage + JSON) - geprüft,
+  // bevor er startet: bark_host muss die eigene Attrappe sein.
+  const effectiveBarkHost = () => JSON.parse(execFileSync(bin, [...flags, '-r',
+    'echo json_encode((require $argv[1])["bark_host"] ?? null);', join(site, 'config.php')],
+  { cwd: site, encoding: 'utf8' }));
+  const barkHost = effectiveBarkHost();
+  if (barkHost !== bark.base) {
+    throw new Error(`PHP: bark_host der Konfiguration ist ${JSON.stringify(barkHost)}, nicht die eigene Attrappe ${bark.base} – kein Start`);
+  }
 
   let log = '';
   let child = null;
@@ -436,6 +461,8 @@ export async function startPhp(root, bark, options = {}) {
     kind: 'php',
     base,
     dataDir,
+    barkHost,
+    seedReplaced,
     state: bench.state,
     storage: bench.storage,
     words: { configFile: 'config.php' },
@@ -456,12 +483,14 @@ export async function startPhp(root, bark, options = {}) {
             : resolve(String(stdout).trim())));
       });
     },
-    // Zurück auf Anfang: leerer Datenordner, Standard-Konfiguration.
+    // Zurück auf Anfang: leerer Datenordner (mit seed: wieder die Daten),
+    // Standard-Konfiguration.
     async reset() {
       for (const name of readdirSync(dataDir)) {
         rmSync(join(dataDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
       }
       bench.forget();
+      fillData();
       writeConfig({});
     },
     async stop() {
