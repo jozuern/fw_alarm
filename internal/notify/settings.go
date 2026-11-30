@@ -78,6 +78,11 @@ func Snapshot(c *core.Core) (types []TypeDef, global []OptionDef, set Resolved) 
 	return typesFor(cfg), globalSpecsFor(st), resolve(cfg, st)
 }
 
+// Resolve: der geltende Stand für eine Konfiguration und einen Zustand, die
+// nicht aus einem laufenden Server stammen (die Vorab-Prüfung der Übernahme
+// nennt so die Offline-Schwelle, die nach dem Umschalten gilt).
+func Resolve(cfg *config.Config, st *model.State) Resolved { return resolve(cfg, st) }
+
 // resolve: Settings für einen Stand der Konfiguration und einen des Zustands
 // – rechnet nur (auch für einen Entwurf innerhalb von Store.Update).
 func resolve(cfg *config.Config, st *model.State) Resolved {

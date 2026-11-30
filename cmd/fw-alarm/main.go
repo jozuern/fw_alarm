@@ -45,6 +45,8 @@ Befehle:
   state-bump      nach dem Zurückspielen einer Sicherung, bei gestopptem
                   Server: Nummern um 1000 anheben, offenen Befehl abbrechen
   hash-password   Passwort-Hash für dashboard_password_hash erzeugen
+  import-php      einmalige Übernahme der PHP-Daten (eigene Angaben:
+                  fw-alarm import-php --help)
 
 --config: Pfad der Konfiguration (Standard ` + defaultConfigPath + `)
 --list: nur check-state – je Empfänger eine Zeile (id, Name, Key maskiert,
@@ -77,6 +79,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
+	case "import-php":
+		// Eigene Angaben (--data, --out-state …), keine Konfiguration.
+		return app.RunImportPHP(args[1:], stdout, stderr)
 	}
 
 	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)

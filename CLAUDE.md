@@ -145,6 +145,18 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   Sicherung, nur unter `server.lock` und nur als Besitzer des Datenordners –
   `sudo -u fwalarm fw-alarm state-bump`, als root abgelehnt: Rücksprung-Regel
   +1000, offener Befehl abgebrochen; der nächste Start meldet den Rücksprung),
+  `fw-alarm import-php --data <alter Ordner> --config-json <config.php als
+  JSON> --out-state <neuer Ordner> --out-config <config.toml> [--force]
+  [--drop-recipient <id>|@<Stelle>]… [--drop-config-key <name>]…
+  [--send-guard-minutes <1–180>] [--scrub-keys]` bzw. `… --preflight`
+  (einmalige Übernahme beim Umschalten, `internal/phpimport`, geht mit
+  Aufgabe 37: liest den alten Ordner nur; ein Empfänger, der sich nicht eins
+  zu eins übernehmen lässt, bricht ab, bevor etwas geschrieben ist; Nummern
+  über allem Bisherigen, kein Lebenszeichen; schreibt über `store.Import`
+  unter `server.lock`, nur als Besitzer des neuen Ordners; `--force` =
+  Rücksprung-Regel; `--preflight` nennt, was ein Umschalten verbietet, und
+  die Offline-Schwelle; Fixture `tests/backend/fixtures/php-data/`, erzeugt
+  von `make.php` darin),
   `fw-alarm hash-password` (Argon2id), `fw-alarm serve` (beim Beenden nimmt
   HTTP sofort nichts Neues mehr an, offene Anfragen, ein „Alarm an alle“ und
   `Core.Bg` laufen höchstens 40 s zu Ende;

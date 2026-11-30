@@ -1,0 +1,145 @@
+{
+  "schema": 1,
+  "keys_version": 15,
+  "next_id": 9,
+  "recipients": [
+    {
+      "id": 1,
+      "key": "annakey0001erfunden",
+      "label": "Anna Probe",
+      "phone": "0171 0000001",
+      "added_at": 1787385600,
+      "muted": false,
+      "muted_at": 0,
+      "mute_volume": 0,
+      "mute_permanent": false,
+      "mute_token": "tokanna00001"
+    },
+    {
+      "id": 2,
+      "key": "bertkey0002erfunden",
+      "label": "Bert Beispiel",
+      "phone": "",
+      "added_at": 1760601600,
+      "muted": false,
+      "muted_at": 0,
+      "mute_volume": 10,
+      "mute_permanent": false,
+      "mute_token": "NEU"
+    },
+    {
+      "id": 4,
+      "key": "carlakey0004erfunden",
+      "label": "Carla Muster",
+      "phone": "",
+      "added_at": 1777881600,
+      "muted": true,
+      "muted_at": 1795158000,
+      "mute_volume": 3,
+      "mute_permanent": false,
+      "mute_token": "tokcarla0004"
+    },
+    {
+      "id": 5,
+      "key": "dieterkey0005erfunden",
+      "label": "Dieter Dauer",
+      "phone": "+49 (0)30 000005",
+      "added_at": 1782201600,
+      "muted": true,
+      "muted_at": 1794297600,
+      "mute_volume": 2,
+      "mute_permanent": true,
+      "mute_token": "tokdieter005"
+    },
+    {
+      "id": 7,
+      "key": "emil_key-0007erfunden",
+      "label": "Emil Ümlaut-Test",
+      "phone": "",
+      "added_at": 1792569600,
+      "muted": false,
+      "muted_at": 0,
+      "mute_volume": 0,
+      "mute_permanent": false,
+      "mute_token": "tok_emil-0007"
+    }
+  ],
+  "demo": {
+    "enabled": false,
+    "key_id": 0,
+    "key": "",
+    "label": "",
+    "changed_at": 1794729600,
+    "by": "admin"
+  },
+  "settings": {
+    "mute_max_seconds": 14400
+  },
+  "notify": {
+    "global": {},
+    "types": {
+      "box_offline": {
+        "enabled": "1",
+        "level": "timeSensitive",
+        "offline_after_s": "900",
+        "repeat_hours": "6"
+      },
+      "box_restart": {
+        "enabled": "1",
+        "scope": "all"
+      },
+      "login_success": {
+        "enabled": "1",
+        "who": "admin"
+      },
+      "mute_changed": {
+        "enabled": "0"
+      },
+      "nas_web": {
+        "enabled": "1",
+        "recovery": "0"
+      },
+      "weekly_report": {
+        "enabled": "0",
+        "hour": "7",
+        "weekday": "5"
+      }
+    }
+  },
+  "commands": {
+    "next_id": 8,
+    "current": {
+      "id": 7,
+      "type": "TEST",
+      "state": "delivered",
+      "created_at": 1795161000,
+      "created_by": "admin",
+      "demo_changed_at": 0,
+      "delivered_at": 1795161010,
+      "delivered_to": "fw-box-1",
+      "acked_at": 0,
+      "acked_by": "",
+      "ack_result": "",
+      "ack_message": "",
+      "cancelled_at": 0,
+      "cancelled_by": "",
+      "cancel_reason": "",
+      "expired_at": 0
+    },
+    "recent_types": [
+      {
+        "id": 5,
+        "type": "TEST"
+      },
+      {
+        "id": 6,
+        "type": "ALARM"
+      },
+      {
+        "id": 7,
+        "type": "TEST"
+      }
+    ]
+  },
+  "outbox": []
+}

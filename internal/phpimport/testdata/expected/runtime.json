@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "lifebeat_at": 0,
+  "silence_from": 0,
+  "box": {
+    "seen_at": 1795161570,
+    "via_bridge": "1",
+    "remote_addr": "127.0.0.1",
+    "fields": [
+      [
+        "device_id",
+        "fw-box-1"
+      ],
+      [
+        "fw_build",
+        "main-2026-11-01"
+      ],
+      [
+        "uptime_s",
+        "360000"
+      ],
+      [
+        "wifi",
+        "up"
+      ],
+      [
+        "rssi",
+        "-61"
+      ],
+      [
+        "ip",
+        "192.168.1.50"
+      ],
+      [
+        "relay",
+        "open"
+      ],
+      [
+        "cooldown",
+        "0"
+      ],
+      [
+        "waiting_for_release",
+        "0"
+      ],
+      [
+        "alarm_pending",
+        "0"
+      ],
+      [
+        "isr_latched",
+        "0"
+      ],
+      [
+        "key_progress",
+        "5/5"
+      ],
+      [
+        "last_alarm",
+        "20.11. 08:12"
+      ],
+      [
+        "last_heartbeat",
+        "20.11. 07:00"
+      ],
+      [
+        "heartbeat_ok",
+        "1"
+      ],
+      [
+        "stuck_warned",
+        "0"
+      ],
+      [
+        "ack_pending",
+        "0"
+      ],
+      [
+        "keys_count",
+        "5"
+      ],
+      [
+        "keys_version",
+        "14"
+      ],
+      [
+        "keys_muted",
+        "2"
+      ],
+      [
+        "reset_reason",
+        "poweron"
+      ],
+      [
+        "free_heap",
+        "180000"
+      ]
+    ]
+  },
+  "alarms_seen": {
+    "4711": {
+      "last_alarm": "nie",
+      "alarm_seq": "0",
+      "at": 1794643200
+    },
+    "fw-box-1": {
+      "last_alarm": "20.11. 08:12",
+      "alarm_seq": "",
+      "at": 1795158700
+    }
+  },
+  "devices": {
+    "4711": {
+      "seen_at": 1794643200,
+      "fw_build": "bastel"
+    },
+    "fw-box-1": {
+      "seen_at": 1795161570,
+      "fw_build": "main-2026-11-01"
+    }
+  },
+  "watcher": {
+    "seen_at": 1795161480,
+    "bark_failed_at": 0
+  },
+  "watch": {
+    "last_run_at": 1795161300,
+    "offline_notified": false,
+    "offline_since": 0,
+    "offline_seen_at": 1794470400,
+    "offline_reminded_at": 0,
+    "offline_push_pending": false,
+    "web_fail_count": 0,
+    "web_fail_since": 0,
+    "web_fail_notified_at": 1793433600,
+    "web_push_pending": false,
+    "watcher_watch_since": 1792569600,
+    "watcher_silent_seen_at": 0,
+    "watcher_notified_at": 0,
+    "watcher_push_pending": false,
+    "demo_reminded_at": 1794657600,
+    "demo_reminded_for": 1794643200,
+    "mute_reminded_at": 1795150800,
+    "permanent_mute_reminded_at": 1794988800,
+    "health_bad_runs": 0,
+    "health_notified_at": 0,
+    "weekly_report_at": 1794816000,
+    "last_send_ok_at": 1795150800,
+    "last_send_failed_at": 0,
+    "last_run_line": "",
+    "retry_after": {},
+    "emergency_notified_at": 0,
+    "config_broken_notified_at": 0,
+    "pending": []
+  },
+  "throttle": {
+    "login": {},
+    "mute": {}
+  },
+  "outbox": []
+}
