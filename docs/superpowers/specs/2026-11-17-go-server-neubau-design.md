@@ -677,6 +677,7 @@ Alles, was hier NICHT steht, gilt unverändert.
 | Vertraute Proxys: nur über die Adresse (`trusted_proxies`) | zusätzlich: Verbindungen über den Unix-Socket des Servers gelten als vom Tunnel (§10) |
 | Texte mit „config.php“, „PHP-cURL“, `systemctl status nginx php8.3-fpm` | nennen `config.toml` bzw. `systemctl status fw-alarm` |
 | `classic.php`, `assets/classic/` | ist erledigt (17.11.2026): `classic.php` leitet nur noch um |
+| Merker eines Ausfalls mit Beginn 0 (in sich widersprüchlicher Stand): PHP rechnet die Minuten seit 1970 | die Minuten zählen ab dem bekannten Beginn, mindestens 1 (Gleichlauf: `merker-beginn-null`) |
 
 **Neue Meldungen an den Admin.** Der Go-Server kennt Lagen, die es in PHP
 nicht gab. Sie laufen über dieselbe Stelle wie alle Admin-Meldungen und
@@ -689,7 +690,6 @@ Ruhezeit, Stellvertreter) gelten also auch für sie. Texte ASCII:
 | Notbetrieb (§6.3) | `Dashboard NOTBETRIEB` – Empfängerliste nicht lesbar; an wie viele Empfänger ein Alarm jetzt ginge und woher (Not-Kopie/Not-Liste); die Box behält ihre gespeicherte Liste (war zuletzt Demo-Modus: evtl. nur den Demo-Empfänger; das Dashboard zeigt dann den Demo-Modus der Not-Kopie, und Bestätigung wie Versand richten sich nach ihm – `demo_sync_ok` bleibt dabei aus, das Band warnt also vorsichtig, ein Relaisalarm ginge evtl. noch an alle, obwohl die Box vielleicht schon die Demo-Liste hält); Ausweg: Sicherung zurückspielen (`server/README.md`) | sofort, dann alle 24 h |
 | Rücksprung (§6.3) | `Dashboard: Stand zurueckgesetzt` – woraus gestartet wurde; die letzte Änderung kann fehlen (Stumm/Laut, Empfänger prüfen) | einmal (vorgemerkt, bis Bark sie angenommen hat) |
 | `runtime.json`/`sessions.json` nicht lesbar | `Dashboard: Laufzeitdaten verworfen` – alle melden sich neu an, die Box gilt bis zum nächsten Status als nie gesehen | einmal (vorgemerkt wie oben) |
-| Merker eines Ausfalls mit Beginn 0 (in sich widersprüchlicher Stand): PHP rechnet die Minuten seit 1970 | die Minuten zählen ab dem bekannten Beginn, mindestens 1 (Gleichlauf: `merker-beginn-null`) |
 | Konfiguration fehlerhaft (§6.8) | `Dashboard: Konfiguration fehlerhaft` – es gilt die letzte gültige, alle Sitzungen wurden beendet, `fw-alarm check-config` nennt den Fehler | sofort, dann alle 24 h |
 | unterbrochener Versand (§6.7) | `Dashboard: Versand unterbrochen` – ein Alarm/eine Entwarnung lief beim Neustart, Ergebnis unbekannt, Verlauf prüfen und ggf. erneut senden | einmal (vorgemerkt wie oben) |
 
