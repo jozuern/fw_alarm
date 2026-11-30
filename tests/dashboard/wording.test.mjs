@@ -22,6 +22,26 @@ const sources = [
   'lib/common.php', 'lib/shell.php', 'cron/check_offline.php', 'dashboard_api.php', 'index.php', 'classic.php',
 ].map((f) => `nas_dashboard/${f}`);
 
+// Die Go-Fassung des Servers: alle Go-Quellen unter internal/ und cmd/
+// (ohne Tests – die werden nicht ausgeliefert) und die Vorlagen der Seiten.
+// Kommentarzeilen zählen wie oben nicht; Ereignisnamen wie nas_alarm sind
+// klein geschrieben und treffen „NAS“ nicht.
+const walk = (rel) => fs.readdirSync(path.join(root, rel), { withFileTypes: true })
+  .flatMap((e) => (e.isDirectory() ? walk(`${rel}/${e.name}`) : [`${rel}/${e.name}`]));
+const goSources = ['internal', 'cmd']
+  .flatMap((rel) => walk(rel))
+  .filter((f) => (f.endsWith('.go') && !f.endsWith('_test.go') && !f.split('/').includes('testdata'))
+    || /^internal\/web\/templates\/[^/]+\.html$/.test(f))
+  .sort();
+const shipped = [...sources, ...goSources];
+
+test('die Wortregeln lesen auch die Go-Quellen', () => {
+  assert.ok(goSources.filter((f) => f.endsWith('.go')).length >= 50, `nur ${goSources.length} Go-Dateien gefunden`);
+  for (const t of ['app.html', 'head.html', 'login.html']) {
+    assert.ok(goSources.includes(`internal/web/templates/${t}`), `Vorlage ${t} fehlt`);
+  }
+});
+
 // Zeilen, die nur Kommentar sind, zählen nicht (dort darf die Geschichte stehen).
 const codeLines = (rel) => read(rel).split(/\r?\n/)
   .map((text, i) => ({ text, no: i + 1 }))
@@ -30,7 +50,7 @@ const codeLines = (rel) => read(rel).split(/\r?\n/)
 test('kein sichtbarer Text nennt den alten Aufbau', () => {
   const old = /Web Station|Aufgabenplaner|Oracle|Cloud-VM|Cloud\)|File Station|Gruppe http|Benutzer http|Synology/;
   const hits = [];
-  for (const rel of sources) {
+  for (const rel of shipped) {
     for (const l of codeLines(rel)) {
       if (old.test(l.text)) hits.push(`${rel}:${l.no}: ${l.text.trim().slice(0, 120)}`);
     }
@@ -52,9 +72,23 @@ test('kein sichtbarer Text der Oberfläche nennt Wächter-Timer oder config.php'
 
 test('„DSM“ kommt nur noch beim Außen-Wächter auf dem NAS vor', () => {
   const hits = [];
-  for (const rel of sources) {
+  for (const rel of shipped) {
     for (const l of codeLines(rel)) {
       if (/DSM/.test(l.text) && !/fw-alarm-watch/.test(l.text)) hits.push(`${rel}:${l.no}: ${l.text.trim().slice(0, 120)}`);
+    }
+  }
+  assert.deepEqual(hits, []);
+});
+
+// Go: Sichtbare Texte sagen „Server“; „NAS“ steht nur dort, wo vom NAS zu
+// Hause die Rede ist – Außen-Wächter oder die Brücke, über die die Box bis
+// zum Flashen meldet.
+test('Go: „NAS“ nur beim Außen-Wächter und bei der Brücke zu Hause', () => {
+  const allowed = /Aussen-Waechter|Außen-Wächter|zu Hause|Brücke|von außen|von AUSSEN|fw-alarm-watch/;
+  const hits = [];
+  for (const rel of goSources) {
+    for (const l of codeLines(rel)) {
+      if (/\bNAS\b/.test(l.text) && !allowed.test(l.text)) hits.push(`${rel}:${l.no}: ${l.text.trim().slice(0, 120)}`);
     }
   }
   assert.deepEqual(hits, []);

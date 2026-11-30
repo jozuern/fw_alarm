@@ -5,16 +5,24 @@ einem Headless-Chrome durch (Screenshots, Eingaben, Anfragen). Ihr Dashboard
 und die Bark-Attrappe startet `run.mjs` selbst über denselben Prüfstand wie die
 Server-Tests (`tests/backend/harness.mjs`): eigener freier Port, leerer
 Datenordner im Temp-Ordner, am Ende wird alles entfernt. Eine Sandbox von Hand
-gibt es nicht mehr. Welche Fassung des Servers läuft (heute PHP, später Go),
-bestimmt die Umgebungsvariable `FW_BACKEND`, wie bei den Server-Tests.
+gibt es nicht mehr. Welche Fassung des Servers läuft (PHP oder Go),
+bestimmt die Umgebungsvariable `FW_BACKEND`, wie bei den Server-Tests; alle
+Szenarien laufen unverändert gegen beide.
 
 ```bash
-node tests/dashboard/e2e/run.mjs smoke                  # ein Szenario
+node tests/dashboard/e2e/run.mjs smoke                  # ein Szenario (PHP)
 node tests/dashboard/e2e/run.mjs overview --out shots   # Screenshots dorthin (sonst: Temp-Ordner fw-e2e-shots)
+# gegen Go: erst bin/fw-alarm bauen (bash tools/test-go.sh baut es wie das Produkt)
+FW_BACKEND=go FW_GO_BIN="$(pwd -W)/bin/fw-alarm.exe" node tests/dashboard/e2e/run.mjs overview --out shots-go
 ```
 
+Die Screenshots heißen `<szenario>-<name>.png` – für den Vergleich PHP gegen
+Go jede Fassung mit eigenem `--out`. `FW_GO_BIN` braucht einen absoluten Pfad
+(unter Git Bash in der Form `C:/...`, daher `pwd -W`).
+
 Szenarien: `smoke shell overview recipients log settings switch`. Voraussetzung:
-Node 24, `php` (8.3) und Chrome. Chrome läuft ohne Fenster (headless).
+Node 24, Chrome und für PHP `php` (8.3), für Go das gebaute `bin/fw-alarm`.
+Chrome läuft ohne Fenster (headless).
 Anmeldung, Sitzungen und die Dashboard-Aktionen ohne Oberfläche prüfen die
 Server-Tests in `tests/backend/` (siehe README dort). Die Unit-Tests laufen
 ohne Prüfstand: `node --test "tests/dashboard/*.test.mjs"` (die Ordner-Form
@@ -32,7 +40,10 @@ dasselbe Dashboard samt Attrappe, gibt die Adresse aus und läuft bis Strg+C.
 simulierten Box, Lauf des Wächters, Bark-Anfragen, Server anhalten/starten) als
 dünne Hüllen um den Prüfstand. Zustand herstellen oder lesen geht nur über die
 Absichts-Helfer `backend.state.*` und `backend.storage.*` (jeder Aufruf mit
-`await`), nie über Dateien im Datenordner.
+`await`), nie über Dateien im Datenordner. Unter Go hält ein Helfer, der den
+Zustand ändert (z.B. `setStatusAge`), den Server an und startet ihn neu – eine
+offene Seite zeigt währenddessen „Keine Verbindung“ (richtig so) und ist nach
+ihrer nächsten Status-Abfrage wieder auf dem neuen Stand.
 
 Stolpersteine in den Szenarien: Ein `page.goto()`, das nur den `#`-Teil der
 aktuellen Adresse ändert (z.B. nach dem Login von `index.php` auf

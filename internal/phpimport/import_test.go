@@ -427,6 +427,55 @@ func TestImportHoldsLock(t *testing.T) {
 	b.noConfigTemp()
 }
 
+// TestOrphanedConfigTempRefuses: Eine liegen gebliebene Temp-Datei einer
+// früheren Übernahme (config.toml.import-<12 hex>.tmp – der Lauf wurde
+// zwischen Schreiben und Umbenennen beendet) hält die echte Konfiguration.
+// Die Übernahme räumt sie nicht still weg, sondern läuft nicht, solange sie
+// liegt, nennt sie und schreibt nichts – auch nicht mit --force und auch
+// nicht, wenn sie alt ist. Ähnliche Namen zählen nicht.
+func TestOrphanedConfigTempRefuses(t *testing.T) {
+	b := newBench(t)
+	// Das Muster erkennt genau die Namen, die ein Lauf anlegt.
+	for range 50 {
+		if p := newConfigTempPath(b.outCfg); !configTempName(filepath.Base(b.outCfg)).MatchString(filepath.Base(p)) {
+			t.Fatalf("Temp-Datei %s passt nicht zum Muster", p)
+		}
+	}
+	orphan := b.outCfg + ".import-0123456789ab.tmp"
+	if err := os.WriteFile(orphan, []byte("bark_key_status = \"echt\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := fixtureNow.Add(-48 * time.Hour)
+	if err := os.Chtimes(orphan, old, old); err != nil {
+		t.Fatal(err)
+	}
+	for _, force := range []bool{false, true} {
+		_, err := b.run(func(o *Options) { o.Force = force })
+		if err == nil || !strings.Contains(err.Error(), filepath.Base(orphan)) || !strings.Contains(err.Error(), "nichts geschrieben") {
+			t.Fatalf("force=%v: erwartet Abbruch, der %s nennt, bekam %v", force, filepath.Base(orphan), err)
+		}
+		if _, err := os.Stat(b.out); err == nil {
+			t.Errorf("force=%v: neuer Datenordner angelegt", force)
+		}
+		if _, err := os.Stat(b.outCfg); err == nil {
+			t.Errorf("force=%v: config.toml geschrieben", force)
+		}
+		if data, err := os.ReadFile(orphan); err != nil || string(data) != "bark_key_status = \"echt\"\n" {
+			t.Fatalf("force=%v: liegen gebliebene Temp-Datei verändert: %q %v", force, data, err)
+		}
+	}
+	if err := os.Remove(orphan); err != nil {
+		t.Fatal(err)
+	}
+	// Nur genau dieses Muster: andere Namen daneben halten nichts auf.
+	for _, name := range []string{".import-0123456789AB.tmp", ".import-0123456789a.tmp", ".import-0123456789abc.tmp", ".import-0123456789ab.tmp.bak"} {
+		if err := os.WriteFile(b.outCfg+name, []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.mustRun()
+}
+
 // TestForeignConfigTempUntouched: Eine config.toml.tmp, die nicht von diesem
 // Lauf stammt, wird weder überschrieben noch gelöscht – auch nicht, wenn
 // der Lauf scheitert.

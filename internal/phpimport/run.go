@@ -5,9 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -185,6 +187,53 @@ func within(p, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// newConfigTempPath: die Temp-Datei der config.toml eines Laufs,
+// "<out-config>.import-<12 hex>.tmp" (configTempName erkennt genau diese
+// Namen).
+func newConfigTempPath(outConfig string) string {
+	return fmt.Sprintf("%s.import-%s.tmp", outConfig, model.NewUID()[:12])
+}
+
+// configTempName erkennt den Namen (ohne Ordner) einer Temp-Datei, die
+// newConfigTempPath für die config.toml mit dem Namen base anlegt.
+func configTempName(base string) *regexp.Regexp {
+	return regexp.MustCompile(`^` + regexp.QuoteMeta(base) + `\.import-[0-9a-f]{12}\.tmp$`)
+}
+
+// checkOrphanedConfigTemp: Liegt neben --out-config noch die Temp-Datei
+// eines früheren Laufs (beendet zwischen Schreiben und Umbenennen, oder
+// "liegt bereit" nach einem gescheiterten Umbenennen), hält sie die echte
+// Konfiguration samt Hashes und Tokens – und womöglich die einzige, die zu
+// einem schon geschriebenen Zustand passt. Die Übernahme läuft dann nicht
+// und nennt sie: Wer übernimmt, entscheidet, ob sie an ihren Platz kommt
+// oder gelöscht wird. Bewusst kein stilles Wegräumen nach einer Frist (wie
+// bei edit-config): Run selbst verweist im Fehlerfall auf diese Datei, ein
+// späterer Lauf dürfte sie nicht unbemerkt löschen; und eine jüngere als
+// die Frist bliebe sonst ebenso unbemerkt liegen. Ein fehlender Ordner
+// enthält nichts (Run legt die config.toml dann gar nicht erst an).
+func checkOrphanedConfigTemp(outConfig string) error {
+	dir := filepath.Dir(outConfig)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("Ordner der config.toml nicht durchsehbar (%s) – nichts geschrieben: %w", dir, err)
+	}
+	pattern := configTempName(filepath.Base(outConfig))
+	var left []string
+	for _, e := range entries {
+		if pattern.MatchString(e.Name()) {
+			left = append(left, filepath.Join(dir, e.Name()))
+		}
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("liegen gebliebene Temp-Datei einer früheren Übernahme: %s – sie hält eine vollständige config.toml (mit Hashes und Tokens). "+
+			"Erst an ihren Platz bringen oder löschen (rm), dann erneut übernehmen – nichts geschrieben", strings.Join(left, ", "))
+	}
+	return nil
+}
+
 // checkPaths: Nichts Neues darf im alten Ordner liegen – dorthin wird nie
 // geschrieben.
 func checkPaths(o Options) error {
@@ -226,6 +275,9 @@ func Run(o Options, out io.Writer) error {
 		return errors.New("--send-guard-minutes: 1 bis 180")
 	}
 	if err := checkPaths(o); err != nil {
+		return err
+	}
+	if err := checkOrphanedConfigTemp(o.OutConfig); err != nil {
 		return err
 	}
 	im, err := collect(o)
@@ -281,7 +333,7 @@ func Run(o Options, out io.Writer) error {
 	// Eigener, zufälliger Name: Eine Datei, die nicht von diesem Lauf stammt
 	// (etwa eine config.toml.tmp von Hand), wird nie überschrieben oder
 	// gelöscht.
-	tmp := fmt.Sprintf("%s.import-%s.tmp", o.OutConfig, model.NewUID()[:12])
+	tmp := newConfigTempPath(o.OutConfig)
 	if _, err := os.Lstat(tmp); err == nil {
 		return fmt.Errorf("%s gibt es schon – nichts geschrieben", tmp)
 	}
