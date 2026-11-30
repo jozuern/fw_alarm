@@ -1,8 +1,11 @@
 package dashapi
 
 import (
+	"strconv"
 	"time"
 
+	"fwalarm/internal/config"
+	"fwalarm/internal/core"
 	"fwalarm/internal/model"
 	"fwalarm/internal/web"
 )
@@ -20,28 +23,77 @@ func init() {
 	// Für das Banner: Demo-Modus, Listen-Version des Servers (die Oberfläche
 	// vergleicht sie mit der, die die Box meldet) und ob die Box die
 	// Demo-Liste nachweislich übernommen hat.
-	StatusPart("demo", func(x *Ctx) any { return demoInfo(x.Core.Store.State()) })
+	StatusPart("demo", func(x *Ctx) any {
+		return demoInfo(modeNow(x.Core, x.Core.Store.State(), x.Core.Cfg(), x.Core.Clock.Now()))
+	})
 	StatusPart("nas_keys_version", func(x *Ctx) any { return listVersion(x) })
 	StatusPart("demo_sync_ok", demoSyncOK)
 }
 
+// demoMode ist der Demo-Modus, wie ein Alarm ihn JETZT erlebt: enabled =
+// Alarm und Entwarnung gehen nur an den Demo-Empfänger keyID.
+type demoMode struct {
+	enabled    bool
+	keyID      int
+	label, key string
+	changedAt  int64
+}
+
+// modeOf ist die EINE Rechnung für den Demo-Modus – der Status (Teil demo,
+// das Band der Oberfläche), die Prüfung des bestätigten Modus
+// (checkExpectedMode) und der Versand (rcp) können so nie auseinanderlaufen:
+//   - Sonst (kein Notbetrieb) wie PHP demo_mode_info: der Zustand st, nur
+//     bei gesetztem Schalter UND brauchbarem Key (model.State.DemoEnabled –
+//     sonst alarmiert der Server die volle Liste).
+//   - Im Notbetrieb gilt allein, wohin der Versand geht (rcp aus
+//     recipientsOf): Steht in der Not-Kopie ein gültiger Demo-Empfänger,
+//     geht ein Alarm nur an ihn – dann zeigt auch der Status den
+//     Demo-Modus mit ihm (Aufgabe 20b: der Bildschirm sagte sonst LIVE,
+//     während der Alarm eine Person erreichte). Sonst LIVE.
+func modeOf(st *model.State, rcp Recipients, emergency bool) demoMode {
+	if emergency {
+		if rcp.Source == SourceRescue && rcp.Demo && len(rcp.Targets) == 1 {
+			t := rcp.Targets[0]
+			return demoMode{enabled: true, keyID: t.ID, label: t.Label, key: t.Key}
+		}
+		return demoMode{}
+	}
+	if !st.DemoEnabled() {
+		return demoMode{changedAt: st.Demo.ChangedAt}
+	}
+	return demoMode{enabled: true, keyID: st.Demo.KeyID, label: st.Demo.Label, key: st.Demo.Key, changedAt: st.Demo.ChangedAt}
+}
+
+// modeNow: modeOf für die Momentaufnahme st – mit den Empfängern, an die
+// ein Alarm aus ihr ginge.
+func modeNow(c *core.Core, st *model.State, cfg *config.Config, now time.Time) demoMode {
+	return modeOf(st, recipientsOf(c, st, cfg, now), c.Store.Emergency())
+}
+
+// expect: der Wert von expect_demo, der diesen Modus bestätigt – "0" = LIVE,
+// sonst die id des Demo-Empfängers.
+func (m demoMode) expect() string {
+	if !m.enabled {
+		return "0"
+	}
+	return strconv.Itoa(m.keyID)
+}
+
 // demoInfo: der Demo-Modus für die Oberfläche, der Key nur maskiert (PHP:
-// demo_mode_info). enabled sagt, wohin Alarme WIRKLICH gehen: nur bei
-// gesetztem Schalter UND brauchbarem Key – sonst alarmiert der Server die
-// volle Liste, und Oberfläche und Server müssen sich über den Modus einig
-// sein (expect_demo).
-func demoInfo(st *model.State) web.Object {
-	on := st.DemoEnabled()
-	label, id, masked := "", 0, ""
-	if on {
-		label, id, masked = st.Demo.Label, st.Demo.KeyID, model.MaskKey(st.Demo.Key)
+// demo_mode_info). Oberfläche und Server müssen sich über den Modus einig
+// sein (expect_demo) – die Oberfläche bildet ihre Erwartung aus genau
+// diesem enabled und key_id.
+func demoInfo(m demoMode) web.Object {
+	masked := ""
+	if m.enabled {
+		masked = model.MaskKey(m.key)
 	}
 	return web.Object{
-		{Key: "enabled", Value: on},
-		{Key: "label", Value: label},
-		{Key: "key_id", Value: id},
+		{Key: "enabled", Value: m.enabled},
+		{Key: "label", Value: m.label},
+		{Key: "key_id", Value: m.keyID},
 		{Key: "key_masked", Value: masked},
-		{Key: "changed_at", Value: st.Demo.ChangedAt},
+		{Key: "changed_at", Value: m.changedAt},
 	}
 }
 
@@ -102,7 +154,7 @@ func handleDemoSet(x *Ctx) {
 			event = model.EvDemoEnabled
 		}
 		d.Log(model.NewEntry(event, now, map[string]any{"by": by, "label": d.Demo.Label, "version": version}))
-		return web.Object{{Key: "ok", Value: true}, {Key: "message", Value: message}, {Key: "demo", Value: demoInfo(d)}}, nil
+		return web.Object{{Key: "ok", Value: true}, {Key: "message", Value: message}, {Key: "demo", Value: demoInfo(modeNow(x.Core, d, x.Core.Cfg(), now))}}, nil
 	})
 }
 

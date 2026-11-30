@@ -3,6 +3,7 @@ package web
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -158,13 +160,12 @@ func TestFormDecodesLikePHP(t *testing.T) {
 	}
 }
 
-// Namen mit "[" ergäben in PHP eine Liste (oder einen umgebauten Namen) –
-// solche Felder gibt es nicht, auch nicht verschlüsselt (%5B). Ein Name
-// nur mit "]" bleibt wie in PHP ein gewöhnliches Feld. Dass es eine Liste
-// gab, sagt IsList.
-func TestFormSkipsBrackets(t *testing.T) {
-	body := "token[]=a&token[x]=b&a%5B%5D=c&[x]=d&b[=e&ok=1&c]=2"
-	mpType, mpBody := multipartBody(t, "token[]", "a", "token[x]", "b", "b[", "e", "ok", "1", "c]", "2")
+// Namen mit "[" ergeben in PHP eine Liste – als Feld nie lesbar (Get/Has),
+// auch nicht verschlüsselt (%5B); dass es eine Liste ist, sagt IsList. Ein
+// Name nur mit "]" bleibt wie in PHP ein gewöhnliches Feld.
+func TestFormLists(t *testing.T) {
+	body := "token[]=a&token[x]=b&a%5B%5D=c&[x]=d&ok=1&c]=2"
+	mpType, mpBody := multipartBody(t, "token[]", "a", "token[x]", "b", "a[]", "c", "ok", "1", "c]", "2")
 	for name, r := range map[string]*http.Request{
 		"urlencoded": postForm("/", formType, body),
 		"multipart":  postForm("/", mpType, mpBody),
@@ -174,15 +175,126 @@ func TestFormSkipsBrackets(t *testing.T) {
 			if got := strings.Join(pairsOf(f), "&"); got != "ok=1&c]=2" {
 				t.Errorf("Felder %q, erwartet nur ok=1&c]=2", got)
 			}
-			if f.Has("token") || f.Has("token[]") || f.Has("a") {
+			if f.Has("token") || f.Has("token[]") || f.Has("a") || f.Get("token") != "" {
 				t.Error("ein Name mit Klammern ist als Feld lesbar")
 			}
-			// Gemerkt wird nur, was PHP zur Liste machte: Name vor "[" und ein "]" dahinter.
-			if !f.IsList("token") || f.IsList("b") || f.IsList("ok") || f.IsList("") || f.IsList("c") {
-				t.Errorf("IsList: token=%v b=%v ok=%v leer=%v c=%v",
-					f.IsList("token"), f.IsList("b"), f.IsList("ok"), f.IsList(""), f.IsList("c"))
+			if !f.IsList("token") || !f.IsList("a") || f.IsList("ok") || f.IsList("") || f.IsList("c") {
+				t.Errorf("IsList: token=%v a=%v ok=%v leer=%v c=%v",
+					f.IsList("token"), f.IsList("a"), f.IsList("ok"), f.IsList(""), f.IsList("c"))
 			}
 		})
+	}
+}
+
+// phpNameCases: urlencoded-Rümpfe und was PHP 8.3 daraus in $_POST macht
+// (main/php_variables.c, php_register_variable_ex; ermittelt mit parse_str,
+// das denselben Weg nimmt) – in der Reihenfolge von $_POST, "name=wert" für
+// Text, "name[]" für eine Liste. Leerzeichen am Anfang fallen weg, " " und
+// "." werden "_", ein "[" ohne "]" dahinter wird "_" (und im Rest auch " ",
+// "." und "["), ein NUL beendet den Namen; beim selben Namen gilt das
+// letzte Auftreten – Text oder Liste – an der Stelle des ersten.
+var phpNameCases = []struct{ body, want string }{
+	{"only.ids=3", "only_ids=3"},
+	{"+only_ids=3", "only_ids=3"},
+	{"%20%20only%20ids=3", "only_ids=3"},
+	{"only[ids=3", "only_ids=3"},
+	{"only[ids.x[y=3", "only_ids_x_y=3"},
+	{"only_ids=2&only_ids[]=1", "only_ids[]"},
+	{"only_ids[]=1&only_ids=2", "only_ids=2"},
+	{"expect.demo=0", "expect_demo=0"},
+	{"expect_demo=0&expect_demo[]=x", "expect_demo[]"},
+	{"a[b]c=1", "a[]"},
+	{"only.ids[]=1", "only_ids[]"},
+	{"+only.ids[x=1", "only_ids_x=1"},
+	{"a.b[c.d]=1", "a_b[]"},
+	{".=1", "_=1"},
+	{"+=1", ""},
+	{"[=1", ""},
+	{"[x]=1", ""},
+	{"a[+b]=1", "a[]"},
+	{"a[+=1", "a__=1"},
+	{"x=1&y=2&x[]=3&z=4&x=5", "x=5&y=2&z=4"},
+	{"a%00b=1", "a=1"},
+	{"a+b+c=1", "a_b_c=1"},
+	{"only_ids+=1", "only_ids_=1"},
+	{"a[=1&a[]=2", "a_=1&a[]"},
+	{"b]=2", "b]=2"},
+	{"a[b][=1", "a[]"},
+	{"a[]x=1", "a[]"},
+	{"a[b=1]=2", "a_b=1]=2"},
+}
+
+// allOf: alle Einträge in der Reihenfolge der Form, Listen als "name[]".
+func allOf(f *Form) string {
+	var out []string
+	for _, p := range f.pairs {
+		if p.list {
+			out = append(out, p.name+"[]")
+		} else {
+			out = append(out, p.name+"="+p.value)
+		}
+	}
+	return strings.Join(out, "&")
+}
+
+// Feldnamen wie PHP (Aufgabe 20b): only.ids=3 kommt in PHP als only_ids an
+// – eine Nachsendung, die Go überginge, ginge an alle. Solange php im PATH
+// ist, wird die Tabelle zusätzlich mit PHP selbst verglichen.
+func TestFormNamesLikePHP(t *testing.T) {
+	for _, tc := range phpNameCases {
+		f := parse(t, postForm("/", formType, tc.body))
+		if got := allOf(f); got != tc.want {
+			t.Errorf("%q: %q, erwartet %q", tc.body, got, tc.want)
+		}
+	}
+	// Get/Has/IsList/Each folgen dem umgebauten Namen.
+	f := parse(t, postForm("/", formType, "only.ids=3&expect_demo=0&expect_demo[]=x&l[]=1&l=2"))
+	if !f.Has("only_ids") || f.Get("only_ids") != "3" || f.Has("only.ids") || f.IsList("only_ids") {
+		t.Errorf("only.ids: Has=%v Get=%q", f.Has("only_ids"), f.Get("only_ids"))
+	}
+	if f.Has("expect_demo") || f.Get("expect_demo") != "" || !f.IsList("expect_demo") {
+		t.Errorf("expect_demo, zuletzt als Liste: Has=%v Get=%q IsList=%v", f.Has("expect_demo"), f.Get("expect_demo"), f.IsList("expect_demo"))
+	}
+	if !f.Has("l") || f.Get("l") != "2" || f.IsList("l") {
+		t.Errorf("l, zuletzt als Text: Has=%v Get=%q IsList=%v", f.Has("l"), f.Get("l"), f.IsList("l"))
+	}
+	if got := strings.Join(pairsOf(f), "&"); got != "only_ids=3&l=2" {
+		t.Errorf("Each: %q", got)
+	}
+	// multipart: dieselben Regeln (main/rfc1867.c nimmt denselben Weg),
+	// Namen dort ohne URL-Kodierung.
+	mpType, mpBody := multipartBody(t, "only.ids", "3", " sp ace", "1", "p[q.r[s", "1", "e", "0", "e[]", "x", "l[]", "1", "l", "2")
+	if got := allOf(parse(t, postForm("/", mpType, mpBody))); got != "only_ids=3&sp_ace=1&p_q_r_s=1&e[]&l=2" {
+		t.Errorf("multipart: %q", got)
+	}
+
+	php, err := exec.LookPath("php")
+	if err != nil {
+		t.Skip("php nicht im PATH – verglichen wird nur mit der Tabelle")
+	}
+	script := `<?php foreach (json_decode(stream_get_contents(STDIN), true) as $q) {
+		parse_str($q, $o); $out = [];
+		foreach ($o as $k => $v) { $out[] = is_array($v) ? $k . '[]' : $k . '=' . $v; }
+		echo implode('&', $out), "\n"; }`
+	bodies := make([]string, len(phpNameCases))
+	for i, tc := range phpNameCases {
+		bodies[i] = tc.body
+	}
+	in, _ := json.Marshal(bodies)
+	cmd := exec.Command(php, "-n", "-r", strings.TrimPrefix(script, "<?php "))
+	cmd.Stdin = bytes.NewReader(in)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("php: %v", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
+	if len(lines) != len(phpNameCases) {
+		t.Fatalf("php lieferte %d Zeilen für %d Fälle: %q", len(lines), len(phpNameCases), out)
+	}
+	for i, tc := range phpNameCases {
+		if lines[i] != tc.want {
+			t.Errorf("PHP macht aus %q %q – die Tabelle sagt %q", tc.body, lines[i], tc.want)
+		}
 	}
 }
 

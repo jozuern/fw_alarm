@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -400,6 +402,63 @@ func TestOnlyIDsNeverWidens(t *testing.T) {
 	}
 }
 
+// callRaw: ein POST an dashboard_api.php mit genau diesem urlencoded-Rumpf
+// (Reihenfolge und doppelte Namen wie geschrieben).
+func (p person) callRaw(body string) answer {
+	r := req("POST", "", url.Values{}, p.cookie, [2]string{"X-CSRF-Token", p.csrf})
+	r.Body = io.NopCloser(strings.NewReader(body))
+	r.ContentLength = int64(len(body))
+	rec := p.b.serve(r)
+	a := answer{code: rec.Code, raw: rec.Body.String()}
+	_ = json.Unmarshal(rec.Body.Bytes(), &a.m)
+	return a
+}
+
+// Feldnamen wie PHP (Aufgabe 20b): only.ids, " only_ids" und only[ids kommen
+// in PHP als only_ids an und schränken die Nachsendung ein; beim selben
+// Namen gilt das letzte Auftreten – eine Liste danach ist "vorhanden, aber
+// kein Text" (only_ids → 400, expect_demo → 409), ein Text danach gilt.
+// Ermittelt mit dashboard_api.php (FW_BACKEND=php, alarm-send.test.mjs).
+func TestFieldNamesLikePHP(t *testing.T) {
+	b := alarmBench(t, storetest.New())
+	b.seed(3, anna, bert, cara)
+	admin := b.admin()
+	all := []string{anna.Key, bert.Key, cara.Key}
+	slices.Sort(all)
+	for _, tc := range []struct {
+		body string
+		code int
+		to   []string
+	}{
+		{"action=alarm&expect_demo=0&only.ids=2", 200, []string{bert.Key}},
+		{"action=alarm&expect_demo=0&+only_ids=2", 200, []string{bert.Key}},
+		{"action=false_alarm&expect_demo=0&only%20ids=2", 200, []string{bert.Key}},
+		{"action=alarm&expect_demo=0&only[ids=2", 200, []string{bert.Key}},
+		{"action=alarm&expect_demo=0&only_ids[]=1&only_ids=2", 200, []string{bert.Key}},
+		{"action=alarm&expect_demo=0&only_ids=2&only_ids[]=1", 400, nil},
+		{"action=false_alarm&expect_demo=0&only.ids=2&only_ids[]=1", 400, nil},
+		{"action=alarm&expect_demo=0&expect_demo[]=x", 409, nil},
+		{"action=false_alarm&expect_demo=0&expect.demo[]=x", 409, nil},
+		{"action=alarm&expect.demo=0", 200, all},
+	} {
+		a := admin.callRaw(tc.body)
+		got := keysOf(b.barkTake())
+		if a.code != tc.code || !slices.Equal(got, tc.to) {
+			t.Errorf("%s: %d an %v, erwartet %d an %v (%s)", tc.body, a.code, got, tc.code, tc.to, a.raw)
+		}
+		switch tc.code {
+		case 400:
+			if a.str("message") != msgBadOnlyIDs {
+				t.Errorf("%s: %s", tc.body, a.raw)
+			}
+		case 409:
+			if a.str("code") != "mode_changed" || a.str("message") != msgModeStale {
+				t.Errorf("%s: %s", tc.body, a.raw)
+			}
+		}
+	}
+}
+
 // Der Zeitstempel einer Nachsendung (PHP: resend_stamped_body): orig_at bis
 // 24 h alt (nicht in der Zukunft), sonst der jüngste *_started desselben
 // Versands ohne resend bis 6 h alt, sonst jetzt – immer mit dem Zusatz.
@@ -530,7 +589,13 @@ func TestEmergencyRecipients(t *testing.T) {
 				!slices.Equal(targetsOf(got), tc.targets) {
 				t.Errorf("RecipientsNow: %+v, erwartet %+v mit %v", got, tc.want, tc.targets)
 			}
-			a := b.admin().call("action", "alarm", "expect_demo", "0")
+			// Bestätigt wird der Modus, den der Status zeigt (Aufgabe 20b): mit
+			// Demo-Empfänger in der Not-Kopie DEMO mit seiner id.
+			expect := "0"
+			if tc.want.Demo {
+				expect = strconv.Itoa(tc.targets[0].id)
+			}
+			a := b.admin().call("action", "alarm", "expect_demo", expect)
 			if a.code != 200 || a.str("message") != tc.message || (a.m["ok"] == true) != (tc.sentTo != nil) {
 				t.Errorf("Antwort: %d %s", a.code, a.raw)
 			}
@@ -539,6 +604,86 @@ func TestEmergencyRecipients(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Notbetrieb mit einer im Demo-Modus gesicherten Not-Kopie (Aufgabe 20b):
+// Der Alarm geht nur an den Demo-Empfänger der Kopie – also muss der Status
+// den Demo-Modus mit ihm zeigen, und die Prüfung des bestätigten Modus
+// vergleicht mit ihm: Wer LIVE bestätigt, bekommt 409 mode_changed, und
+// nichts geht hinaus. Mit einer LIVE-Kopie bleibt alles wie zuvor.
+func TestEmergencyDemoRescueShowsDemo(t *testing.T) {
+	demoCopy := rescueJSON(2, rescueEntry(1, anna.Key, "Anna", false, 0, 0), rescueEntry(2, bert.Key, "Bert", false, 0, 0))
+	liveCopy := rescueJSON(0, rescueEntry(1, anna.Key, "Anna", false, 0, 0), rescueEntry(2, bert.Key, "Bert", false, 0, 0))
+	demoOf := func(m map[string]any) string {
+		d, _ := m["demo"].(map[string]any)
+		return fmt.Sprintf("enabled=%v key_id=%v label=%v key_masked=%v", d["enabled"], d["key_id"], d["label"], d["key_masked"])
+	}
+	status := func(b *bench, p person) map[string]any {
+		t.Helper()
+		rec := b.serve(req("GET", "action=status", nil, p.cookie))
+		var m map[string]any
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &m) != nil {
+			t.Fatalf("status: %d %s", rec.Code, rec.Body.String())
+		}
+		return m
+	}
+	const demoBert = "enabled=true key_id=2 label=Bert key_masked=bert..."
+	const live = "enabled=false key_id=0 label= key_masked="
+
+	t.Run("Demo-Kopie", func(t *testing.T) {
+		b := emergencyBench(t, demoCopy, []string{notKey})
+		admin := b.admin()
+		if got := demoOf(status(b, admin)); got != demoBert {
+			t.Errorf("Status: %s, erwartet %s", got, demoBert)
+		}
+		if got := demoOf(status(b, b.reader())); got != demoBert {
+			t.Errorf("Status (Lese-Rolle): %s, erwartet %s", got, demoBert)
+		}
+		for _, action := range []string{"alarm", "false_alarm"} {
+			a := admin.call("action", action, "expect_demo", "0")
+			if a.code != 409 || a.str("code") != "mode_changed" || demoOf(a.m) != demoBert ||
+				a.str("message") != "Der Modus wurde inzwischen geändert (jetzt DEMO – nur an „Bert“). Es wurde NICHTS gesendet – bitte neu bestätigen." {
+				t.Errorf("%s LIVE bestätigt: %d %s", action, a.code, a.raw)
+			}
+			if got := b.barkTake(); len(got) != 0 {
+				t.Errorf("%s LIVE bestätigt: %d Anfragen", action, len(got))
+			}
+			a = admin.call("action", action, "expect_demo", "2")
+			if got := keysOf(b.barkTake()); a.code != 200 || a.m["ok"] != true || a.m["demo"] != true || !slices.Equal(got, []string{bert.Key}) {
+				t.Errorf("%s für Bert bestätigt: %d an %v (%s)", action, a.code, got, a.raw)
+			}
+		}
+		if r := RecipientsNow(b.c); !r.Demo || r.Source != SourceRescue || len(r.Targets) != 1 || r.Targets[0].ID != 2 {
+			t.Errorf("RecipientsNow: %+v", r)
+		}
+	})
+	t.Run("LIVE-Kopie", func(t *testing.T) {
+		b := emergencyBench(t, liveCopy, []string{notKey})
+		admin := b.admin()
+		if got := demoOf(status(b, admin)); got != live {
+			t.Errorf("Status: %s, erwartet %s", got, live)
+		}
+		if a := admin.call("action", "alarm", "expect_demo", "2"); a.code != 409 || demoOf(a.m) != live {
+			t.Errorf("DEMO bestätigt: %d %s", a.code, a.raw)
+		}
+		a := admin.call("action", "alarm", "expect_demo", "0")
+		if got := keysOf(b.barkTake()); a.code != 200 || !slices.Equal(got, []string{anna.Key, bert.Key}) {
+			t.Errorf("LIVE: %d an %v (%s)", a.code, got, a.raw)
+		}
+	})
+	t.Run("Demo-Kopie mit Verweis ins Leere", func(t *testing.T) {
+		// Steht der Demo-Empfänger nicht (gültig) in der Kopie, gehen Alarme
+		// an alle – der Status sagt LIVE.
+		b := emergencyBench(t, rescueJSON(7, rescueEntry(1, anna.Key, "Anna", false, 0, 0)), []string{notKey})
+		admin := b.admin()
+		if got := demoOf(status(b, admin)); got != live {
+			t.Errorf("Status: %s, erwartet %s", got, live)
+		}
+		a := admin.call("action", "alarm", "expect_demo", "0")
+		if got := keysOf(b.barkTake()); a.code != 200 || !slices.Equal(got, []string{anna.Key}) {
+			t.Errorf("LIVE: %d an %v (%s)", a.code, got, a.raw)
+		}
+	})
 }
 
 // Jede Aktion der Tabelle hat ihren Handler – keine antwortet mehr "Noch

@@ -86,7 +86,7 @@ func handleKeysList(x *Ctx) {
 		{Key: "ok", Value: true},
 		{Key: "version", Value: st.KeysVersion},
 		{Key: "keys", Value: entries},
-		{Key: "demo", Value: demoInfo(st)},
+		{Key: "demo", Value: demoInfo(modeNow(x.Core, st, x.Core.Cfg(), now))},
 		{Key: "mute_max_seconds", Value: maxMute},
 	})
 }

@@ -148,7 +148,9 @@ const (
 //  1. EINE Momentaufnahme: Konfiguration, Zeit und Zustand (Liste und
 //     Demo-Modus) – geprüft und gesendet wird mit genau ihr.
 //  2. Der bestätigte Modus (expect_demo, Pflicht): fehlt er oder weicht er
-//     ab, 409 mode_changed – nichts gesendet, nichts im Verlauf.
+//     vom Modus der Empfänger ab, an die gesendet würde (modeOf – im
+//     Notbetrieb der Not-Kopie), 409 mode_changed – nichts gesendet,
+//     nichts im Verlauf.
 //  3. Die Auswahl einer Nachsendung (only_ids): vorhanden, aber unbrauchbar
 //     → 400, nichts gesendet; sonst schränkt sie die Empfänger ein (nur
 //     ids > 0, die in der Momentaufnahme stehen) – nie mehr Empfänger als
@@ -169,7 +171,8 @@ const (
 func runBroadcast(x *Ctx, kind broadcastKind) {
 	c := x.Core
 	cfg, now, st := c.Cfg(), c.Clock.Now(), c.Store.State()
-	if err := checkExpectedMode(st, x.Form.Get("expect_demo"), x.Form.Has("expect_demo")); err != nil {
+	rcp := recipientsOf(c, st, cfg, now)
+	if err := checkExpectedMode(modeOf(st, rcp, c.Store.Emergency()), x.Form.Get("expect_demo"), x.Form.Has("expect_demo")); err != nil {
 		var a *answered
 		if !errors.As(err, &a) { // checkExpectedMode liefert nur *answered – sonst lieber nichts senden
 			web.JSON(x.W, http.StatusConflict, web.Object{{Key: "ok", Value: false}, {Key: "code", Value: "mode_changed"},
@@ -184,7 +187,6 @@ func runBroadcast(x *Ctx, kind broadcastKind) {
 		web.JSON(x.W, http.StatusBadRequest, web.Object{{Key: "ok", Value: false}, {Key: "message", Value: msgBadOnlyIDs}})
 		return
 	}
-	rcp := recipientsOf(c, st, cfg, now)
 	targets := rcp.Targets
 	resend, origAt := 0, int64(0)
 	if onlyIDs != nil {

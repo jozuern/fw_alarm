@@ -23,16 +23,21 @@ const maxBody = 64 << 10
 // begrenzt, wie viele kleine Felder ein Rumpf auch trägt.
 const maxFormPairs = 1000
 
-// Form sind die Felder eines Rumpfs: jeder Name einmal, in der Reihenfolge
-// seines ersten Auftretens, mit seinem letzten Wert. Namen und Werte sind
-// gültiges UTF-8.
+// Form sind die Felder eines Rumpfs, wie PHP sie in $_POST ablegt: jeder
+// Name einmal – umgebaut wie in PHP (phpVarName) –, in der Reihenfolge
+// seines ersten Auftretens, mit seinem letzten Auftreten (Text oder Liste).
+// Namen und Werte sind gültiges UTF-8.
 type Form struct {
-	pairs []formPair      // Paare in der Reihenfolge des Rumpfs
-	index map[string]int  // Name → Stelle in pairs
-	lists map[string]bool // Namen, die in PHP eine Liste wären (a[]=…, a[x]=…)
+	pairs []formPair     // Einträge in der Reihenfolge des Rumpfs
+	index map[string]int // Name → Stelle in pairs
 }
 
-type formPair struct{ name, value string }
+// formPair: ein Eintrag; list = in PHP eine Liste (a[]=…, a[x]=…) – als
+// Feld nie lesbar, value bleibt dann leer.
+type formPair struct {
+	name, value string
+	list        bool
+}
 
 // ParseForm liest den Rumpf (höchstens 64 kB) und zerlegt ihn. false: Die
 // Anfrage ist schon beantwortet – 413, wenn der Rumpf zu groß ist (sofort,
@@ -96,7 +101,8 @@ func phpContentType(v string) string {
 	return strings.ToLower(v)
 }
 
-// Get liefert den letzten Wert des Felds, "" wenn es fehlt.
+// Get liefert den letzten Wert des Felds, "" wenn es fehlt oder zuletzt
+// als Liste kam.
 func (f *Form) Get(name string) string {
 	if i, ok := f.index[name]; ok {
 		return f.pairs[i].value
@@ -104,55 +110,98 @@ func (f *Form) Get(name string) string {
 	return ""
 }
 
-// Has sagt, ob es das Feld gibt (auch leer).
+// Has sagt, ob es das Feld als Text gibt (auch leer) – in PHP:
+// isset($_POST[name]) && is_string($_POST[name]).
 func (f *Form) Has(name string) bool {
-	_, ok := f.index[name]
-	return ok
+	i, ok := f.index[name]
+	return ok && !f.pairs[i].list
 }
 
-// IsList sagt, ob der Rumpf name als Liste trug (name[]=… oder name[x]=…) –
-// in PHP wäre $_POST[name] dann gesetzt, aber kein Text. Als Feld ist so
-// etwas nie lesbar (Get/Has); wer "vorhanden, aber unbrauchbar" ablehnen
-// muss (die Auswahl einer Nachsendung), fragt hier.
-func (f *Form) IsList(name string) bool { return f.lists[name] }
+// IsList sagt, ob name zuletzt als Liste kam (name[]=… oder name[x]=…) – in
+// PHP wäre $_POST[name] dann gesetzt, aber kein Text. Als Feld ist so etwas
+// nie lesbar (Get/Has); wer "vorhanden, aber unbrauchbar" ablehnen muss (die
+// Auswahl einer Nachsendung), fragt hier.
+func (f *Form) IsList(name string) bool {
+	i, ok := f.index[name]
+	return ok && f.pairs[i].list
+}
 
-// Each ruft fn für jedes Feld: jeder Name einmal, in der Reihenfolge seines
-// ersten Auftretens, mit dem letzten Wert. Liefert fn false, ist Schluss.
+// Each ruft fn für jedes Feld mit Text (Listen nicht): jeder Name einmal,
+// in der Reihenfolge seines ersten Auftretens, mit dem letzten Wert.
+// Liefert fn false, ist Schluss.
 func (f *Form) Each(fn func(name, value string) bool) {
 	for _, p := range f.pairs {
-		if !fn(p.name, p.value) {
+		if !p.list && !fn(p.name, p.value) {
 			return
 		}
 	}
 }
 
-// add nimmt ein Feld auf. Übergangen werden ein leerer Name und Namen mit
-// "[" – daraus machte PHP eine Liste (a[], a[b]) oder einen umgebauten
-// Namen (a[b → a_b), unter seinem eigenen Namen wäre es dort nie lesbar.
-// Eine Liste merkt sich IsList.
-func (f *Form) add(name, value string) {
-	name = strings.ToValidUTF8(name, "\uFFFD")
-	if i := strings.IndexByte(name, '['); i >= 0 {
-		// PHP: Name vor "[" mit einem "]" dahinter = eine Liste dieses Namens
-		// (ohne "]" wird der Name umgebaut \u2013 unter keinem unserer Namen).
-		if i > 0 && strings.Contains(name[i:], "]") {
-			if f.lists == nil {
-				f.lists = map[string]bool{}
-			}
-			f.lists[name[:i]] = true
-		}
+// add nimmt ein Feld auf – unter dem Namen, unter dem PHP es ablegt
+// (phpVarName); einen leeren Namen übergeht auch PHP. Kam der Name schon,
+// gilt das neue Auftreten an der alten Stelle – auch wenn es aus einem Text
+// eine Liste macht oder umgekehrt (PHP: zend_symtable_update).
+func (f *Form) add(rawName, value string) {
+	name, list, ok := phpVarName(strings.ToValidUTF8(rawName, "�"))
+	if !ok {
 		return
 	}
-	if name == "" {
-		return
+	if list {
+		value = ""
+	} else {
+		value = strings.ToValidUTF8(value, "�")
 	}
-	value = strings.ToValidUTF8(value, "\uFFFD")
 	if i, ok := f.index[name]; ok {
-		f.pairs[i].value = value
+		f.pairs[i].value, f.pairs[i].list = value, list
 		return
 	}
 	f.index[name] = len(f.pairs)
-	f.pairs = append(f.pairs, formPair{name: name, value: value})
+	f.pairs = append(f.pairs, formPair{name: name, value: value, list: list})
+}
+
+// phpVarName: der Name, unter dem PHP 8.3 ein Feld in $_POST ablegt
+// (main/php_variables.c, php_register_variable_ex; urlencoded und multipart
+// gleich):
+//   - ein NUL beendet den Namen, Leerzeichen am Anfang fallen weg;
+//   - " " und "." werden "_" (only.ids=3 ist in PHP only_ids);
+//   - beim ersten "[": steht dahinter irgendwo ein "]", ist es eine Liste
+//     des Namens davor (list = true; a[]=…, a[x]=…, auch a[x]y=…);
+//     sonst wird das "[" zu "_" und im Rest auch jedes " ", "." und "["
+//     (only[ids=3 ist only_ids);
+//   - ok = false: kein Name übrig (leer, nur Leerzeichen, "[" vorn).
+//
+// Anders als PHP: Eine Liste tiefer als max_input_nesting_level (64) löscht
+// in PHP das ganze Feld – hier bleibt sie eine Liste (vorhanden, aber
+// unbrauchbar). Für eine Nachsendung heißt das 400 statt Versand an alle.
+func phpVarName(raw string) (name string, list, ok bool) {
+	if i := strings.IndexByte(raw, 0); i >= 0 {
+		raw = raw[:i]
+	}
+	b := []byte(strings.TrimLeft(raw, " "))
+	open := -1
+	for i, c := range b {
+		if c == '[' {
+			open = i
+			break
+		}
+		if c == ' ' || c == '.' {
+			b[i] = '_'
+		}
+	}
+	switch {
+	case len(b) == 0 || open == 0:
+		return "", false, false
+	case open < 0:
+		return string(b), false, true
+	case bytes.IndexByte(b[open+1:], ']') >= 0:
+		return string(b[:open]), true, true
+	}
+	for i := open; i < len(b); i++ {
+		if c := b[i]; c == ' ' || c == '.' || c == '[' {
+			b[i] = '_'
+		}
+	}
+	return string(b), false, true
 }
 
 // parseURLEncoded zerlegt wie PHP (main/php_variables.c, add_post_var):

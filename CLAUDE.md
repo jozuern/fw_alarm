@@ -98,7 +98,11 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   `log_event_types()`; ein neues Ereignis braucht dort eine Zeile, in
   `internal/model` seinen Namen samt Eintrag in `AllEvents` und in
   `logic.js` einen Text), an wen Alarm und Entwarnung jetzt gingen (Liste,
-  Not-Kopie, Not-Liste) in `dashapi.RecipientsNow`; Anmeldeseite und App-Hülle kommen aus
+  Not-Kopie, Not-Liste) in `dashapi.RecipientsNow`, der Demo-Modus, den
+  Status und Prüfung von `expect_demo` sehen, in `dashapi.modeOf` (im
+  Notbetrieb aus der Not-Kopie – so sagt der Bildschirm, wen der Alarm
+  erreicht; `web.Form` legt Feldnamen ab wie PHP: `only.ids` = `only_ids`,
+  das letzte Auftreten zählt); Anmeldeseite und App-Hülle kommen aus
   `internal/web/templates/` (Byte für Byte wie `lib/shell.php`, Vergleich mit
   `internal/web/testdata/`). Abhängigkeiten nur
   Standardbibliothek plus `golang.org/x/crypto`, `x/sys`, `x/term` und

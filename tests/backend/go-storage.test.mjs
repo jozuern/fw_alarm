@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  BACKEND_KIND, WATCHER_TOKEN, box, now, postForm, request, session, sha256, startBackend, waitFor,
+  BACKEND_KIND, WATCHER_TOKEN, box, now, postForm, request, session, settle, sha256, startBackend, waitFor,
 } from './harness.mjs';
 
 describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
@@ -278,6 +278,44 @@ describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
       assert.deepEqual(res.results.map((r) => [r.id, r.label, r.key]), [[0, '', 'star...']]);
       assertAlarmTo([NOT_KEY], mark, res);
       assert.deepEqual(keysHit(mark), [NOT_KEY]);
+    });
+
+    // Eine im Demo-Modus gesicherte Not-Kopie: Der Alarm geht im Notbetrieb
+    // nur an ihren Demo-Empfänger - also sagen Status und Prüfung des
+    // bestätigten Modus das auch (sonst bestätigte man "LIVE", und der Alarm
+    // erreichte eine Person). Nie breiter: ein LIVE bestätigter Alarm geht
+    // gar nicht hinaus.
+    it('Notbetrieb mit Not-Kopie im Demo-Modus: der Status zeigt den Demo-Modus, ein LIVE-Alarm wird mit mode_changed abgewiesen', async () => {
+      await admin.addKey('Anna', KEY_A);
+      const ben = await admin.addKey('Ben', KEY_B);
+      const on = await admin.post({ action: 'demo_set', enabled: '1', id: ben.id });
+      assert.equal(on.ok, true, JSON.stringify(on));
+      const who = await emergency();
+      assert.equal(backend.files.read('recipients.rescue.json').demo_key_id, ben.id, 'die Not-Kopie trägt den Demo-Empfänger');
+
+      const st = await who.get('status');
+      assert.equal(st.http, 200);
+      assert.deepEqual([st.demo.enabled, st.demo.key_id, st.demo.label, st.demo.key_masked], [true, ben.id, 'Ben', 'benk...']);
+
+      let mark = backend.bark.mark();
+      for (const action of ['alarm', 'false_alarm']) {
+        const res = await who.post({ action, expect_demo: '0' });
+        assert.equal(res.http, 409, JSON.stringify(res));
+        assert.equal(res.code, 'mode_changed');
+        assert.equal(res.message, 'Der Modus wurde inzwischen geändert (jetzt DEMO – nur an „Ben“). Es wurde NICHTS gesendet – bitte neu bestätigen.');
+        assert.equal(res.demo.enabled, true);
+        assert.equal(res.demo.key_id, ben.id);
+      }
+      await settle();
+      assert.deepEqual(backend.bark.since(mark), [], 'nichts an Bark');
+
+      mark = backend.bark.mark();
+      const res = await who.post({ action: 'alarm', expect_demo: String(ben.id) });
+      assert.equal(res.http, 200);
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.equal(res.demo, true);
+      assert.equal(res.message, 'DEMO-MODUS: nur Test-Empfänger alarmiert. 1/1 Empfänger erreicht.');
+      assert.deepEqual(keysHit(mark), [KEY_B]);
     });
 
     // Gegenstück zu "von Hand verdorbene Liste: nur die gültigen, einmaligen,

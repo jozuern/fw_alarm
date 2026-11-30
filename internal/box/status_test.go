@@ -170,8 +170,9 @@ func TestClippedFields(t *testing.T) {
 		{"300 Bytes aus ä", []string{"u", strings.Repeat("ä", 200)}, model.Fields{{Name: "u", Value: strings.Repeat("ä", 150)}}},
 		{"ein ä, das die Grenze überschritte, fällt ganz weg", []string{"u", "a" + strings.Repeat("ä", 200)},
 			model.Fields{{Name: "u", Value: "a" + strings.Repeat("ä", 149)}}},
+		// "a.b" kommt in PHP schon als a_b an (web.Form, Feldnamen wie PHP).
 		{"Feldnamen gesäubert", []string{"we!rd", "1", "!!!", "2", "a:b-c_D9", "3", "a.b", "4", "äb", "5"},
-			model.Fields{{Name: "werd", Value: "1"}, {Name: "a:b-c_D9", Value: "3"}, {Name: "ab", Value: "4"}, {Name: "b", Value: "5"}}},
+			model.Fields{{Name: "werd", Value: "1"}, {Name: "a:b-c_D9", Value: "3"}, {Name: "a_b", Value: "4"}, {Name: "b", Value: "5"}}},
 		{"nach dem Säubern gleich: der spätere Wert an der früheren Stelle", []string{"x!y", "1", "z", "2", "xy", "3"},
 			model.Fields{{Name: "xy", Value: "3"}, {Name: "z", Value: "2"}}},
 		{"nie das Token", []string{"token", machineToken, "tok!en", machineToken, "rssi", "-61"},

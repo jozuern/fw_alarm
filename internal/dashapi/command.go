@@ -3,7 +3,6 @@ package dashapi
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -66,7 +65,7 @@ func handleEnqueue(x *Ctx) {
 	apply(x, func(d *model.State) (web.Object, error) {
 		d.ExpirePending(now, cfg.PendingCommandTTLSeconds)
 		if typ == model.CommandAlarm {
-			if err := checkExpectedMode(d, expect, hasExpect); err != nil {
+			if err := checkExpectedMode(modeNow(x.Core, d, cfg, now), expect, hasExpect); err != nil {
 				return nil, err
 			}
 			if why := d.DemoBlockReason(box, now, cfg.OfflineAfterSeconds); why != "" {
@@ -100,16 +99,14 @@ func handleCancel(x *Ctx) {
 // bestätigt, der beim Scharfschalten des Knopfs angezeigt wurde (expect_demo:
 // "0" = LIVE, sonst key_id des Demo-Empfängers). Fehlt das Feld (eine alte
 // Oberfläche) oder hat sich der Modus inzwischen geändert – etwa aus einer
-// zweiten Sitzung –, geschieht NICHTS: 409 mode_changed mit dem Modus von st
+// zweiten Sitzung –, geschieht NICHTS: 409 mode_changed mit diesem Modus
 // (demo). Ein als "Demo" bestätigter Alarm darf nie an alle gehen und
-// umgekehrt. st ist der Stand, mit dem danach auch gehandelt wird (der
-// Entwurf bzw. die Momentaufnahme eines Versands). nil = bestätigt.
-func checkExpectedMode(st *model.State, sent string, has bool) error {
-	info := demoInfo(st)
-	actual := "0"
-	if st.DemoEnabled() {
-		actual = strconv.Itoa(st.Demo.KeyID)
-	}
+// umgekehrt. mode ist der Modus des Stands, mit dem danach auch gehandelt
+// wird (modeOf/modeNow aus dem Entwurf bzw. der Momentaufnahme eines
+// Versands – im Notbetrieb der Not-Kopie). nil = bestätigt.
+func checkExpectedMode(mode demoMode, sent string, has bool) error {
+	info := demoInfo(mode)
+	actual := mode.expect()
 	var message string
 	switch {
 	case !has:
@@ -117,7 +114,7 @@ func checkExpectedMode(st *model.State, sent string, has bool) error {
 	case sent != actual:
 		now := "jetzt LIVE – Alarm ginge an ALLE"
 		if actual != "0" {
-			now = "jetzt DEMO – nur an „" + st.Demo.Label + "“"
+			now = "jetzt DEMO – nur an „" + mode.label + "“"
 		}
 		message = "Der Modus wurde inzwischen geändert (" + now + "). Es wurde NICHTS gesendet – bitte neu bestätigen."
 	default:

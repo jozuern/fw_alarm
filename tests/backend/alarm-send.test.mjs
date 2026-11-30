@@ -441,6 +441,25 @@ describe('Alarm: bestätigter Modus (expect_demo)', () => {
     await assertRefused(await alarm({ expect_demo: '' }), mark);
   });
 
+  // Feldnamen wie PHP ($_POST): beim selben Namen gilt das letzte Auftreten,
+  // eine Liste ist "gesetzt, aber kein Text".
+  it('Feld zuletzt als Liste (expect_demo=0&expect_demo[]=x): 409, nichts gesendet', async () => {
+    await admin.addKey('Anna', KEY_A);
+    const mark = backend.bark.mark();
+    await assertRefused(await alarm({ expect_demo: '0', 'expect_demo[]': 'x' }), mark);
+    await assertRefused(await entwarnung({ expect_demo: '0', 'expect.demo[]': 'x' }), mark);
+  });
+
+  it('Feldname wie PHP: expect.demo=0 gilt als expect_demo', async () => {
+    await admin.addKey('Anna', KEY_A);
+    await admin.addKey('Ben', KEY_B);
+    const mark = backend.bark.mark();
+    const res = await alarm({ expect_demo: undefined, 'expect.demo': '0' });
+    assert.equal(res.http, 200, JSON.stringify(res));
+    assert.equal(res.ok, true);
+    assert.deepEqual(keysHit(mark), [KEY_A, KEY_B].sort());
+  });
+
   it('LIVE, aber als Demo bestätigt: 409, nichts gesendet', async () => {
     const anna = await admin.addKey('Anna', KEY_A);
     await admin.addKey('Ben', KEY_B);
@@ -735,6 +754,39 @@ describe('Alarm: Nachsendung nur an die nicht Erreichten (only_ids)', () => {
     const again = await alarm({ expect_demo: String(anna.id), only_ids: `${ben.id},${anna.id}` });
     assert.equal(again.ok, true);
     assert.deepEqual(keysHit(mark), [KEY_A]);
+  });
+
+  // Feldnamen wie PHP ($_POST): " " und "." werden "_", ein "[" ohne "]"
+  // ebenso, Leerzeichen am Anfang fallen weg - so geschickt schränkt die
+  // Auswahl genauso ein (sonst ginge die Nachsendung an alle).
+  it('Feldnamen wie PHP: only.ids, " only_ids", only ids und only[ids schränken ebenso ein', async () => {
+    await admin.addKey('Anna', KEY_A);
+    const ben = await admin.addKey('Ben', KEY_B);
+    for (const name of ['only.ids', ' only_ids', 'only ids', 'only[ids']) {
+      const mark = backend.bark.mark();
+      const res = await alarm({ [name]: String(ben.id) });
+      assert.equal(res.http, 200, `${name}: ${JSON.stringify(res)}`);
+      assert.equal(res.ok, true, name);
+      assert.deepEqual(keysHit(mark), [KEY_B], name);
+    }
+  });
+
+  it('only_ids als Text und danach als Liste: die Liste gilt - 400; umgekehrt gilt der Text', async () => {
+    const anna = await admin.addKey('Anna', KEY_A);
+    const ben = await admin.addKey('Ben', KEY_B);
+    let mark = backend.bark.mark();
+    for (const send of [alarm, entwarnung]) {
+      const res = await send({ only_ids: String(ben.id), 'only_ids[]': String(anna.id) });
+      assert.equal(res.http, 400, JSON.stringify(res));
+      assert.equal(res.ok, false);
+      assert.match(res.message, /NICHTS gesendet/);
+    }
+    await assertNothingSent(mark);
+    assert.deepEqual(await alarmLog(), [], 'kein Versand im Verlauf');
+    mark = backend.bark.mark();
+    const res = await alarm({ 'only_ids[]': String(anna.id), only_ids: String(ben.id) });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(keysHit(mark), [KEY_B]);
   });
 
   it('only_ids vorhanden, aber unbrauchbar: 400, nichts gesendet', async () => {
