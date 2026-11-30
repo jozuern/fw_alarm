@@ -5,6 +5,8 @@
 # Aufruf vom PC (Git Bash), im Repo:
 #     bash server/backup.sh
 # server/deploy.sh ruft es vor jedem Einspielen selbst auf.
+# Läuft auf der VM schon die Go-Fassung (fw-alarm.service aktiv), verweigert
+# es sich: Dann gilt server/go/backup.sh.
 #
 # Gesichert werden /srv/fw-alarm/data (Empfängerliste samt Bark-Keys und
 # Kurzbefehl-Tokens, Verlauf, Einstellungen) und /srv/fw-alarm/app/config.php.
@@ -64,6 +66,14 @@ fail() {
     echo "FEHLER: Sicherung gescheitert - $*" >&2
     exit 1
 }
+
+# Nach dem Umschalten auf die Go-Fassung bedient fw-alarm.service das
+# Dashboard: Die Daten hier wären eingefroren, die echten liegen in
+# /var/lib/fw-alarm.
+if [ "$(ssh_vm 'systemctl is-active fw-alarm' 2>/dev/null || true)" = active ]; then
+    echo "Abbruch: Auf der VM läuft die Go-Fassung (fw-alarm.service) - sichern mit: bash server/go/backup.sh" >&2
+    exit 1
+fi
 
 mkdir -p "$dest"
 chmod 700 "$dest" 2>/dev/null || true

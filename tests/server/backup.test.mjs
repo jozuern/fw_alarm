@@ -30,6 +30,8 @@ writeFileSync(join(bin, 'ssh'), [
   'printf \'%s\\n\' "$cmd" >> "$FAKE_SSH_LOG"',
   'vm=$(cygpath -u "$FAKE_VM" 2>/dev/null || printf \'%s\' "$FAKE_VM")',
   'case "$cmd" in',
+  // Läuft schon die Go-Fassung (FAKE_GO_ACTIVE=active)? Sonst wie heute.
+  '  "systemctl is-active fw-alarm") s=${FAKE_GO_ACTIVE:-inactive}; echo "$s"; [ "$s" = active ] ;;',
   '  "mktemp -d /tmp/fw-deploy."*) echo /tmp/fw-deploy.AbCdEfGhIj ;;',
   '  "tar -x -C "*) mkdir -p "$vm/stage" && tar -x -C "$vm/stage" ;;',
   '  "sudo rsync "*) rm -rf "$vm/deployed" && cp -r "$vm/stage/nas_dashboard" "$vm/deployed"',
@@ -77,7 +79,7 @@ function run(script, args, t, env = {}, cwd = undefined) {
       ...process.env, PATH: bin + delimiter + process.env.PATH,
       FW_DEPLOY_HOST: 'ubuntu@vm.test', FW_DEPLOY_KEY: fwd(join(tmp, 'kein-schluessel')),
       FW_BACKUP_DIR: fwd(t.dest), FW_BACKUP_KEEP: '',
-      FAKE_VM: fwd(t.vm), FAKE_SSH_LOG: fwd(t.sshLog), FAKE_SUDO_EXIT: '', FAKE_CUT: '',
+      FAKE_VM: fwd(t.vm), FAKE_SSH_LOG: fwd(t.sshLog), FAKE_SUDO_EXIT: '', FAKE_CUT: '', FAKE_GO_ACTIVE: '',
       ...env,
     },
   });
@@ -269,4 +271,26 @@ test('scheitert die Sicherung, wird trotzdem eingespielt – der Lauf endet aber
   assert.deepEqual(filesIn(t.dest), []);
   const lastLine = r.err.trim().split('\n').at(-1);
   assert.match(lastLine, /ACHTUNG.*Sicherung/);
+});
+
+// --- nach dem Umschalten auf die Go-Fassung ----------------------------------
+// Läuft fw-alarm.service, spielten die alten Skripte in einen toten Webroot
+// ein bzw. sicherten eingefrorene Daten: Sie verweigern sich und nennen
+// server/go/.
+test('backup.sh verweigert sich, sobald fw-alarm.service läuft', () => {
+  const t = makeVm();
+  const r = backup(t, { FAKE_GO_ACTIVE: 'active' });
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.match(r.err, /server\/go\/backup\.sh/);
+  assert.deepEqual(filesIn(t.dest), []);
+  assert.deepEqual(readFileSync(t.sshLog, 'utf8').split('\n').filter(Boolean), ['systemctl is-active fw-alarm']);
+});
+
+test('deploy.sh verweigert sich, sobald fw-alarm.service läuft – vor Sicherung und Einspielen', () => {
+  const t = makeRepo();
+  const r = run('server/deploy.sh', ['HEAD'], t, { FAKE_GO_ACTIVE: 'active' }, t.work);
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.match(r.err, /server\/go\/deploy\.sh/);
+  assert.deepEqual(readFileSync(t.sshLog, 'utf8').split('\n').filter(Boolean), ['systemctl is-active fw-alarm']);
+  assert.deepEqual(filesIn(t.dest), []);
 });

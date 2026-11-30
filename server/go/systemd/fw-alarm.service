@@ -1,0 +1,60 @@
+# Dienst der Go-Fassung des Dashboards (fw-alarm serve).
+# Installiert von server/go/setup.sh nach /etc/systemd/system/ – setup.sh
+# schaltet ihn weder ein noch startet es ihn (das tut das Umschalten).
+# Härtung laut Entwurf §10/§13; die Probe auf der VM bestätigt die Werte mit
+# "systemd-analyze security". Die Probe-Unit fw-alarm-trial.service erzeugt
+# setup.sh --trial aus GENAU dieser Datei.
+[Unit]
+Description=FW-Alarm Dashboard (fw-alarm serve)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=fwalarm
+Group=fwalarm
+Environment=GOMEMLIMIT=200MiB
+ExecStart=/usr/local/bin/fw-alarm serve --config /etc/fw-alarm/config.toml
+ExecStopPost=/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm/config.toml
+Restart=always
+RestartSec=1
+RestartSteps=6
+RestartMaxDelaySec=60
+WatchdogSec=180
+TimeoutStopSec=60
+StateDirectory=fw-alarm
+StateDirectoryMode=0700
+RuntimeDirectory=fw-alarm
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ConfigurationDirectory=fw-alarm
+ConfigurationDirectoryMode=0750
+MemoryMax=256M
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

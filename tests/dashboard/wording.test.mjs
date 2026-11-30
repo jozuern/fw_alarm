@@ -60,9 +60,18 @@ test('kein sichtbarer Text nennt den alten Aufbau', () => {
 
 // Die Oberfläche läuft unter PHP und Go: Kein sichtbarer Text nennt den
 // Wächter-Timer oder config.php (die Datei heißt unter Go config.toml).
-test('kein sichtbarer Text der Oberfläche nennt Wächter-Timer oder config.php', () => {
+// Ebenso die Go-Quellen, deren Texte den Browser oder Bark erreichen.
+// Ausgenommen ist, was config.php zu Recht nennt: die Übernahme der
+// PHP-Daten (internal/phpimport, der Befehl import-php) und die Erklärungen
+// der Konfigurationsvorlage (internal/config/write.go – sie landen als
+// Kommentar in config.toml: „Vorhandene bcrypt-Hashes aus config.php …“).
+const phpNamedOnPurpose = (f) => f.startsWith('internal/phpimport/')
+  || f === 'internal/app/importphp.go' || f === 'internal/config/write.go';
+test('kein sichtbarer Text der Oberfläche und der Go-Fassung nennt Wächter-Timer oder config.php', () => {
+  const scanned = [...sources.filter((f) => f.startsWith('nas_dashboard/assets/app/')), ...goSources.filter((f) => !phpNamedOnPurpose(f))];
+  assert.ok(scanned.filter((f) => f.endsWith('.go')).length >= 50, `nur ${scanned.length} Dateien`);
   const hits = [];
-  for (const rel of sources.filter((f) => f.startsWith('nas_dashboard/assets/app/'))) {
+  for (const rel of scanned) {
     for (const l of codeLines(rel)) {
       if (/Wächter-Timer|config\.php/.test(l.text)) hits.push(`${rel}:${l.no}: ${l.text.trim().slice(0, 120)}`);
     }

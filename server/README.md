@@ -159,6 +159,11 @@ von Daten und `config.php` auf diesen PC (`server/backup.sh`, siehe
 Lauf endet dann mit einer Warnung und Rückgabe 3; danach
 `bash server/backup.sh` von Hand wiederholen.
 
+Läuft auf der VM schon die Go-Fassung (`fw-alarm.service` aktiv), verweigern
+sich `deploy.sh` und `backup.sh` – sie spielten in einen toten Webroot ein
+bzw. sicherten eingefrorene Daten. Dann gelten die Skripte unter
+`server/go/` (`deploy.sh`, `backup.sh`, `check.sh`).
+
 `check.sh` prüft, ohne etwas auszulösen: Anmeldeseite, Sicherheits-Kopfzeilen,
 gesperrte Pfade (`config.php`, `lib/`, `cron/`, `data/`), Dateitypen, die
 Antwort auf einen Aufruf wie von der Box (TLS 1.2, kein `Accept`) und auf

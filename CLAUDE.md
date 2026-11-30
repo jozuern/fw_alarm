@@ -36,7 +36,12 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
 - **Deploy**: `git push origin main`, dann `bash server/deploy.sh HEAD`
   (sichert zuerst, prüft danach jede Datei auf dem Server gegen Git) und
   `bash server/check.sh public https://alarm.tunero.dev`. Die Brücke wird per
-  SMB auf das NAS kopiert (`nas_bridge/README.md`).
+  SMB auf das NAS kopiert (`nas_bridge/README.md`). Nach dem Umschalten auf
+  die Go-Fassung gelten `server/go/{deploy,backup,check}.sh` (Programm statt
+  Webroot, altes Programm als `fw-alarm.prev`, Rückweg bei ungesundem
+  `fw-alarm health`; vorher nur `deploy.sh --install-only`); die alten
+  `server/deploy.sh`/`backup.sh` verweigern sich, sobald `fw-alarm.service`
+  läuft.
 - **Sicherung**: Empfängerliste (Bark-Keys, Kurzbefehl-Tokens), Verlauf und
   `config.php` gibt es nur auf der VM. `server/backup.sh` holt sie als ein
   Archiv auf den PC (`~/fw-alarm-backups`, die letzten 30); `deploy.sh` ruft
@@ -45,8 +50,12 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
   Geheimnisse: nie im Repo (das Skript bricht dann ab), in keinem
   Cloud-Ordner. Ein Archiv gilt erst nach der Prüfung als Sicherung (lesbar,
   Empfängerliste und `config.php` enthalten) – eine gescheiterte löscht keine
-  älteren. Zurückspielen: `server/README.md`. Tests:
-  `node --test "tests/server/*.test.mjs"` (ssh als Attrappe).
+  älteren. Zurückspielen: `server/README.md`. Go-Fassung (nach dem
+  Umschalten): `server/go/backup.sh` ruft vorher `fw-alarm flush` und
+  `check-state` und holt `/var/lib/fw-alarm` samt `config.toml`
+  (`fw-alarm-go-<Zeit>.tgz`, eigene 30; geprüft: `state.json` und
+  `config.toml` enthalten, mit gebautem `bin/fw-alarm` auch `check-state`).
+  Tests: `node --test "tests/server/*.test.mjs"` (ssh als Attrappe).
 - **Das Repo ist öffentlich**: keine echten Adressen (NAS, VM) in
   versionierten Dateien, nur Platzhalter (`dein-name.synology.me`, `<NAS>`,
   `<IP der VM>`); die VM-Adresse für `deploy.sh` steht in der nicht

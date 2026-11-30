@@ -17,6 +17,8 @@
 # webassets.go (bettet die Oberfläche in die Go-Fassung ein, gehört nicht in
 # den Webroot).
 # Eingespielt wird nur, was auf origin/main liegt (erst pushen).
+# Läuft auf der VM schon die Go-Fassung (fw-alarm.service aktiv), verweigert
+# es sich: Dann gilt server/go/deploy.sh.
 #
 # Ziel: Die Adresse der VM steht bewusst NICHT im (öffentlichen) Repo. Sie
 # kommt aus der Umgebung (FW_DEPLOY_HOST=ubuntu@<IP>) oder aus der lokalen,
@@ -52,6 +54,13 @@ sha="$(git rev-parse --verify --quiet "$rev^{commit}")" || {
 git fetch --quiet origin main
 if ! git merge-base --is-ancestor "$sha" origin/main; then
     echo "Abbruch: $sha liegt nicht auf origin/main - erst 'git push origin main'." >&2
+    exit 1
+fi
+
+# Nach dem Umschalten auf die Go-Fassung bedient fw-alarm.service das
+# Dashboard: Ein Einspielen hier ginge in einen toten Webroot.
+if [ "$(ssh_vm 'systemctl is-active fw-alarm' 2>/dev/null || true)" = active ]; then
+    echo "Abbruch: Auf der VM läuft die Go-Fassung (fw-alarm.service) - einspielen mit: bash server/go/deploy.sh <git-rev>" >&2
     exit 1
 fi
 

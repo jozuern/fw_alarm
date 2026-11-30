@@ -1,0 +1,57 @@
+# Speicher-Ballast für Oracles 20-%-Regel (Entwurf §11.11).
+#
+# Oracle stoppt Always-Free-VMs, die 7 Tage lang bei CPU, Netz UND Speicher
+# unter 20 % bleiben – auf dieser VM hält allein der Speicher sie über der
+# Grenze. Ohne Nginx und PHP-FPM belegt fw-alarm weniger; liegt der Anteil
+# belegten Speichers ((gesamt - verfügbar) / gesamt) unter 25 %, wird diese
+# Unit eingeschaltet. Sie hält BALLAST_MB MB belegt (jede Seite beschrieben,
+# nicht auslagerbar) und schläft dann.
+#
+# Installiert von server/go/setup.sh, NICHT eingeschaltet. Eingeschaltet
+# wird sie beim Umschalten, wenn die Datei /etc/fw-alarm/ballast existiert.
+# Größe ändern: BALLAST_MB UND MemoryMax (etwa 32M darüber – Python selbst
+# braucht etwa 10 MB), dann "systemctl daemon-reload" und
+# "systemctl restart fw-alarm-ballast".
+[Unit]
+Description=FW-Alarm Speicher-Ballast (Oracle-20-%%-Regel)
+
+[Service]
+Type=exec
+Environment=BALLAST_MB=64
+# Füllt einen Puffer mit dem Zeichen x (jede Seite wirklich beschrieben,
+# keine geteilte Null-Seite) und wartet auf ein Signal.
+ExecStart=/usr/bin/python3 -c "import os, signal; b = bytearray(b'x') *(int(os.environ['BALLAST_MB']) << 20); print('Ballast belegt:', len(b) >> 20, 'MB', flush=True); signal.pause()"
+MemoryMax=96M
+# Ausgelagert zählte der Ballast nicht mehr als belegt.
+MemorySwapMax=0
+# Wird der Speicher knapp, geht zuerst der Ballast, nie das Dashboard.
+OOMScoreAdjust=1000
+Restart=on-failure
+RestartSec=5min
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
