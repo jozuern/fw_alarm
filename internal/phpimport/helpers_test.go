@@ -184,10 +184,21 @@ func (b *bench) runtime() *model.Runtime {
 // nothingWritten: weder der neue Ordner noch die config.toml gibt es.
 func (b *bench) nothingWritten() {
 	b.t.Helper()
-	for _, p := range []string{b.out, b.outCfg, b.outCfg + ".tmp"} {
+	for _, p := range []string{b.out, b.outCfg} {
 		if _, err := os.Stat(p); err == nil {
 			b.t.Errorf("%s wurde angelegt – erwartet: nichts geschrieben", filepath.Base(p))
 		}
+	}
+	b.noConfigTemp()
+}
+
+// noConfigTemp: keine Temp-Datei der config.toml blieb liegen (außer einer
+// fremden config.toml.tmp, die ein Test selbst hinlegt).
+func (b *bench) noConfigTemp() {
+	b.t.Helper()
+	left, _ := filepath.Glob(b.outCfg + ".*.tmp")
+	if len(left) > 0 {
+		b.t.Errorf("Temp-Datei der config.toml liegt noch: %v", left)
 	}
 }
 

@@ -45,7 +45,9 @@ func TestImportGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files["config.toml"] = cfg
+	// state_dir ist der befüllte Ordner (je Lauf ein anderer Temp-Ordner;
+	// geprüft in TestImportedConfigLoads).
+	files["config.toml"] = regexp.MustCompile(`(?m)^state_dir = ".*"$`).ReplaceAll(cfg, []byte(`state_dir = "<out-state>"`))
 	for name, got := range files {
 		if regexp.MustCompile(`"uid"`).Match(got) {
 			t.Errorf("%s: uid in einer outbox – erwartet leer", name)
@@ -111,7 +113,7 @@ func TestImportRefusesLoss(t *testing.T) {
 		}, []string{"Eintrag 3 (id 4, „Carla Muster“): Kurzbefehl-Token doppelt (wie Eintrag 1)"}},
 		{"id doppelt", func(b *bench) {
 			b.edit("alarm_keys.json", func(m map[string]any) { keyEntry(m, 1)["id"] = 1 })
-		}, []string{"Eintrag 2 (id 1, „Bert Beispiel“): id doppelt (wie Eintrag 1)"}},
+		}, []string{"Eintrag 2 (id 1, „Bert Beispiel“): id doppelt (wie Eintrag 1) – weglassen nur mit --drop-recipient @2"}},
 		{"keine id", func(b *bench) {
 			b.edit("alarm_keys.json", func(m map[string]any) { delete(keyEntry(m, 1), "id") })
 		}, []string{"Eintrag 2 („Bert Beispiel“): keine gültige id", "--drop-recipient @2"}},
@@ -194,6 +196,23 @@ func TestDropRecipient(t *testing.T) {
 			t.Fatalf("erwartet Abbruch, bekam %v", err)
 		}
 		b.nothingWritten()
+	})
+	t.Run("doppelte id", func(t *testing.T) {
+		b := newBench(t)
+		b.edit("alarm_keys.json", func(m map[string]any) { keyEntry(m, 1)["id"] = 1 })
+		_, err := b.run(func(o *Options) { o.DropRecipients = []string{"1"} })
+		if err == nil || !strings.Contains(err.Error(), "--drop-recipient 1: die id 1 steht bei mehreren Einträgen (1, 2)") {
+			t.Fatalf("erwartet Abbruch, bekam %v", err)
+		}
+		b.nothingWritten()
+		out := b.mustRun(func(o *Options) { o.DropRecipients = []string{"@2"} })
+		st := b.state()
+		if a := recipient(t, st, 1); a.Label != "Anna Probe" || len(st.Recipients) != 4 {
+			t.Errorf("weggelassen wurde nicht genau Bert: %+v", st.Recipients)
+		}
+		if !strings.Contains(out, "Eintrag 2 (id 1, „Bert Beispiel“)") {
+			t.Errorf("Zusammenfassung:\n%s", out)
+		}
 	})
 	t.Run("alle weg", func(t *testing.T) {
 		b := newBench(t)
@@ -402,11 +421,33 @@ func TestImportHoldsLock(t *testing.T) {
 			t.Errorf("%s geschrieben", n.Name())
 		}
 	}
-	for _, p := range []string{b.outCfg, b.outCfg + ".tmp"} {
-		if _, err := os.Stat(p); err == nil {
-			t.Errorf("%s geschrieben", filepath.Base(p))
-		}
+	if _, err := os.Stat(b.outCfg); err == nil {
+		t.Error("config.toml geschrieben")
 	}
+	b.noConfigTemp()
+}
+
+// TestForeignConfigTempUntouched: Eine config.toml.tmp, die nicht von diesem
+// Lauf stammt, wird weder überschrieben noch gelöscht – auch nicht, wenn
+// der Lauf scheitert.
+func TestForeignConfigTempUntouched(t *testing.T) {
+	b := newBench(t)
+	foreign := b.outCfg + ".tmp"
+	if err := os.WriteFile(foreign, []byte("fremd\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.mustRun()
+	b.edit("alarm_keys.json", func(m map[string]any) { keyEntry(m, 1)["key"] = "kurz" })
+	if _, err := b.run(func(o *Options) { o.Force = true }); err == nil {
+		t.Fatal("erwartet Abbruch")
+	}
+	if _, err := b.run(func(o *Options) { o.OutState = t.TempDir(); o.OutConfig = b.outCfg; o.DropRecipients = []string{"2"} }); err == nil {
+		t.Fatal("erwartet Abbruch (config.toml gibt es schon)")
+	}
+	if data, err := os.ReadFile(foreign); err != nil || string(data) != "fremd\n" {
+		t.Errorf("fremde config.toml.tmp verändert: %q %v", data, err)
+	}
+	b.noConfigTemp()
 }
 
 // TestImportBrokenDemoBecomesLive: demo_mode.json kaputt oder trotz .bak
@@ -467,6 +508,17 @@ func TestVersionAboveEverything(t *testing.T) {
 			}
 		})
 	}
+	t.Run("Sicherung am höchsten", func(t *testing.T) {
+		b := newBench(t)
+		b.edit("alarm_keys.json.bak", func(m map[string]any) {
+			m["version"], m["next_id"] = 30, 12
+			keyEntry(m, 1)["id"] = 50
+		})
+		b.mustRun()
+		if st := b.state(); st.KeysVersion != 31 || st.NextID != 51 {
+			t.Errorf("Version %d, next_id %d – erwartet 31, 51 (über der .bak)", st.KeysVersion, st.NextID)
+		}
+	})
 	t.Run("Befehlsnummer über dem Verlauf", func(t *testing.T) {
 		b := newBench(t)
 		b.writeJSON("command_state.json", map[string]any{"next_id": 2})
@@ -655,7 +707,7 @@ func TestImportedConfigLoads(t *testing.T) {
 		"bark_false_alarm_volume":              cfg.BarkFalseAlarmVolume == 8,
 		"trusted_proxies":                      slices.Equal(cfg.TrustedProxies, []string{"127.0.0.1", "::1"}),
 		"Hash unverändert":                     cfg.DashboardPasswordHash == src["dashboard_password_hash"],
-		"state_dir Standard":                   cfg.StateDir == config.DefaultStateDir,
+		"state_dir = der befüllte Ordner":      cfg.StateDir == absOut(t, b.out),
 		"listen Standard":                      cfg.Listen == "127.0.0.1:8080",
 		"control_socket Standard":              cfg.ControlSocket == config.DefaultControlSocket,
 		"keine Probe-Sperre":                   len(cfg.SendGuardKeys) == 0 && cfg.SendGuardUntil == "",
@@ -672,7 +724,79 @@ func TestImportedConfigLoads(t *testing.T) {
 	}
 }
 
-// TestUnknownConfigKeyStops: Ein unbekannter Schlüssel in config.json bricht
+func absOut(t *testing.T, p string) string {
+	t.Helper()
+	a, err := filepath.Abs(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// TestFalseAlarmVolumeLikePHP: Fehlt bark_false_alarm_volume (oder ist es
+// null), gilt wie in PHP die Lautstärke des Alarms aus config.php.
+func TestFalseAlarmVolumeLikePHP(t *testing.T) {
+	rows := []struct {
+		name string
+		mod  func(m map[string]any)
+		want int
+	}{
+		{"fehlt", func(m map[string]any) { delete(m, "bark_false_alarm_volume"); m["bark_alarm_volume"] = 7 }, 7},
+		{"null", func(m map[string]any) { m["bark_false_alarm_volume"] = nil; m["bark_alarm_volume"] = 6 }, 6},
+		{"beide fehlen", func(m map[string]any) { delete(m, "bark_false_alarm_volume"); delete(m, "bark_alarm_volume") }, 10},
+		{"gesetzt", func(m map[string]any) { m["bark_alarm_volume"] = 7 }, 8},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			b := newBench(t)
+			b.editConfig(r.mod)
+			b.mustRun()
+			cfg, err := config.LoadAt(b.outCfg, fixtureNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.BarkFalseAlarmVolume != r.want {
+				t.Errorf("bark_false_alarm_volume %d, erwartet %d", cfg.BarkFalseAlarmVolume, r.want)
+			}
+		})
+	}
+}
+
+// TestScrubRefusesDirtyFolder: --scrub-keys auf einen Ordner, in dem schon
+// echte Keys liegen (frühere Übernahme ohne --scrub-keys, die mit --force zur
+// Vorfassung würde): Abbruch, bevor etwas geschrieben ist – ein Probe-Server
+// könnte sonst auf die Vorfassung zurückfallen.
+func TestScrubRefusesDirtyFolder(t *testing.T) {
+	b := newBench(t)
+	b.mustRun()
+	before := checksums(t, b.out)
+	cfgBefore, _ := os.ReadFile(b.outCfg)
+	_, err := b.run(func(o *Options) { o.Force = true; o.ScrubKeys = true })
+	if err == nil || !strings.Contains(err.Error(), "state.json") || !strings.Contains(err.Error(), "leeren Ordner") {
+		t.Fatalf("erwartet Abbruch, bekam %v", err)
+	}
+	after := checksums(t, b.out)
+	for p, s := range before {
+		if after[p] != s {
+			t.Errorf("%s verändert", filepath.Base(p))
+		}
+	}
+	if len(after) != len(before) {
+		t.Errorf("Dateien im neuen Ordner: vorher %d, nachher %d", len(before), len(after))
+	}
+	if cfg, _ := os.ReadFile(b.outCfg); !bytes.Equal(cfg, cfgBefore) {
+		t.Error("config.toml verändert")
+	}
+	b.noConfigTemp()
+	// Ein sauberer Ordner (frühere Übernahme mit --scrub-keys) geht mit --force.
+	c := newBench(t)
+	c.mustRun(func(o *Options) { o.ScrubKeys = true })
+	if out := c.mustRun(func(o *Options) { o.ScrubKeys = true; o.Force = true }); !strings.Contains(out, "verblieben: 0") {
+		t.Errorf("Zusammenfassung:\n%s", out)
+	}
+}
+
+// TestUnknownConfigKeyStops:Ein unbekannter Schlüssel in config.json bricht
 // ab (data_dir und health_check_url fallen still weg) – außer
 // --drop-config-key nennt ihn.
 func TestUnknownConfigKeyStops(t *testing.T) {

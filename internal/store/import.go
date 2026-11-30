@@ -24,6 +24,13 @@ type ImportDocs struct {
 	Runtime  *model.Runtime
 	History  []model.Entry
 	History1 []model.Entry
+	// Before läuft unter server.lock, nach der Prüfung auf einen vorhandenen
+	// Zustand und vor dem ersten Schreiben: ein Fehler = nichts geschrieben.
+	// After läuft unter server.lock, nachdem alles geschrieben ist (written =
+	// die Namen): ein Fehler entfernt, was Import schrieb (auch mit force).
+	// nil = keine Prüfung.
+	Before func() error
+	After  func(written []string) error
 }
 
 // ImportResult: was Import tat. Rewound: ein vorhandener Zustand wurde
@@ -114,6 +121,11 @@ func Import(dir string, fsys FS, clk clock.Clock, log *slog.Logger, docs ImportD
 	if len(names) > 0 && !force {
 		return res, &ExistingError{Names: names}
 	}
+	if docs.Before != nil {
+		if err := docs.Before(); err != nil {
+			return res, err
+		}
+	}
 
 	now := clk.Now()
 	st := docs.State.Clone()
@@ -180,13 +192,17 @@ func Import(dir string, fsys FS, clk clock.Clock, log *slog.Logger, docs ImportD
 			}
 		}
 	}
+	// removeWritten entfernt, was dieser Lauf schrieb.
+	removeWritten := func() {
+		for _, n := range res.Written {
+			if rerr := s.fsys.Remove(s.path(n)); rerr != nil {
+				log.Error("Teil der Übernahme nicht entfernbar", "datei", n, "err", rerr)
+			}
+		}
+	}
 	fail := func(err error) (ImportResult, error) {
 		if !force {
-			for _, n := range res.Written {
-				if rerr := s.fsys.Remove(s.path(n)); rerr != nil {
-					log.Error("Teil der Übernahme nicht entfernbar", "datei", n, "err", rerr)
-				}
-			}
+			removeWritten()
 		}
 		return res, err
 	}
@@ -222,6 +238,14 @@ func Import(dir string, fsys FS, clk clock.Clock, log *slog.Logger, docs ImportD
 		}
 		if err := s.fsys.SyncDir(dir); err != nil {
 			return res, fmt.Errorf("Datenordner sichern: %w", err)
+		}
+	}
+	if docs.After != nil {
+		if err := docs.After(res.Written); err != nil {
+			// Ohne bestandene Prüfung darf auf diesen Dateien kein Server
+			// starten – auch mit force wird entfernt, was dieser Lauf schrieb.
+			removeWritten()
+			return res, err
 		}
 	}
 	log.Info("PHP-Daten übernommen", "listen_version", res.After.KeysVersion, "ruecksprung", res.Rewound)

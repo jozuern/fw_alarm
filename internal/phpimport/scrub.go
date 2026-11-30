@@ -110,7 +110,8 @@ func findOld(old []string, dir string, more ...string) ([]string, error) {
 	}
 	files := slices.Clone(more)
 	for _, e := range entries {
-		if e.Type().IsRegular() {
+		// server.lock ist leer und gesperrt (Windows ließe es nicht lesen).
+		if e.Type().IsRegular() && e.Name() != "server.lock" {
 			files = append(files, filepath.Join(dir, e.Name()))
 		}
 	}

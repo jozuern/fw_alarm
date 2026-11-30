@@ -16,7 +16,8 @@ import (
 )
 
 // goOnlyKeys gibt es nur in der Go-Fassung – in einer config.php stehen sie
-// nie (state_dir, listen und control_socket bekommen ihre Standards, die
+// nie (state_dir wird der befüllte Ordner, listen und control_socket
+// bekommen ihre Standards, die
 // Probe-Sperre setzt nur --send-guard-minutes).
 var goOnlyKeys = map[string]bool{
 	"send_guard_keys": true, "send_guard_until": true, "state_dir": true, "listen": true,
@@ -127,6 +128,13 @@ func readConfigJSON(path string, dropKeys []string, now time.Time) (phpConfig, [
 	if len(problems) > 0 {
 		return pc, nil, &RefusalError{Problems: problems}
 	}
+	// Der einzige Standard in PHP, der von einem anderen Schlüssel abhängt
+	// (common.php: bark_false_alarm_volume ?? bark_alarm_volume ?? 10; geprüft
+	// über alle "??" mit $config auf beiden Seiten): fehlt er oder ist er null,
+	// gilt die Lautstärke des Alarms.
+	if top.get("bark_false_alarm_volume") == nil {
+		cfg.BarkFalseAlarmVolume = cfg.BarkAlarmVolume
+	}
 	pc.cfg = cfg
 	pc.statusKey = config.TrimPHP(cfg.BarkKeyStatus)
 	return pc, notes, nil
@@ -186,10 +194,13 @@ func setLenient(dst reflect.Value, v any) error {
 // finishConfig schreibt die Konfiguration fertig: bark_keys_alarm = die Keys
 // der übernommenen Empfängerliste (die Not-Liste wird aufgefrischt, Spec §9),
 // bark_key_status wie gelesen (ggf. ersetzt), die Probe-Sperre, wenn
-// gewünscht. Geschrieben mit config.Write; das Ergebnis muss sich wieder
-// laden lassen und dabei genau dieselben Werte ergeben.
-func finishConfig(pc phpConfig, alarmKeys []string, statusKey string, guardMinutes int, now time.Time) ([]byte, *config.Config, error) {
+// gewünscht, state_dir = der Ordner, der eben befüllt wird (beim Umschalten
+// ist das der Standard; bei der Probe zeigt die Datei so nie auf den echten
+// Ordner). Geschrieben mit config.Write; das Ergebnis muss sich wieder laden
+// lassen und dabei genau dieselben Werte ergeben.
+func finishConfig(pc phpConfig, alarmKeys []string, statusKey string, guardMinutes int, stateDir string, now time.Time) ([]byte, *config.Config, error) {
 	c := *pc.cfg
+	c.StateDir = stateDir
 	c.BarkKeysAlarm = slices.Clone(alarmKeys)
 	c.BarkKeyStatus = statusKey
 	if guardMinutes > 0 {

@@ -64,6 +64,7 @@ type imported struct {
 	notes   []string
 	// Woher die Nummern kommen (für die Zusammenfassung).
 	hwVersion, boxVersion, hwNext, cmdState, cmdHist int
+	bakVersion, bakNext, bakMaxID                    int
 	watchN                                           int
 }
 
@@ -128,8 +129,11 @@ func collect(o Options) (*imported, error) {
 	if box != nil {
 		im.boxVersion = int(min(model.IntOf(box.Fields.Get("keys_version")), maxNumber))
 	}
-	keysVersion := max(rr.listVersion, im.hwVersion, im.boxVersion, 0) + 1
-	nextID := max(rr.listNextID, im.hwNext, rr.maxID+1, 1)
+	if rr.source == "alarm_keys.json" {
+		im.bakVersion, im.bakNext, im.bakMaxID = bakNumbers(dir)
+	}
+	keysVersion := max(min(rr.listVersion, maxNumber), im.bakVersion, im.hwVersion, im.boxVersion, 0) + 1
+	nextID := max(min(rr.listNextID, maxNumber), im.bakNext, im.bakMaxID+1, im.hwNext, rr.maxID+1, 1)
 	im.cmdState = cmds.NextID
 	im.cmdHist = maxCommandID(im.hist1, im.hist)
 	cmds.NextID = max(cmds.NextID, im.cmdHist+1)
@@ -188,7 +192,7 @@ func checkPaths(o Options) error {
 	if within(abs(o.OutState), old) {
 		return errors.New("--out-state liegt im alten Datenordner – dorthin schreibt die Übernahme nie")
 	}
-	if within(abs(o.OutConfig), old) || within(abs(o.OutConfig+".tmp"), old) {
+	if within(abs(o.OutConfig), old) { // die Temp-Datei liegt im selben Ordner
 		return errors.New("--out-config liegt im alten Datenordner – dorthin schreibt die Übernahme nie")
 	}
 	if within(old, abs(o.OutState)) {
@@ -260,7 +264,11 @@ func Run(o Options, out io.Writer) error {
 	for _, r := range im.state.Recipients {
 		alarmKeys = append(alarmKeys, r.Key)
 	}
-	cfgData, cfg, err := finishConfig(im.pc, alarmKeys, statusKey, o.SendGuardMinutes, o.Now)
+	stateDir, err := filepath.Abs(o.OutState)
+	if err != nil {
+		return fmt.Errorf("--out-state %s: %w", o.OutState, err)
+	}
+	cfgData, cfg, err := finishConfig(im.pc, alarmKeys, statusKey, o.SendGuardMinutes, stateDir, o.Now)
 	if err != nil {
 		return err
 	}
@@ -270,14 +278,57 @@ func Run(o Options, out io.Writer) error {
 			return fmt.Errorf("%v – nichts geschrieben", err)
 		}
 	}
-	tmp := o.OutConfig + ".tmp"
+	// Eigener, zufälliger Name: Eine Datei, die nicht von diesem Lauf stammt
+	// (etwa eine config.toml.tmp von Hand), wird nie überschrieben oder
+	// gelöscht.
+	tmp := fmt.Sprintf("%s.import-%s.tmp", o.OutConfig, model.NewUID()[:12])
+	if _, err := os.Lstat(tmp); err == nil {
+		return fmt.Errorf("%s gibt es schon – nichts geschrieben", tmp)
+	}
 	if err := o.FS.WriteFileSync(tmp, cfgData); err != nil {
-		_ = o.FS.Remove(tmp) // was davon liegt, ist unvollständig; ein Fehler hier ändert nichts mehr
+		_ = o.FS.Remove(tmp) // was davon liegt, ist unvollständig und gehört diesem Lauf; ein Fehler hier ändert nichts mehr
 		return fmt.Errorf("config.toml nicht schreibbar (%s) – nichts geschrieben: %w", tmp, err)
 	}
-	res, err := store.Import(o.OutState, o.FS, clock.NewFake(o.Now), o.Log, store.ImportDocs{
-		State: im.state, Runtime: im.runtime, History: im.hist.entries, History1: im.hist1.entries,
-	}, o.Force)
+	docs := store.ImportDocs{State: im.state, Runtime: im.runtime, History: im.hist.entries, History1: im.hist1.entries}
+	scrubLine := ""
+	if scrub != nil {
+		// Beide Prüfungen laufen unter server.lock. Vorher: Liegen im neuen
+		// Ordner schon Dateien mit echten Keys (eine frühere Übernahme ohne
+		// --scrub-keys), würde die bisherige state.json mit --force zur
+		// Vorfassung – ein Probe-Server fiele auf sie zurück. Also nichts
+		// schreiben.
+		docs.Before = func() error {
+			hits, err := findOld(old, o.OutState)
+			if err != nil {
+				return err
+			}
+			if len(hits) > 0 {
+				return fmt.Errorf("--scrub-keys: im neuen Ordner liegen schon Dateien mit Bark-Keys der alten Daten (%s) – sie blieben als Vorfassung bzw. Kopie liegen; für die Probe einen leeren Ordner nehmen",
+					strings.Join(hits, ", "))
+			}
+			return nil
+		}
+		// Nachher: jede Datei des Ordners und die noch nicht platzierte
+		// config.toml – ein Treffer verwirft die Übernahme (Import entfernt,
+		// was es schrieb; die Temp-Datei entfernt Run).
+		docs.After = func([]string) error {
+			hits, err := findOld(old, o.OutState, tmp)
+			if err != nil {
+				return err
+			}
+			if len(hits) > 0 {
+				for i, h := range hits {
+					if h == filepath.Base(tmp) {
+						hits[i] = "config.toml"
+					}
+				}
+				return fmt.Errorf("--scrub-keys: alter Bark-Key gefunden in %s – Übernahme verworfen (geschriebene Dateien entfernt)", strings.Join(hits, ", "))
+			}
+			return nil
+		}
+		scrubLine = fmt.Sprintf("Bark-Keys ersetzt: %d, verblieben: 0", len(scrub.m))
+	}
+	res, err := store.Import(o.OutState, o.FS, clock.NewFake(o.Now), o.Log, docs, o.Force)
 	if err != nil {
 		_ = o.FS.Remove(tmp) // die config.toml gehört zu dieser Übernahme, die nicht stattfand
 		var ex *store.ExistingError
@@ -296,25 +347,6 @@ func Run(o Options, out io.Writer) error {
 	}
 	if err := o.FS.SyncDir(filepath.Dir(o.OutConfig)); err != nil {
 		return fmt.Errorf("Ordner der config.toml nicht gesichert: %w", err)
-	}
-
-	scrubLine := ""
-	if scrub != nil {
-		hits, err := findOld(old, o.OutState, o.OutConfig)
-		if err == nil && len(hits) > 0 {
-			err = fmt.Errorf("alter Bark-Key gefunden in %s", strings.Join(hits, ", "))
-		}
-		if err != nil {
-			for _, name := range append(res.Written, filepath.Base(o.OutConfig)) {
-				p := filepath.Join(o.OutState, name)
-				if name == filepath.Base(o.OutConfig) {
-					p = o.OutConfig
-				}
-				_ = o.FS.Remove(p) // ohne Beweis darf auf diesen Dateien kein Server starten
-			}
-			return fmt.Errorf("--scrub-keys: %v – Übernahme verworfen (geschriebene Dateien entfernt)", err)
-		}
-		scrubLine = fmt.Sprintf("Bark-Keys ersetzt: %d, verblieben: 0", len(scrub.m))
 	}
 
 	st, err := store.CheckState(o.OutState, o.FS)
@@ -354,10 +386,10 @@ func summary(w io.Writer, o Options, im *imported, res store.ImportResult, cfg *
 		p("  neues Stumm-Token (hatte keins – es gab keinen Link, der brechen könnte): %s", n)
 	}
 
-	p("Listen-Version: %d (Liste %d, Hochwassermarke %d, Box %d – das Größte plus eins: die Box holt die Liste einmal neu)",
-		im.state.KeysVersion, im.rr.listVersion, im.hwVersion, im.boxVersion)
-	p("Nächste Empfänger-id: %d (Liste %d, Hochwassermarke %d, höchste id %d)",
-		im.state.NextID, im.rr.listNextID, im.hwNext, im.rr.maxID)
+	p("Listen-Version: %d (Liste %d, Sicherung %d, Hochwassermarke %d, Box %d – das Größte plus eins: die Box holt die Liste einmal neu)",
+		im.state.KeysVersion, im.rr.listVersion, im.bakVersion, im.hwVersion, im.boxVersion)
+	p("Nächste Empfänger-id: %d (Liste %d, Sicherung %d, Hochwassermarke %d, höchste id %d)",
+		im.state.NextID, im.rr.listNextID, max(im.bakNext, im.bakMaxID+1), im.hwNext, max(im.rr.maxID, im.bakMaxID))
 	cmd := "kein laufender Befehl"
 	if c := st.Commands.Current; c != nil {
 		cmd = fmt.Sprintf("laufender Befehl %d (%s, %s)", c.ID, c.Type, c.State)
@@ -427,11 +459,8 @@ func summary(w io.Writer, o Options, im *imported, res store.ImportResult, cfg *
 		}
 	}
 	old := len(trimmedKeys(im.pc.oldAlarm))
-	p("Konfiguration: bark_keys_alarm = die %d Keys der Empfängerliste (vorher %d Einträge); data_dir und health_check_url entfallen; state_dir, listen, control_socket: Standard",
-		len(cfg.BarkKeysAlarm), old)
-	if abs(cfg.StateDir) != abs(o.OutState) {
-		p("  Hinweis: state_dir in config.toml ist %s, der neue Zustand liegt in %s – vor dem Start angleichen", cfg.StateDir, o.OutState)
-	}
+	p("Konfiguration: bark_keys_alarm = die %d Keys der Empfängerliste (vorher %d Einträge); data_dir und health_check_url entfallen; state_dir = der befüllte Ordner (%s); listen, control_socket: Standard",
+		len(cfg.BarkKeysAlarm), old, cfg.StateDir)
 	for _, warn := range cfg.Warnings() {
 		p("  Hinweis: %s", warn)
 	}

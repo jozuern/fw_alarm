@@ -220,7 +220,7 @@ bark_false_alarm_volume = 8
 # Datenordner (Empfängerliste, Verlauf, Sitzungen) – absoluter Pfad, außerhalb
 # jedes Webroots, gehört dem Benutzer fwalarm. Hier liegen die Bark-Keys im
 # KLARTEXT.
-state_dir = "/var/lib/fw-alarm"
+state_dir = "<out-state>"
 
 # Adresse, auf der der Server lauscht: "host:port" (Standard
 # "127.0.0.1:8080": nur auf diesem Rechner, der Cloudflare Tunnel spricht ihn

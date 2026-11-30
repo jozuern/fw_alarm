@@ -159,6 +159,16 @@ func recipientsFrom(top *object, d drops) (recipientsRead, error) {
 	r.listNextID = int(model.IntOf(top.get("next_id")))
 	_, items, _ := pairs(top.get("keys")) // keysStateValid hat die Form geprüft
 
+	// Welche Stellen eine id tragen: Steht sie bei mehreren, ließe
+	// --drop-recipient <id> alle weg – dann nur einzeln über @<Stelle>.
+	idPos := map[int][]int{}
+	for i, item := range items {
+		if e, ok := entryOf(item); ok {
+			if n := e.Int("id"); n > 0 && n <= maxNumber {
+				idPos[int(n)] = append(idPos[int(n)], i+1)
+			}
+		}
+	}
 	var problems []string
 	keys := map[string]int{}
 	ids := map[int]int{}
@@ -183,7 +193,18 @@ func recipientsFrom(top *object, d drops) (recipientsRead, error) {
 			r.dropped = append(r.dropped, who(pos, id, label))
 			continue
 		}
-		if id > 0 && d.ids[id] {
+		if id > 0 && d.ids[id] && len(idPos[id]) > 1 {
+			// Nicht weglassen: Die Angabe träfe auch den gültigen Eintrag.
+			if !d.used["id"+strconv.Itoa(id)] {
+				var at []string
+				for _, p := range idPos[id] {
+					at = append(at, strconv.Itoa(p))
+				}
+				problems = append(problems, fmt.Sprintf("--drop-recipient %d: die id %d steht bei mehreren Einträgen (%s) – einzeln weglassen mit --drop-recipient @<Stelle>",
+					id, id, strings.Join(at, ", ")))
+			}
+			d.used["id"+strconv.Itoa(id)] = true
+		} else if id > 0 && d.ids[id] {
 			d.used["id"+strconv.Itoa(id)] = true
 			r.dropped = append(r.dropped, who(pos, id, label))
 			continue
@@ -194,7 +215,7 @@ func recipientsFrom(top *object, d drops) (recipientsRead, error) {
 		}
 		w := who(pos, id, label)
 		hint := fmt.Sprintf(" – weglassen nur mit --drop-recipient %d", id)
-		if id <= 0 {
+		if id <= 0 || len(idPos[id]) > 1 {
 			hint = fmt.Sprintf(" – weglassen nur mit --drop-recipient @%d", pos)
 		}
 		rawKey := e.Str("key")
@@ -319,4 +340,24 @@ func readDemo(dir string, list []model.Recipient) (model.Demo, []string, error) 
 func isObject(v any) bool {
 	_, ok := v.(*object)
 	return ok
+}
+
+// bakNumbers: Version, next_id und höchste id der Sicherung
+// alarm_keys.json.bak – auch wenn die Liste selbst gilt: Die Box oder ein
+// Browser könnten die Nummern eines älteren Stands kennen, und die
+// Hochwassermarke könnte fehlen. Keine lesbare Sicherung: alles 0.
+func bakNumbers(dir string) (version, next, maxID int) {
+	o, ok := readPHP(dir, "alarm_keys.json.bak").value.(*object)
+	if !ok || !keysStateValid(o) {
+		return 0, 0, 0
+	}
+	_, items, _ := pairs(o.get("keys"))
+	for _, it := range items {
+		if e, ok := entryOf(it); ok {
+			if n := e.Int("id"); n > 0 && n <= maxNumber {
+				maxID = max(maxID, int(n))
+			}
+		}
+	}
+	return int(min(model.IntOf(o.get("version")), maxNumber)), int(min(model.IntOf(o.get("next_id")), maxNumber)), maxID
 }
