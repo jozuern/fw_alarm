@@ -256,6 +256,11 @@ Meldung ab – der Aufbau unten setzt voraus, dass genau ein Prozess schreibt.
 - Daraus folgt für die Box (Zeitlimit 4 s, Brücke 3 s):
   - Status-Push und `alive.php` fassen nur Flüchtiges an: Antwort sofort,
     immer 200.
+    Bewusst in Kauf genommen (Aufgabe 25): Stirbt der Server hart binnen
+    Millisekunden nach dem allerersten Push einer ihm unbekannten Box, ist
+    dieser Push verloren; trägt der nächste einen Relaisalarm, gilt er als
+    erster Push, und es fehlt genau eine `relay_alarm`-Zeile im Verlauf (der
+    Alarm selbst geht über die Box an Bark). PHP hatte dieses Fenster nicht.
   - Poll: Erst werden überfällige Stummschaltungen zurückgeschaltet, dann
     ein wartender Befehl als „ausgeliefert“ gesichert – beides zusammen in
     der einen Frist von 1,5 s. Nur wenn „ausgeliefert“ **innerhalb der Frist
