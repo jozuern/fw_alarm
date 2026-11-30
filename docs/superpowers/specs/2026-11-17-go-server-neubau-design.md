@@ -387,9 +387,11 @@ doppelten Feldern zählt das letzte, die Reihenfolge der Felder bleibt
 erhalten (der Status-Push behält die ersten 40). Feldnamen mit Klammern
 (`a[]`, `a[b]`) ergäben in PHP eine Liste – solche Felder werden wie dort
 übergangen; ein Rumpf mit anderem Inhaltstyp hat keine Felder. Dass PHP in
-Feldnamen Punkt und Leerzeichen zu `_` macht und führende Leerzeichen
-streicht, wird NICHT nachgebaut (kein Aufrufer sendet solche Namen; Go ist
-damit strenger). Statische
+Feldnamen Punkt und Leerzeichen zu `_` macht, führende Leerzeichen
+streicht und ein `[` ohne `]` ebenso behandelt, wird für Formular-Rümpfe
+nachgebaut (`phpVarName`, Aufgabe 20b – ein Alarm-Feld unter abweichendem
+Namen darf nie breiter senden als PHP); bei Abfragen in der Adresse nicht
+(dort ist Go strenger). Statische
 Dateien aus dem eingebetteten `assets/` mit fester Typ-Tabelle; der
 Versions-Parameter `?v=` ist ein Inhalts-Hash als Dezimalzahl (die Szenarien
 verlangen Ziffern). Seiten über `html/template`.
@@ -687,6 +689,7 @@ Ruhezeit, Stellvertreter) gelten also auch für sie. Texte ASCII:
 | Notbetrieb (§6.3) | `Dashboard NOTBETRIEB` – Empfängerliste nicht lesbar; an wie viele Empfänger ein Alarm jetzt ginge und woher (Not-Kopie/Not-Liste); die Box behält ihre gespeicherte Liste (war zuletzt Demo-Modus: evtl. nur den Demo-Empfänger; das Dashboard zeigt dann den Demo-Modus der Not-Kopie, und Bestätigung wie Versand richten sich nach ihm – `demo_sync_ok` bleibt dabei aus, das Band warnt also vorsichtig, ein Relaisalarm ginge evtl. noch an alle, obwohl die Box vielleicht schon die Demo-Liste hält); Ausweg: Sicherung zurückspielen (`server/README.md`) | sofort, dann alle 24 h |
 | Rücksprung (§6.3) | `Dashboard: Stand zurueckgesetzt` – woraus gestartet wurde; die letzte Änderung kann fehlen (Stumm/Laut, Empfänger prüfen) | einmal (vorgemerkt, bis Bark sie angenommen hat) |
 | `runtime.json`/`sessions.json` nicht lesbar | `Dashboard: Laufzeitdaten verworfen` – alle melden sich neu an, die Box gilt bis zum nächsten Status als nie gesehen | einmal (vorgemerkt wie oben) |
+| Merker eines Ausfalls mit Beginn 0 (in sich widersprüchlicher Stand): PHP rechnet die Minuten seit 1970 | die Minuten zählen ab dem bekannten Beginn, mindestens 1 (Gleichlauf: `merker-beginn-null`) |
 | Konfiguration fehlerhaft (§6.8) | `Dashboard: Konfiguration fehlerhaft` – es gilt die letzte gültige, alle Sitzungen wurden beendet, `fw-alarm check-config` nennt den Fehler | sofort, dann alle 24 h |
 | unterbrochener Versand (§6.7) | `Dashboard: Versand unterbrochen` – ein Alarm/eine Entwarnung lief beim Neustart, Ergebnis unbekannt, Verlauf prüfen und ggf. erneut senden | einmal (vorgemerkt wie oben) |
 
