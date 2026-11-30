@@ -129,8 +129,9 @@ er nicht.
 `startBackend({ kind, seed })`: `kind` (`'php'`/`'go'`) schlägt
 `FW_BACKEND`; `seed = { data: <Datenordner der PHP-Fassung>, configJson:
 <config.php als JSON> }` startet statt auf einem leeren Ordner auf diesen
-Daten – PHP kopiert den Ordner in seinen Datenordner und legt das JSON über
-seine Konfiguration, Go übernimmt die Daten mit `fw-alarm import-php` und
+Daten – PHP kopiert den Ordner in seinen Datenordner und nimmt NUR das JSON
+als Konfiguration (ohne `config.example.php` darunter: ein fehlender
+Schlüssel hat wie im Betrieb den Standard aus dem PHP-Code), Go übernimmt die Daten mit `fw-alarm import-php` und
 nimmt die dabei geschriebene `config.toml`. Beide ersetzen gleich (Namen in
 `backend.seedReplaced`): `bark_host` (die eigene Attrappe), die Hashes der
 Tokens (Box; Außen-Wächter nur, wenn die Daten einen tragen), die Zugänge
@@ -154,26 +155,43 @@ Lesen in beiden Rollen, Box alt und neu, Außen-Wächter, Kurzbefehl-Link,
 Wächter in vier Lagen, Alarm/Entwarnung LIVE und im Demo-Modus mit einem
 scheiternden Empfänger, Test-Push, Nachsendung) und vergleicht je Anfrage
 Status, die wichtigen Kopfzeilen, den Rumpf und was bei der Bark-Attrappe
-ankam (Zeitstempel maskiert, `server_time`/`csrf`/`seen_age_seconds` und
-Cookie-Werte fort, `?v=` maskiert, Zeitpunkte von „jetzt“ bis 3 s
-Unterschied gleich). Jede Abweichung steht mit beiden Werten in der
-Ausgabe; Rückgabe 1, sobald eine nicht in `ALLOWED` steht (dort jede
-bewusste Abweichung mit ihrem § des Entwurfs). Go baut das Skript selbst
-(oder `FW_GO_BIN`); `FW_PARITY_DUMP=<Teil des Namens>` zeigt beide
-Antworten der passenden Anfragen ganz.
+ankam (Zeitstempel maskiert, aber eigens verglichen: höchstens 1 min
+auseinander; `server_time`/`csrf`/`seen_age_seconds` und Cookie-Werte fort,
+`?v=` maskiert). Zeiten dürfen nur abweichen, wenn sie von „jetzt“ abhängen:
+Unix-Zeiten aus dem Lauf oder aus einem Helfer „vor s“ bis 3 s, ein Alter
+(`…age…`) nur, wenn beide Antworten auf denselben Zeitpunkt zurückführen,
+in Text-Zeilen HH:MM:SS bis 3 s und HH:MM bis 1 min. Jede Abweichung steht
+mit beiden Werten in der Ausgabe; Rückgabe 1, sobald eine nicht in
+`ALLOWED` steht (dort jede bewusste Abweichung mit ihrem § des Entwurfs).
+Go baut das Skript selbst (oder `FW_GO_BIN`); `FW_PARITY_DUMP=<Teil des
+Namens>` zeigt beide Antworten der passenden Anfragen ganz – nur für die
+Fixture, mit `--data` lehnt das Skript ab.
+
+**Ausgabe ohne persönliche Daten:** Alles, was das Skript ausgibt
+(Abweichungen, Zusammenfassung der Übernahme, Fehler samt Ausgabe der
+Server), ersetzt jedes Kurzbefehl-Token, jede Telefonnummer, jeden Namen
+eines Empfängers und jeden Benutzernamen, den die Kopie kennt, durch
+`<token#n>`, `<telefon#n>`, `<name#n>`, `<benutzer#n>`; in Abweichungen
+werden solche Felder mit unbekanntem Wert ganz maskiert. Die Bark-Keys der
+Kopie sind ohnehin erfunden. Geprüft in `parity.test.mjs` (läuft ohne
+Server, die Zusammenfassung der Übernahme nur mit `FW_GO_BIN`).
 
 **Bark-Keys ersetzen, immer:** Vor jedem Start kopiert das Skript Ordner und
 JSON in einen eigenen Temp-Ordner (0700), ersetzt jeden Bark-Key
 (Empfänger in `alarm_keys.json` und `.bak`, Demo-Empfänger in
-`demo_mode.json` und `.bak`, `bark_keys_alarm`, `bark_key_status`) als
-Text in JEDER Datei der Kopie durch einen erfundenen (`ersatzkey0001` …),
-sucht danach jeden alten Key und bricht ab, wenn einer übrig ist – es gibt
-keinen Schalter, das zu lassen. Ausgabe `Bark-Keys ersetzt: <n>,
-verblieben: 0`. Erst dann starten die Server; beide müssen genau an ihre
-eigene Attrappe auf 127.0.0.1 senden, und am Ende prüft das Skript, dass
-jede Anfrage an beide Attrappen einen erfundenen Key trug. Der Temp-Ordner
-wird danach gelöscht (`FW_KEEP=1` lässt ihn liegen – bei echten Daten dann
-selbst löschen).
+`demo_mode.json` und `.bak`, `bark_keys_alarm`, `bark_key_status`, dazu
+jeder volle Wert eines Felds `key`/`old_key`/`new_key`/`bark_key*` oder
+`key=…` in irgendeiner Datei der Kopie) als Text in JEDER Datei der Kopie
+durch einen erfundenen (`ersatzkey0001` …), sucht danach jeden alten Key
+und jeden Wert dieser Gestalt und bricht ab, wenn einer nicht erfunden ist
+(ebenso bei einem Key unter 5 Zeichen) – es gibt keinen Schalter, das zu
+lassen. Ausgabe `Bark-Keys ersetzt: <n>, verblieben: 0`. Erst dann starten
+die Server; beide müssen genau an ihre eigene Attrappe auf 127.0.0.1
+senden, und am Ende prüft das Skript, dass jede Anfrage an beide Attrappen
+einen erfundenen Key trug. Die Kopie und die Ordner beider Server werden
+danach gelöscht, bei Strg+C erst nach dem Beenden der Server; bleibt doch
+einer liegen, nennt ihn das Skript und endet mit 1 (`FW_KEEP=1` lässt sie
+liegen – bei echten Daten dann selbst löschen).
 
 **Go:** `bash tools/test-go.sh [dateien…]` baut `bin/fw-alarm` (ohne CGO, mit
 `vendor/`) und lässt die Dateien mit `FW_BACKEND=go` laufen; ohne Angabe alle

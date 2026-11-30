@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import {
-  ADMIN, MACHINE_TOKEN, READER, REPO, STATUS_KEY, TEST_PASSWORD_HASH, freePort, now, readSeedConfig, seedOwnedConfig,
+  ADMIN, MACHINE_TOKEN, READER, REPO, STATUS_KEY, TEST_PASSWORD_HASH, freePort, now, readSeedConfig, seedOwnedConfig, trackServer,
   sha256, sleep, stateError,
 } from './harness.mjs';
 
@@ -355,6 +355,14 @@ $c = require __DIR__ . '/config.example.php';
 $o = json_decode((string)@file_get_contents(__DIR__ . '/config.test.json'), true);
 return array_replace($c, is_array($o) ? $o : []);
 `;
+// Mit seed: NUR die übernommene Konfiguration (plus die eigenen Werte des
+// Prüfstands) - ohne die Vorlage. Fehlt dort ein Schlüssel, gilt wie im
+// Betrieb (und wie bei der Übernahme nach Go) der Standard aus dem PHP-Code,
+// nicht der Wert aus config.example.php.
+const CONFIG_PHP_SEEDED = `<?php
+$o = json_decode((string)@file_get_contents(__DIR__ . '/config.test.json'), true);
+return is_array($o) ? $o : [];
+`;
 
 export async function startPhp(root, bark, options = {}) {
   const { bin, flags } = php();
@@ -371,7 +379,7 @@ export async function startPhp(root, bark, options = {}) {
     },
   });
   mkdirSync(dataDir, { recursive: true });
-  writeFileSync(join(site, 'config.php'), CONFIG_PHP);
+  writeFileSync(join(site, 'config.php'), options.seed ? CONFIG_PHP_SEEDED : CONFIG_PHP);
 
   const port = options.port || await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -422,6 +430,7 @@ export async function startPhp(root, bark, options = {}) {
   const keep = (chunk) => { log = (log + chunk).slice(-200000); };
   const killOnExit = () => { try { child?.kill(); } catch { /* schon beendet */ } };
   process.on('exit', killOnExit);
+  const untrack = trackServer(killOnExit);
 
   // Startet den Server (auf demselben Port) und wartet, bis er antwortet.
   const startServer = async () => {
@@ -495,6 +504,7 @@ export async function startPhp(root, bark, options = {}) {
     },
     async stop() {
       process.off('exit', killOnExit);
+      untrack();
       await stopServer();
     },
   };

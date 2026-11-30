@@ -455,6 +455,8 @@ function contractHelpers(kind, part, impl, inputs) {
 //   Gleichlauf in parity.mjs startet beide nebeneinander).
 // options.config: Abweichungen von der Standard-Konfiguration ab dem Start.
 // options.port: fester Port statt eines freien (Handarbeit, serve.mjs).
+// options.onRoot(root): erfährt den Temp-Ordner des Prüfstands, sobald es
+//   ihn gibt (noch vor dem Start des Servers).
 // options.seed: { data: <Datenordner der PHP-Fassung>, configJson: <config.php
 //   als JSON> } - statt leer startet der Server auf diesen Daten (nur gelesen,
 //   der Treiber arbeitet auf einer Kopie). PHP kopiert den Ordner in seinen
@@ -514,6 +516,21 @@ const DRIVERS = {
   },
 };
 const GO_ONLY = ['hardKill', 'writeRawConfig', 'configText', 'health', 'cli'];
+// Alle gerade laufenden Server-Prozesse (beide Treiber tragen ihr hartes
+// Beenden hier ein): killAllServers() beendet sie sofort - für einen
+// Abbruch mitten im Lauf (parity.mjs bei Strg+C), bevor Ordner gelöscht
+// werden; sonst hielte ein laufender Server seine Dateien noch fest.
+const liveServers = new Set();
+export function trackServer(kill) {
+  liveServers.add(kill);
+  return () => liveServers.delete(kill);
+}
+export function killAllServers() {
+  for (const kill of liveServers) {
+    try { kill(); } catch { /* schon beendet */ }
+  }
+}
+
 // Was jeder Treiber liefern muss (neben state und storage); fehlt etwas,
 // scheitert schon der Start.
 const DRIVER_VALUES = ['kind', 'base', 'dataDir', 'words'];
@@ -573,6 +590,9 @@ export async function startBackend(options = {}) {
   }
   const loaded = await DRIVERS[kind]();
   const root = mkdtempSync(join(tmpdir(), 'fw-backend-'));
+  // Wer den Ordner kennen muss, bevor der Start fertig ist (parity.mjs räumt
+  // ihn bei einem Abbruch mitten im Start weg).
+  options.onRoot?.(root);
   const bark = await startBarkMock();
   let driver;
   let state;

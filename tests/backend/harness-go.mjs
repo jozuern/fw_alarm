@@ -70,7 +70,7 @@ import { createServer as createTcpServer } from 'node:net';
 import { join } from 'node:path';
 import {
   ADMIN, COMMAND_FIELDS, MARK_KINDS, MACHINE_TOKEN, READER, RECIPIENT_FIELDS, STATUS_KEY, TEST_PASSWORD_HASH,
-  now, readSeedConfig, seedOwnedConfig, sha256, sleep, stateError,
+  now, readSeedConfig, seedOwnedConfig, sha256, sleep, stateError, trackServer,
 } from './harness.mjs';
 
 // ---- Feste Werte -----------------------------------------------------------
@@ -149,17 +149,18 @@ function parseFlatToml(text) {
   text.split('\n').forEach((raw, index) => {
     const line = raw.replace(/\r$/, '');
     if (line.trim() === '' || line.trimStart().startsWith('#')) return;
+    // Nie die Zeile oder ihren Wert in den Fehler: Sie kann Geheimnisse tragen.
     const fail = (why) => { throw new Error(`seed: config.toml der Übernahme, Zeile ${index + 1}: ${why}`); };
     const m = /^([A-Za-z0-9_-]+) = (.*)$/.exec(line);
-    if (!m) fail(`nicht verstanden: ${line}`);
+    if (!m) fail('keine Zeile der Form schlüssel = wert');
     const [, key, rest] = m;
     let pos = 0;
     const str = () => {
-      if (rest[pos] !== '"') fail('Text erwartet');
+      if (rest[pos] !== '"') fail(`${key}: Text erwartet`);
       pos++;
       let out = '';
       for (;;) {
-        if (pos >= rest.length) fail('Text ohne Ende');
+        if (pos >= rest.length) fail(`Text von ${key} ohne Ende`);
         const ch = rest[pos++];
         if (ch === '"') return out;
         if (ch !== '\\') { out += ch; continue; }
@@ -167,7 +168,7 @@ function parseFlatToml(text) {
         if (Object.hasOwn(SIMPLE_ESCAPES, esc)) { out += SIMPLE_ESCAPES[esc]; continue; }
         const len = esc === 'u' ? 4 : esc === 'U' ? 8 : 0;
         const hex = rest.slice(pos, pos + len);
-        if (!len || hex.length !== len || !/^[0-9A-Fa-f]+$/.test(hex)) fail(`unbekannte Maskierung \\${esc}`);
+        if (!len || hex.length !== len || !/^[0-9A-Fa-f]+$/.test(hex)) fail(`${key}: unbekannte Maskierung`);
         out += String.fromCodePoint(parseInt(hex, 16));
         pos += len;
       }
@@ -184,20 +185,20 @@ function parseFlatToml(text) {
           value.push(str());
           if (rest.startsWith(', ', pos)) { pos += 2; continue; }
           if (rest[pos] === ']') { pos++; break; }
-          fail('Liste nicht verstanden');
+          fail(`Liste von ${key} nicht verstanden`);
         }
       }
     } else if (/^-?\d+$/.test(rest)) {
       value = Number(rest);
       pos = rest.length;
-      if (!Number.isSafeInteger(value)) fail('Zahl zu groß');
+      if (!Number.isSafeInteger(value)) fail(`Zahl von ${key} zu groß`);
     } else if (rest === 'true' || rest === 'false') {
       value = rest === 'true';
       pos = rest.length;
     } else {
-      fail(`Wert nicht verstanden: ${rest}`);
+      fail(`Wert von ${key} nicht verstanden`);
     }
-    if (pos !== rest.length) fail('nach dem Wert steht noch etwas');
+    if (pos !== rest.length) fail(`nach dem Wert von ${key} steht noch etwas`);
     if (Object.hasOwn(values, key)) fail(`${key} doppelt`);
     values[key] = value;
   });
@@ -450,6 +451,7 @@ export async function startGo(root, bark, options = {}) {
   const keep = (chunk) => { log = (log + chunk).slice(-LOG_KEEP); };
   const killOnExit = () => { try { child?.kill('SIGKILL'); } catch { /* schon beendet */ } };
   process.on('exit', killOnExit);
+  const untrack = trackServer(killOnExit);
   const lenient = () => expectUnhealthy || failed.size > 0;
 
   const corruptFiles = () => {
@@ -1111,6 +1113,7 @@ export async function startGo(root, bark, options = {}) {
     await launch();
   } catch (error) {
     process.off('exit', killOnExit);
+    untrack();
     await kill();
     throw error;
   }
@@ -1223,6 +1226,7 @@ export async function startGo(root, bark, options = {}) {
     }),
     stop: () => serial(async () => {
       process.off('exit', killOnExit);
+      untrack();
       try {
         await halt();
       } finally {

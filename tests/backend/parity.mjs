@@ -21,20 +21,143 @@
 // Go: FW_GO_BIN (sonst baut das Skript bin/fw-alarm wie tools/test-go.sh).
 // FW_KEEP=1 lässt den Temp-Ordner liegen (Achtung bei echten Daten: dann
 // selbst löschen).
+//
+// Ausgabe ohne persönliche Daten: ALLES, was das Skript ausgibt (Abweichungen,
+// Zusammenfassung der Übernahme, Fehler samt Ausgabe der Server), läuft durch
+// redact(): jedes Kurzbefehl-Token, jede Telefonnummer, jeder Name eines
+// Empfängers und jeder Benutzername, den die (ersetzte) Kopie kennt, wird zu
+// <token#n>, <telefon#n>, <name#n>, <benutzer#n>; Felder dieser Art, deren
+// Wert sie nicht kennt, werden in Abweichungen ganz maskiert. Bark-Keys der
+// Kopie sind ohnehin erfunden. FW_PARITY_DUMP (beide Antworten ganz) gibt es
+// nur für die Fixture, nicht mit --data.
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
-  ADMIN, MACHINE_TOKEN, READER, REPO, WATCHER_TOKEN, box, parseKv, postForm, rawLogin, request, session, sleep,
+  ADMIN, MACHINE_TOKEN, READER, REPO, WATCHER_TOKEN, box, killAllServers, postForm, rawLogin, request, session, sleep,
   startBackend,
 } from './harness.mjs';
 
-const FIXTURE = join(REPO, 'tests', 'backend', 'fixtures', 'php-data');
+export const FIXTURE = join(REPO, 'tests', 'backend', 'fixtures', 'php-data');
 const BARK_KEY = /^[A-Za-z0-9_-]{5,64}$/;   // wie valid_bark_key()
 const MOCK_HOST = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
+
+// ============================ AUSGABE =======================================
+// Jede Zeile der Ausgabe geht durch redact (siehe oben); bis die Kopie
+// ersetzt ist, gibt das Skript nur Pfade und Zahlen aus.
+let redact = (text) => text;
+const say = (...parts) => console.log(redact(parts.join(' ')));
+const sayErr = (...parts) => console.error(redact(parts.join(' ')));
+
+// Felder, deren Wert in einer Abweichung nie roh erscheint: bekannt → sein
+// Platzhalter, unbekannt → ganz maskiert.
+const SENSITIVE_FIELDS = new Set([
+  'mute_token', 'token', 'phone', 'label', 'old_label', 'new_label', 'by', 'user', 'created_by', 'cancelled_by',
+  'dashboard_user', 'dashboard_readonly_user',
+]);
+// Werte, die PHP selbst als „wer“ einträgt (keine Person).
+const SYSTEM_ACTORS = new Set(['Kurzbefehl', 'Sicherheitsnetz']);
+
+// Was die Kopie an persönlichen Daten und Geheimnissen trägt: jeder Wert der
+// Felder oben in jeder Datei der Kopie (JSON-Dokumente und Verlaufszeilen),
+// dazu die Benutzer der Konfiguration. Liefert redact(text) - längste Werte
+// zuerst, jeder auch als JSON-Text und in PHPs \uXXXX-Form; ein Wert ohne
+// Buchstaben/Ziffern daneben (ein Name „Anna“ trifft nicht „Annamaria“).
+// Werte unter 2 Zeichen bleiben (sie träfen jeden Text) - in Abweichungen
+// maskiert sie maskFields trotzdem.
+export function makeRedactor(work) {
+  const kinds = { token: new Map(), telefon: new Map(), name: new Map(), benutzer: new Map() };
+  const kindOf = (field) => {
+    if (field === 'mute_token' || field === 'token') return 'token';
+    if (field === 'phone') return 'telefon';
+    if (field === 'label' || field === 'old_label' || field === 'new_label') return 'name';
+    if (['by', 'user', 'created_by', 'cancelled_by', 'dashboard_user', 'dashboard_readonly_user'].includes(field)) return 'benutzer';
+    return null;
+  };
+  const add = (kind, value) => {
+    if (typeof value !== 'string') return;
+    const v = value.trim();
+    if (v.length < 2 || (kind === 'benutzer' && SYSTEM_ACTORS.has(v))) return;
+    const map = kinds[kind];
+    if (!map.has(v)) map.set(v, `<${kind}#${map.size + 1}>`);
+  };
+  const visit = (node) => {
+    if (Array.isArray(node)) { node.forEach(visit); return; }
+    if (!node || typeof node !== 'object') return;
+    // Namen der Meldungsarten und Einstellungen (notify_changed …) sind Texte
+    // des Programms, keine Personen.
+    const systemLabel = typeof node.event === 'string' && /^(notify|setting)_/.test(node.event);
+    for (const [field, value] of Object.entries(node)) {
+      const kind = kindOf(field);
+      if (kind && !(kind === 'name' && systemLabel)) add(kind, value);
+      visit(value);
+    }
+  };
+  for (const path of [...filesUnder(join(work, 'data')), join(work, 'config.json')]) {
+    let text = readFileSync(path, 'utf8');
+    if (text.startsWith('<?php')) text = text.slice(text.indexOf('\n') + 1);
+    try {
+      visit(JSON.parse(text));
+    } catch {
+      for (const line of text.split('\n')) {
+        try { visit(JSON.parse(line)); } catch { /* keine JSON-Zeile */ }
+      }
+    }
+  }
+  const pairs = [];
+  for (const map of Object.values(kinds)) {
+    for (const [value, placeholder] of map) {
+      const json = JSON.stringify(value).slice(1, -1);
+      const php = json.replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+      for (const form of new Set([value, json, php])) pairs.push([form, placeholder]);
+    }
+  }
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rules = pairs.map(([form, placeholder]) => [new RegExp(`(?<![\\p{L}\\p{N}])${escape(form)}(?![\\p{L}\\p{N}])`, 'gu'), placeholder]);
+  const fn = (text) => {
+    let out = String(text);
+    for (const [re, placeholder] of rules) out = out.replace(re, placeholder);
+    return out;
+  };
+  fn.counts = Object.fromEntries(Object.entries(kinds).map(([k, m]) => [k, m.size]));
+  return fn;
+}
+
+// Für die Ausgabe einer Abweichung: Felder aus SENSITIVE_FIELDS (an jeder
+// Stelle des Werts, auch der Wert selbst, wenn der Pfad auf so ein Feld
+// endet) als Platzhalter (bekannt) oder <feld maskiert> (unbekannt).
+export function maskFields(value, path, redactFn) {
+  const placeholder = (field, v) => {
+    if (typeof v !== 'string' || v === '') return v;
+    const r = redactFn(v);
+    return /^<[a-z]+#\d+>$/.test(r) ? r : `<${field} maskiert>`;
+  };
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== 'object') return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) out[k] = SENSITIVE_FIELDS.has(k) ? placeholder(k, x) : walk(x);
+    return out;
+  };
+  const last = String(path).split('.').at(-1);
+  return SENSITIVE_FIELDS.has(last) ? placeholder(last, value) : walk(value);
+}
+
+// Eine Abweichung als Text (vor redact): Pfad, dann beide Werte - je
+// höchstens 400 Zeichen, sensible Felder maskiert.
+export function formatDifference(d, redactFn) {
+  const show = (v) => {
+    if (v === undefined) return '(fehlt)';
+    const text = JSON.stringify(maskFields(v, d.path, redactFn));
+    return text.length > 400 ? `${text.slice(0, 400)}…` : text;
+  };
+  return `  ${d.path}\n    PHP: ${show(d.php)}\n    Go:  ${show(d.go)}`;
+}
 
 // ============================ ANGABEN =======================================
 function parseArgs(argv) {
@@ -101,6 +224,58 @@ function collectKeys(dataDir, config) {
   return [...keys];
 }
 
+// Zusätzlich JEDE Datei der Kopie nach Werten in Gestalt eines Bark-Keys
+// durchsuchen: in JSON (Dokument oder Verlaufszeile) die Felder key,
+// old_key, new_key (nicht bei notify_*/setting_*-Ereignissen: dort ist key
+// der Name einer Einstellung), bark_key* und die Listen bark_keys*/
+// send_guard_keys; in Zeilen, die kein JSON sind, dieselben Felder als Text
+// ("key": "…"); überall key=… bzw. key0=… (Adressen, Klartext). Maskierte
+// Werte ("anna...") zählen nicht.
+const isMasked = (v) => v.includes('...') || v.includes('…');
+export function sweepKeys(files) {
+  const found = new Set();
+  const add = (value) => {
+    if (typeof value !== 'string') return;
+    const v = value.trim();
+    if (v !== '' && !isMasked(v)) found.add(v);
+  };
+  const walk = (node) => {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (!node || typeof node !== 'object') return;
+    const setting = typeof node.event === 'string' && /^(notify|setting)_/.test(node.event);
+    for (const [field, value] of Object.entries(node)) {
+      if ((['key', 'old_key', 'new_key'].includes(field) && !setting) || /^bark_key(?!s)/.test(field)) add(value);
+      if (/^bark_keys|^send_guard_keys$/.test(field) && value && typeof value === 'object') Object.values(value).forEach(add);
+      walk(value);
+    }
+  };
+  const textFields = /"(?:(?:old_|new_)?key|bark_key[a-z_]*)"\s*:\s*("(?:[^"\\]|\\.)*")/g;
+  for (const path of files) {
+    const raw = readFileSync(path, 'utf8');
+    for (const m of raw.matchAll(/(?<![A-Za-z0-9_])key\d*=([^\s&"'<>\\]+)/g)) add(decodeURIComponentSafe(m[1]));
+    const text = raw.startsWith('<?php') ? raw.slice(raw.indexOf('\n') + 1) : raw;
+    try {
+      walk(JSON.parse(text));
+      continue;
+    } catch { /* kein ganzes Dokument: Zeile für Zeile */ }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        walk(JSON.parse(line));
+      } catch {
+        for (const m of line.matchAll(textFields)) {
+          try { add(JSON.parse(m[1])); } catch { /* kein gültiger JSON-Text */ }
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function decodeURIComponentSafe(text) {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
+
 // Die Formen, in denen ein Key als Text in einer Datei stehen kann - als
 // Bytes gelesen (latin1, siehe scrubCopy): roh in UTF-8, als JSON-Text
 // (ohne Anführungszeichen), wie PHP mit \/ und mit \uXXXX für alles außer
@@ -133,12 +308,19 @@ function filesUnder(dir) {
 // zuerst - ein Key, der in einem anderen steckt, zerstört diesen so nicht),
 // danach jede Datei nach jedem alten Key durchsucht: Ein Fund bricht ab.
 // Liefert { map: alt → neu, invented: Set der neuen Keys }.
-function scrubCopy(work) {
+export function scrubCopy(work) {
   const dataDir = join(work, 'data');
   const configPath = join(work, 'config.json');
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('config.json ist kein JSON-Objekt');
-  const old = collectKeys(dataDir, config);
+  const files = [...filesUnder(dataDir), configPath];
+  const old = [...new Set([...collectKeys(dataDir, config), ...sweepKeys(files)])];
+  // Ein Key unter 5 Zeichen (ungültig) stünde als Teiltext in vielem anderen
+  // - ihn als Text zu ersetzen, verdürbe die Kopie: lieber abbrechen.
+  const short = old.filter((key) => key.length < 5);
+  if (short.length) {
+    throw new Error(`${short.length} Bark-Key(s) kürzer als 5 Zeichen in der Kopie – sicher ersetzen lässt sich das nicht. Abbruch, kein Server gestartet`);
+  }
   const map = new Map();
   let valid = 0;
   let invalid = 0;
@@ -153,7 +335,6 @@ function scrubCopy(work) {
       if (other.includes(key)) throw new Error('ein erfundener Key enthält einen alten – Abbruch (nichts gestartet)');
     }
   }
-  const files = [...filesUnder(dataDir), configPath];
   const order = [...map.keys()].sort((a, b) => b.length - a.length);
   for (const path of files) {
     // latin1: jedes Byte bleibt, wie es war; die Keys sind ASCII.
@@ -177,10 +358,10 @@ function scrubCopy(work) {
     throw new Error(`Bark-Keys ersetzt: ${old.length}, verblieben: ${left.length} (in ${[...new Set(left)].length} Datei(en)) – Abbruch, kein Server gestartet`);
   }
   // Auch die gesammelten Stellen tragen jetzt nur erfundene Keys.
-  const again = collectKeys(dataDir, JSON.parse(readFileSync(configPath, 'utf8')));
+  const again = [...collectKeys(dataDir, JSON.parse(readFileSync(configPath, 'utf8'))), ...sweepKeys(files)];
   const foreign = again.filter((key) => !invented.has(key));
   if (foreign.length) throw new Error(`nach dem Ersetzen ${foreign.length} Key(s), die nicht erfunden sind – Abbruch, kein Server gestartet`);
-  console.log(`Bark-Keys ersetzt: ${old.length}, verblieben: 0`);
+  say(`Bark-Keys ersetzt: ${old.length}, verblieben: 0`);
   return { map, invented };
 }
 
@@ -275,9 +456,8 @@ function normAnswer(res) {
 
 // Bark-Anfragen eines Schritts: Key und Felder, Zeitstempel maskiert,
 // sortiert (parallel gesendet - die Reihenfolge ist Zufall).
-const STAMP = /\[\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}\] /g;
-const CLOCK = /\b\d{2}:\d{2}(:\d{2})?\b/g;
-function normBark(requests) {
+const STAMP = /\[(\d{2})\.(\d{2})\.(\d{4}) (\d{2}):(\d{2})\] /g;
+export function normBark(requests) {
   return requests.map((r) => {
     const fields = {};
     for (const key of Object.keys(r.fields).sort()) {
@@ -287,64 +467,114 @@ function normBark(requests) {
   }).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
 
-// ============================ VERGLEICHEN ===================================
-const RUN_START = Math.floor(Date.now() / 1000);
-// Zwei Zeitpunkte von "jetzt" (seit dem Start des Laufs) gelten als gleich,
-// wenn sie höchstens 3 s auseinander liegen: Jede Anfrage geht erst an PHP,
-// dann an Go. Ebenso ein Alter in Sekunden (Name endet auf age_s, _age,
-// age_seconds) bis 3 s Unterschied.
-function closeTimes(path, a, b) {
-  const na = typeof a === 'string' && /^-?\d+$/.test(a) ? Number(a) : a;
-  const nb = typeof b === 'string' && /^-?\d+$/.test(b) ? Number(b) : b;
-  if (typeof na !== 'number' || typeof nb !== 'number') return false;
-  if (Math.abs(na - nb) > 3) return false;
-  const now = Math.floor(Date.now() / 1000);
-  if (na >= RUN_START - 5 && na <= now + 5 && nb >= RUN_START - 5 && nb <= now + 5) return true;
-  // Ein Zeitpunkt „vor s“ (state-Helfer wie ageWatcher) liegt vor dem Lauf,
-  // ist aber ebenso je Server einen Augenblick anders gesetzt.
-  const name = String(path.at(-1));
-  if (na > 1e9 && nb > 1e9 && /(^at|_at|_since|_from)$/.test(name)) return true;
-  return /age(_s|_seconds)?$|_ago$|_s$/.test(name);
+// Der maskierte Stempel wird trotzdem verglichen: alle Stempel eines
+// Schritts je Seite als Minuten (wie geschrieben, in der Zeitzone des
+// Servers), sortiert; gleich viele und je höchstens 1 min auseinander - ein
+// Fehler in der Zeitzone (eine Stunde) fiele so auf.
+export function stampsOf(requests) {
+  const out = [];
+  for (const r of requests) {
+    for (const value of Object.values(r.fields)) {
+      for (const m of String(value).matchAll(STAMP)) {
+        const [, dd, mm, yyyy, hh, mi] = m;
+        out.push(Date.UTC(Number(yyyy), Number(mm) - 1, Number(dd), Number(hh), Number(mi)) / 60000);
+      }
+    }
+  }
+  return out.sort((x, y) => x - y);
+}
+export function stampDifference(php, go) {
+  if (php.length !== go.length) return null; // dann weicht schon die Liste der Anfragen ab
+  const fmt = (m) => new Date(m * 60000).toISOString().slice(0, 16).replace('T', ' ');
+  for (let i = 0; i < php.length; i++) {
+    if (Math.abs(php[i] - go[i]) > 1) return { path: 'bark.stempel', php: php.map(fmt), go: go.map(fmt) };
+  }
+  return null;
 }
 
-// Zeilen wie name=wert: dasselbe für Zeitangaben in Text-Zeilen.
+// ============================ VERGLEICHEN ===================================
+// Zeiten von „jetzt“ (jede Anfrage geht erst an PHP, dann an Go) dürfen um
+// höchstens 3 s abweichen - aber nur solche: ein Wert seit dem Start des
+// Laufs oder einer, den ein Helfer des Prüfstands als „vor s“ setzte
+// (nowWindows). Ein Zeitpunkt aus den übernommenen Daten muss gleich sein.
+export const RUN_START = Math.floor(Date.now() / 1000);
+const nowS = () => Math.floor(Date.now() / 1000);
+const nowWindows = [];
+// Ein Helfer setzt „vor s“: Fenster [Beginn − s − 2, Ende − s + 2].
+export async function agedBy(seconds, fn) {
+  const lo = nowS() - seconds - 2;
+  const result = await fn();
+  nowWindows.push([lo, nowS() - seconds + 2]);
+  return result;
+}
+const fromRun = (x) => (x >= RUN_START - 5 && x <= nowS() + 5) || nowWindows.some(([lo, hi]) => x >= lo && x <= hi);
+const asInt = (v) => (typeof v === 'number' ? v : typeof v === 'string' && /^-?\d+$/.test(v) ? Number(v) : null);
+
+// Wann die Anfrage des laufenden Schritts an PHP bzw. Go ging ([Beginn,
+// Ende] in Unix-Sekunden) - setzt die Schleife in main vor dem Vergleich.
+export const stepTimes = { php: null, go: null };
+
+// Zahlen: Zeitpunkte aus dem Lauf bis 3 s. Ein Alter (der Name enthält
+// „age“, z.B. cron_age_s) ist „jetzt minus ein Zeitpunkt“: gleich nur, wenn
+// beide Antworten auf DENSELBEN Zeitpunkt zurückführen (Zeit der Anfrage
+// minus Alter, je mit 1 s Rundung) - der Zeitpunkt selbst darf aus den Daten
+// stammen, er muss nur derselbe sein.
+export function closeTimes(path, a, b) {
+  const na = asInt(a);
+  const nb = asInt(b);
+  if (na === null || nb === null || Math.abs(na - nb) > 3) return false;
+  if (na > 1e9 && nb > 1e9) return fromRun(na) && fromRun(nb);
+  if (!/age/.test(String(path.at(-1))) || !stepTimes.php || !stepTimes.go) return false;
+  const [p0, p1] = stepTimes.php;
+  const [g0, g1] = stepTimes.go;
+  // PHP: Zeitpunkt in [p0 − na − 1, p1 − na + 1], Go ebenso - überlappen sie?
+  return p0 - na - 1 <= g1 - nb + 1 && g0 - nb - 1 <= p1 - na + 1;
+}
+
+// Texte: gleich, wenn sie ohne Zeitangaben gleich sind und jede Zeitangabe
+// zu ihrem Gegenstück passt - Unix-Zeit aus dem Lauf bis 3 s, mit clock
+// (Text-Zeilen, Ausgabe des Wächters) zusätzlich HH:MM:SS bis 3 s und HH:MM
+// bis 1 min (über Mitternacht hinweg).
+const UNIX = /\b1\d{9}\b/g;
+const UNIX_OR_CLOCK = /\b1\d{9}\b|\b\d{2}:\d{2}(?::\d{2})?\b/g;
+export function closeText(a, b, clock) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const re = clock ? UNIX_OR_CLOCK : UNIX;
+  if (a.replace(re, '<zeit>') !== b.replace(re, '<zeit>')) return false;
+  const ta = a.match(re) ?? [];
+  const tb = b.match(re) ?? [];
+  if (ta.length === 0 || ta.length !== tb.length) return false;
+  return ta.every((x, i) => {
+    const y = tb[i];
+    if (!x.includes(':') || !y.includes(':')) {
+      if (x.includes(':') || y.includes(':')) return false;
+      const p = Number(x);
+      const q = Number(y);
+      return Math.abs(p - q) <= 3 && fromRun(p) && fromRun(q);
+    }
+    if (x.length !== y.length) return false;
+    const secs = (t) => t.split(':').reduce((acc, part, j) => acc + Number(part) * [3600, 60, 1][j], 0);
+    const d = Math.abs(secs(x) - secs(y));
+    return Math.min(d, 86400 - d) <= (x.length === 5 ? 60 : 3);
+  });
+}
+
+// Zeilen wie name=wert: die Zahl wie closeTimes.
 function closeLines(path, a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
   const ma = /^([a-z_0-9]+)=(-?\d+)$/.exec(a);
   const mb = /^([a-z_0-9]+)=(-?\d+)$/.exec(b);
   if (ma && mb && ma[1] === mb[1]) return closeTimes([...path, ma[1]], ma[2], mb[2]);
-  // HH:MM:SS bzw. Unix-Zeit in einer Text-Zeile (z.B. "Stand 10:05:03").
-  const sa = a.replace(CLOCK, '<uhr>').replace(/\b1\d{9}\b/g, '<unix>');
-  const sb = b.replace(CLOCK, '<uhr>').replace(/\b1\d{9}\b/g, '<unix>');
-  return sa === sb && a.length === b.length;
+  return closeText(a, b, true);
 }
 
-// Ein Text mit Unix-Zeiten von „jetzt“ darin (z.B. die Umleitung des
-// Kurzbefehl-Links mute.php?done=off&at=…): gleich, wenn er ohne die Zahlen
-// gleich ist und jede Zahl seit dem Start des Laufs liegt und höchstens 3 s
-// von ihrem Gegenstück abweicht.
-function closeStrings(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string') return false;
-  const unix = /\b1\d{9}\b/g;
-  if (a.replace(unix, '<unix>') !== b.replace(unix, '<unix>')) return false;
-  const na = a.match(unix) ?? [];
-  const nb = b.match(unix) ?? [];
-  const now = Math.floor(Date.now() / 1000);
-  return na.length > 0 && na.every((x, i) => {
-    const p = Number(x);
-    const q = Number(nb[i]);
-    return Math.abs(p - q) <= 3 && p >= RUN_START - 5 && p <= now + 5;
-  });
-}
-
-function diff(path, a, b, out) {
+export function diff(path, a, b, out) {
   if (a === b) return;
-  if (closeStrings(a, b)) return;
-  // Text-Zeilen (Klartext-Antworten, Ausgabe des Wächters) mit Uhrzeit: nur
-  // dort - die Texte an Bark vergleichen sich wörtlich (nur der Stempel ist
-  // maskiert).
+  // Text-Zeilen (Klartext-Antworten, Ausgabe des Wächters) auch mit
+  // Uhrzeit; sonst nur Unix-Zeiten im Text (die Texte an Bark vergleichen
+  // sich wörtlich, nur der Stempel ist maskiert und eigens geprüft).
   const inLines = path.includes('zeilen') || path.includes('ausgabe');
-  if (closeTimes(path, a, b) || (inLines && closeLines(path, a, b))) return;
+  if (closeTimes(path, a, b) || (inLines ? closeLines(path, a, b) : closeText(a, b, false))) return;
   const kindOf = (v) => (Array.isArray(v) ? 'list' : v === null ? 'null' : typeof v);
   if (kindOf(a) !== kindOf(b) || (typeof a !== 'object')) {
     out.push({ path: path.join('.'), php: a, go: b });
@@ -383,7 +613,13 @@ const adjustBoth = (a, g, fn) => {
 };
 // Statische Dateien und Pfade, die es nicht gibt: Im Betrieb beantwortet sie
 // Nginx (nie PHP), im Prüfstand der eingebaute Webserver php -S.
-const BENCH_PATHS = new Set(['/manifest.json', '/assets/app.css', '/assets/app/logic.js', '/gibtsnicht.php', '/assets/gibtsnicht.js']);
+// Wert: ob es die Datei gibt (eingebettet bzw. im Ordner von PHP).
+const BENCH_PATHS = new Map([
+  ['/manifest.json', true], ['/assets/app.css', true], ['/assets/app/logic.js', true], ['/assets/favicon.svg', true],
+  ['/assets/apple-touch-icon.png', true], ['/assets/icons/icon-192.png', true], ['/assets/icons/icon-512.png', true],
+  ['/assets/vendor/htm-preact-3.1.1.umd.js', true],
+  ['/favicon.svg', false], ['/apple-touch-icon.png', false], ['/gibtsnicht.php', false], ['/assets/gibtsnicht.js', false],
+]);
 const VERSION_FIELDS = new Set(['version', 'keys_version', 'nas_keys_version']);
 
 const ALLOWED = [
@@ -507,7 +743,7 @@ const ALLOWED = [
       const m = /^(GET|POST|HEAD|PUT|DELETE) (\S+)$/.exec(step.name);
       if (!m || !BENCH_PATHS.has(m[2])) return false;
       // Bei GET/HEAD einer vorhandenen Datei müssen Status und Inhalt gleich sein.
-      const exists = !m[2].includes('gibtsnicht');
+      const exists = BENCH_PATHS.get(m[2]);
       if (exists && (m[1] === 'GET' || m[1] === 'HEAD')) {
         return d.path === 'antwort.headers.x-content-type-options'
           || (d.path === 'antwort.headers.content-type' && String(d.php).split(';')[0] === String(d.go).split(';')[0]);
@@ -529,7 +765,7 @@ const ALLOWED = [
   },
   {
     id: 'merker-beginn-null',
-    spec: '§7 (Merker des Wächters liegen typisiert im Speicher, 0 = nicht gesetzt; §9 übernimmt sie so) - PHP rechnet „wieder da“ bei einem auf 0 stehenden Beginn (offline_since/web_fail_since) ab 1970, Go wie bei einem fehlenden ab jetzt (1 min)',
+    spec: '§7 (Merker mit Beginn 0) - PHP rechnet „wieder da“ bei einem auf 0 stehenden Beginn (offline_since/web_fail_since) ab 1970, Go ab dem bekannten Beginn, mindestens 1 min',
     // Nur der widersprüchliche Zustand „gemeldet, aber ohne Beginn“ (PHP
     // selbst schreibt ihn nie, die Fixture hat ihn absichtlich): PHP liefert
     // die Minuten seit 1970.
@@ -569,7 +805,9 @@ function allowedFor(step, d, ctx) {
 const ADDRESSES = [
   '/', '/index.php', '/dashboard_api.php', '/api/status.php', '/api/poll.php', '/api/ack.php', '/api/keys.php',
   '/api/mute.php', '/api/alive.php', '/manifest.json', '/assets/app.css', '/assets/app/logic.js', '/classic.php',
-  '/api/health.php', '/gibtsnicht.php', '/assets/gibtsnicht.js',
+  '/api/health.php', '/gibtsnicht.php', '/assets/gibtsnicht.js', '/assets/favicon.svg', '/assets/apple-touch-icon.png',
+  '/assets/icons/icon-192.png', '/assets/icons/icon-512.png', '/assets/vendor/htm-preact-3.1.1.umd.js', '/favicon.svg',
+  '/apple-touch-icon.png',
 ];
 const METHODS = ['GET', 'POST', 'HEAD', 'PUT', 'DELETE'];
 const FILTERS = ['all', 'alarm', 'keys', 'system', 'alarm_core'];
@@ -613,18 +851,19 @@ function steps(plan) {
   }
 
   // ---- Lesen über die Dashboard-API, beide Rollen ----
+  const roleName = { admin: 'Admin', reader: 'Leser' };
   const reads = (who) => {
-    add(`${who}: status`, (b, c) => request(`${b.base}/dashboard_api.php?action=status`, { headers: { cookie: c[who].cookie } }));
-    add(`${who}: keys_list`, (b, c) => request(`${b.base}/dashboard_api.php?action=keys_list`, { headers: { cookie: c[who].cookie } }));
+    add(`${roleName[who]}: status`, (b, c) => request(`${b.base}/dashboard_api.php?action=status`, { headers: { cookie: c[who].cookie } }));
+    add(`${roleName[who]}: keys_list`, (b, c) => request(`${b.base}/dashboard_api.php?action=keys_list`, { headers: { cookie: c[who].cookie } }));
     for (const filter of FILTERS) {
       for (const limit of LIMITS) {
-        add(`${who}: log_view ${filter} ${limit}`, (b, c) => request(
+        add(`${roleName[who]}: log_view ${filter} ${limit}`, (b, c) => request(
           `${b.base}/dashboard_api.php?action=log_view&filter=${filter}&limit=${limit}`, { headers: { cookie: c[who].cookie } },
         ), { logView: { filter, limit } });
       }
     }
-    add(`${who}: notify_list`, (b, c) => request(`${b.base}/dashboard_api.php?action=notify_list`, { headers: { cookie: c[who].cookie } }));
-    add(`${who}: settings_list`, (b, c) => request(`${b.base}/dashboard_api.php?action=settings_list`, { headers: { cookie: c[who].cookie } }));
+    add(`${roleName[who]}: notify_list`, (b, c) => request(`${b.base}/dashboard_api.php?action=notify_list`, { headers: { cookie: c[who].cookie } }));
+    add(`${roleName[who]}: settings_list`, (b, c) => request(`${b.base}/dashboard_api.php?action=settings_list`, { headers: { cookie: c[who].cookie } }));
   };
   add('Tokens merken', async (b, c) => {
     const list = await c.admin.keys();
@@ -676,12 +915,12 @@ function steps(plan) {
 
   // ---- Wächter in vier Lagen ----
   add('Wächter 1: wie übernommen (nach den Pushs oben)', (b) => b.runWatchdog().then((out) => ({ checker: out })));
-  add('Lage 2: Box seit 20 min still', async (b) => { await b.state.ageBoxStatus(1200); return value('ok'); });
+  add('Lage 2: Box seit 20 min still', async (b) => { await agedBy(1200, () => b.state.ageBoxStatus(1200)); return value('ok'); });
   add('Wächter 2: Box offline', (b) => b.runWatchdog().then((out) => ({ checker: out })));
   add('Lage 3: Box wieder da', (b) => theBox(b).status({ uptime_s: '400' }));
   add('Wächter 3: Box wieder da', (b) => b.runWatchdog().then((out) => ({ checker: out })));
   add('Lage 4: Außen-Wächter still, Stumme lange stumm', async (b) => {
-    await b.state.ageWatcher(3600);
+    await agedBy(3600, () => b.state.ageWatcher(3600));
     await b.state.setMarks({ mute_reminded_at: null, permanent_mute_reminded_at: null, demo_reminded_at: null });
     return value('ok');
   });
@@ -746,14 +985,46 @@ function asComparable(result) {
   return normAnswer(result);
 }
 
-function show(v) {
-  if (v === undefined) return '(fehlt)';
-  const text = typeof v === 'string' ? JSON.stringify(v) : JSON.stringify(v);
-  return text.length > 400 ? `${text.slice(0, 400)}…` : text;
+// Liest die Kopie für den Plan: der laufende Befehl, wer scheitert, die
+// Versionen (§9), wer kein Token hatte, die Kennung der Box.
+function makePlan(seed) {
+  const list = readPhpJson(join(seed.data, 'alarm_keys.json.php')) ?? readPhpJson(join(seed.data, 'alarm_keys.json.bak.php'));
+  const entries = Object.values(list?.keys ?? {}).filter((e) => e && typeof e === 'object' && BARK_KEY.test(String(e.key ?? '').trim()));
+  if (entries.length < 2) throw new Error('mindestens zwei gültige Empfänger nötig (einer scheitert, einer nicht)');
+  const failing = entries[1];
+  return {
+    failingId: Number(failing.id),
+    failingKey: String(failing.key).trim(),
+    testId: Number(entries[0].id),
+    testKey: String(entries[0].key).trim(),
+    deviceId: (() => {
+      const configured = JSON.parse(readFileSync(seed.configJson, 'utf8')).box_device_id;
+      if (typeof configured === 'string' && configured.trim() !== '') return configured.trim();
+      const seen = readPhpJson(join(seed.data, 'latest_status.json.php'))?.device_id;
+      return typeof seen === 'string' && seen !== '' ? seen : 'fw-box-1';
+    })(),
+    commandId: Number(readPhpJson(join(seed.data, 'command_state.json.php'))?.current?.id ?? 1),
+    // Listen-Version der Liste und das Größte aus Liste, Hochwassermarke
+    // und letztem Status der Box (§9).
+    versions: (() => {
+      const num = (v) => (Number.isSafeInteger(Number(v)) ? Number(v) : 0);
+      const listVersion = num(list?.version);
+      const high = num(readPhpJson(join(seed.data, 'alarm_keys_version.json.php'))?.high_water);
+      const boxVersion = num(readPhpJson(join(seed.data, 'latest_status.json.php'))?.keys_version);
+      return { list: listVersion, max: Math.max(listVersion, high, boxVersion, 0) };
+    })(),
+    // Wer kein gültiges Kurzbefehl-Token hatte (bekommt beim ersten Lesen ein neues).
+    noTokenIds: new Set(entries.filter((e) => typeof e.mute_token !== 'string' || !/^[A-Za-z0-9_-]{8,32}$/.test(e.mute_token)).map((e) => Number(e.id))),
+  };
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  // Die ganzen Antworten nur für die künstliche Fixture - bei fremden Daten
+  // stünden darin Namen, Telefonnummern und Tokens.
+  if (args.data && process.env.FW_PARITY_DUMP) {
+    throw new Error('FW_PARITY_DUMP gibt es nur für die Fixture, nicht mit --data');
+  }
   const source = args.data ? { data: args.data, configJson: args.configJson } : { data: join(FIXTURE, 'data'), configJson: join(FIXTURE, 'config.json') };
   if (!existsSync(source.data) || !statSync(source.data).isDirectory()) throw new Error(`--data ist kein Ordner: ${source.data}`);
   if (!existsSync(source.configJson) || !statSync(source.configJson).isFile()) throw new Error(`--config-json ist keine Datei: ${source.configJson}`);
@@ -761,16 +1032,22 @@ async function main() {
   const work = mkdtempSync(join(tmpdir(), 'fw-parity-'));
   chmodSync(work, 0o700);
   const backends = [];
+  // Die Ordner beider Server, sobald es sie gibt (auch mitten im Start).
+  const roots = new Set();
+  const onRoot = (root) => roots.add(root);
   let failures = 0;
-  // Strg+C oder SIGTERM mitten im Lauf: Die Kopien der Daten (auch die in
-  // den Ordnern der beiden Server) dürfen nicht liegen bleiben - die Server
-  // selbst beendet harness.mjs beim Ende des Prozesses.
-  const interrupted = (sig) => {
+  // Strg+C oder SIGTERM mitten im Lauf: erst alle Server hart beenden (sonst
+  // hielten sie ihre Dateien noch fest), dann die Kopien der Daten löschen -
+  // auch die in den Ordnern der Server.
+  const interrupted = async (sig) => {
+    killAllServers();
+    await sleep(500);
     const left = [];
-    for (const dir of [work, ...backends.map((b) => b.root)]) {
-      try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { left.push(dir); }
+    for (const dir of [work, ...roots]) {
+      try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* unten genannt */ }
+      if (existsSync(dir)) left.push(dir);
     }
-    console.error(`Gleichlauf abgebrochen (${sig}).${left.length ? ` Bitte selbst löschen: ${left.join(', ')}` : ' Kopien gelöscht.'}`);
+    sayErr(`Gleichlauf abgebrochen (${sig}).${left.length ? ` Bitte selbst löschen: ${left.join(', ')}` : ' Kopien gelöscht.'}`);
     process.exit(130);
   };
   if (!process.env.FW_KEEP) {
@@ -781,54 +1058,27 @@ async function main() {
     cpSync(source.data, join(work, 'data'), { recursive: true });
     cpSync(source.configJson, join(work, 'config.json'));
     const { invented } = scrubCopy(work);
+    // Ab hier geht jede Ausgabe durch redact.
+    redact = makeRedactor(work);
     const seed = { data: join(work, 'data'), configJson: join(work, 'config.json') };
-
-    // Plan aus der (ersetzten) Kopie: der laufende Befehl, wer scheitert.
-    const list = readPhpJson(join(seed.data, 'alarm_keys.json.php')) ?? readPhpJson(join(seed.data, 'alarm_keys.json.bak.php'));
-    const entries = Object.values(list?.keys ?? {}).filter((e) => e && typeof e === 'object' && BARK_KEY.test(String(e.key ?? '').trim()));
-    if (entries.length < 2) throw new Error('mindestens zwei gültige Empfänger nötig (einer scheitert, einer nicht)');
-    const failing = entries[1];
-    const plan = {
-      failingId: Number(failing.id),
-      failingKey: String(failing.key).trim(),
-      testId: Number(entries[0].id),
-      testKey: String(entries[0].key).trim(),
-      deviceId: (() => {
-        const configured = JSON.parse(readFileSync(seed.configJson, 'utf8')).box_device_id;
-        if (typeof configured === 'string' && configured.trim() !== '') return configured.trim();
-        const seen = readPhpJson(join(seed.data, 'latest_status.json.php'))?.device_id;
-        return typeof seen === 'string' && seen !== '' ? seen : 'fw-box-1';
-      })(),
-      commandId: Number(readPhpJson(join(seed.data, 'command_state.json.php'))?.current?.id ?? 1),
-      // Listen-Version der Liste und das Größte aus Liste, Hochwassermarke
-      // und letztem Status der Box (§9).
-      versions: (() => {
-        const num = (v) => (Number.isSafeInteger(Number(v)) ? Number(v) : 0);
-        const listVersion = num(list?.version);
-        const high = num(readPhpJson(join(seed.data, 'alarm_keys_version.json.php'))?.high_water);
-        const boxVersion = num(readPhpJson(join(seed.data, 'latest_status.json.php'))?.keys_version);
-        return { list: listVersion, max: Math.max(listVersion, high, boxVersion, 0) };
-      })(),
-      // Wer kein gültiges Kurzbefehl-Token hatte (bekommt beim ersten Lesen ein neues).
-      noTokenIds: new Set(entries.filter((e) => typeof e.mute_token !== 'string' || !/^[A-Za-z0-9_-]{8,32}$/.test(e.mute_token)).map((e) => Number(e.id))),
-    };
+    const plan = makePlan(seed);
 
     if (!process.env.FW_GO_BIN) process.env.FW_GO_BIN = goBinary();
-    const php = await startBackend({ kind: 'php', seed });
+    const php = await startBackend({ kind: 'php', seed, onRoot });
     backends.push(php);
-    const go = await startBackend({ kind: 'go', seed });
+    const go = await startBackend({ kind: 'go', seed, onRoot });
     backends.push(go);
     for (const b of backends) {
       // Doppelt hält besser: Ohne genau die eigene Attrappe keine Anfrage.
       if (b.barkHost !== b.bark.base || !MOCK_HOST.test(b.barkHost)) {
         throw new Error(`${b.kind}: bark_host ${JSON.stringify(b.barkHost)} ist nicht die eigene Attrappe – Abbruch`);
       }
-      console.log(`${b.kind}: sendet an ${b.barkHost} (eigene Attrappe); ersetzt: ${b.seedReplaced.join(', ')}`);
+      say(`${b.kind}: sendet an ${b.barkHost} (eigene Attrappe); ersetzt: ${b.seedReplaced.join(', ')}`);
       b.bark.respond = (req) => (req.key === plan.failingKey ? { status: 500 } : null);
     }
-    // Die Zusammenfassung der Übernahme (ohne Keys und Tokens - was sie
-    // anpassen musste, steht unter „Angepasst“).
-    if (go.seedSummary) console.log(`Übernahme (Go):\n${go.seedSummary.trim().split('\n').map((l) => `  | ${l}`).join('\n')}`);
+    // Die Zusammenfassung der Übernahme (was sie anpassen musste, steht
+    // unter „Angepasst“; Namen ersetzt redact).
+    if (go.seedSummary) say(`Übernahme (Go):\n${go.seedSummary.trim().split('\n').map((l) => `  | ${l}`).join('\n')}`);
 
     const ctx = { php: {}, go: {} };
     const shared = { used: new Map(), plan };
@@ -840,24 +1090,28 @@ async function main() {
     for (const step of steps(plan)) {
       const results = {};
       const bark = {};
+      const stamps = {};
       for (const b of backends) {
         const mark = b.bark.mark();
+        const started = Math.floor(Date.now() / 1000);
         let result;
         try {
           result = await step.run(b, ctx[b.kind]);
         } catch (error) {
           result = { value: `FEHLER: ${error.message.split('\n')[0]}` };
         }
+        stepTimes[b.kind] = [started, Math.ceil(Date.now() / 1000)];
         // Manches geht erst nach der Antwort hinaus (Go nebenher, PHP am
         // Ende der Anfrage) - erst warten, bis die Attrappe ruhig ist.
         await quiet(b.bark);
         results[b.kind] = asComparable(result);
         bark[b.kind] = normBark(b.bark.since(mark));
+        stamps[b.kind] = stampsOf(b.bark.since(mark));
       }
       let a = { antwort: results.php, bark: bark.php };
       let g = { antwort: results.go, bark: bark.go };
       if (process.env.FW_PARITY_DUMP && step.name.includes(process.env.FW_PARITY_DUMP)) {
-        console.log(`\n--- ${step.name}\nPHP: ${JSON.stringify(a, null, 1)}\nGo:  ${JSON.stringify(g, null, 1)}`);
+        say(`\n--- ${step.name}\nPHP: ${JSON.stringify(a, null, 1)}\nGo:  ${JSON.stringify(g, null, 1)}`);
       }
       for (const allowed of ALLOWED) {
         if (!allowed.adjust) continue;
@@ -869,6 +1123,8 @@ async function main() {
       }
       const found = [];
       diff([], a, g, found);
+      const stampDiff = stampDifference(stamps.php, stamps.go);
+      if (stampDiff) found.push(stampDiff);
       const open = [];
       for (const d of found) {
         const allowed = allowedFor(step, d, shared);
@@ -877,8 +1133,8 @@ async function main() {
       }
       if (open.length) {
         failures += open.length;
-        console.log(`\nABWEICHUNG – ${step.name}`);
-        for (const d of open) console.log(`  ${d.path}\n    PHP: ${show(d.php)}\n    Go:  ${show(d.go)}`);
+        say(`\nABWEICHUNG – ${step.name}`);
+        for (const d of open) say(formatDifference(d, redact));
       }
     }
 
@@ -887,25 +1143,41 @@ async function main() {
       const foreign = b.bark.requests.filter((r) => !invented.has(r.key));
       if (foreign.length) {
         failures++;
-        console.log(`\nFEHLER: ${b.kind} schickte ${foreign.length} Anfrage(n) mit einem nicht erfundenen Key an seine Attrappe`);
+        say(`\nFEHLER: ${b.kind} schickte ${foreign.length} Anfrage(n) mit einem nicht erfundenen Key an seine Attrappe`);
       } else {
-        console.log(`${b.kind}: ${b.bark.requests.length} Bark-Anfragen, alle mit erfundenem Key`);
+        say(`${b.kind}: ${b.bark.requests.length} Bark-Anfragen, alle mit erfundenem Key`);
       }
     }
-    console.log('\nBewusste Abweichungen (ALLOWED):');
-    for (const a of ALLOWED) console.log(`  in ${shared.used.get(a.id)?.size ?? 0} Anfrage(n): ${a.id} – ${a.spec}`);
+    say('\nBewusste Abweichungen (ALLOWED):');
+    for (const a of ALLOWED) say(`  in ${shared.used.get(a.id)?.size ?? 0} Anfrage(n): ${a.id} – ${a.spec}`);
   } finally {
     for (const b of backends.reverse()) {
-      try { await b.stop(); } catch (error) { console.error(`Anhalten ${b.kind}: ${error.message}`); failures++; }
+      try { await b.stop(); } catch (error) { sayErr(`Anhalten ${b.kind}: ${error.message}`); failures++; }
     }
-    if (!process.env.FW_KEEP) rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    else console.log(`Bleibt liegen (FW_KEEP) – selbst löschen: ${[work, ...backends.map((b) => b.root)].join(', ')}`);
+    if (!process.env.FW_KEEP) {
+      rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      // Von diesem Lauf darf nichts im Temp-Ordner bleiben.
+      const left = [work, ...roots].filter((dir) => existsSync(dir));
+      if (left.length) {
+        failures++;
+        sayErr(`FEHLER: liegt noch im Temp-Ordner – bitte selbst löschen: ${left.join(', ')}`);
+      }
+    } else {
+      say(`Bleibt liegen (FW_KEEP) – selbst löschen: ${[work, ...roots].join(', ')}`);
+    }
   }
-  console.log(failures ? `\nErgebnis: ${failures} Abweichung(en) außerhalb von ALLOWED.` : '\nErgebnis: keine Abweichung außerhalb von ALLOWED.');
+  say(failures ? `\nErgebnis: ${failures} Abweichung(en) außerhalb von ALLOWED.` : '\nErgebnis: keine Abweichung außerhalb von ALLOWED.');
   return failures ? 1 : 0;
 }
 
-main().then((code) => { process.exitCode = code; }, (error) => {
-  console.error(`Gleichlauf abgebrochen: ${error.message}`);
-  process.exitCode = 2;
-});
+// Nur als Programm laufen (die Tests importieren die Teile oben). Auch ein
+// unerwarteter Fehler geht durch redact - nie ein roher Stack.
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const fail = (error) => {
+    sayErr(`Gleichlauf abgebrochen: ${error?.message ?? error}`);
+    process.exitCode = 2;
+  };
+  process.on('uncaughtException', (error) => { fail(error); process.exit(2); });
+  process.on('unhandledRejection', (error) => { fail(error); process.exit(2); });
+  main().then((code) => { process.exitCode = code; }, fail);
+}
