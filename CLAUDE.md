@@ -133,14 +133,18 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   `fw-alarm version`, `fw-alarm check-config [--config <datei>]`,
   `fw-alarm edit-config [--config <datei>]` (Kopie neben der Datei, 0600, im
   Editor `$VISUAL`/`$EDITOR`/`nano`; fehlerhaft → „(b)earbeiten oder
-  (v)erwerfen?“; Ersetzen in einem Schritt, Besitzer und Rechte bleiben;
-  `reload` beim laufenden Server; nie bleibt eine Kopie liegen),
+  (v)erwerfen?“; Ersetzen in einem Schritt, Besitzer und Rechte bleiben –
+  nicht, wenn sich `config.toml` inzwischen geändert hat (zweite Sitzung);
+  `reload` beim laufenden Server; Ctrl-C/SIGTERM/SIGHUP löschen die Kopie,
+  über eine Stunde alte Kopien eines abgebrochenen Laufs räumt der nächste
+  weg),
   `fw-alarm check-state [--config <datei>] [--list]` (Rückgabe 0 nur bei
   lesbarer `state.json` – die Vorfassung zählt nicht; `--list` je Empfänger
   id, Name, Key maskiert, laut/stumm/dauerhaft, nie Key oder Token),
   `fw-alarm state-bump [--config <datei>]` (nach dem Zurückspielen einer
-  Sicherung, nur unter `server.lock`: Rücksprung-Regel +1000, offener Befehl
-  abgebrochen; der nächste Start meldet den Rücksprung),
+  Sicherung, nur unter `server.lock` und nur als Besitzer des Datenordners –
+  `sudo -u fwalarm fw-alarm state-bump`, als root abgelehnt: Rücksprung-Regel
+  +1000, offener Befehl abgebrochen; der nächste Start meldet den Rücksprung),
   `fw-alarm hash-password` (Argon2id), `fw-alarm serve` (beim Beenden nimmt
   HTTP sofort nichts Neues mehr an, offene Anfragen, ein „Alarm an alle“ und
   `Core.Bg` laufen höchstens 40 s zu Ende;
@@ -150,7 +154,8 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   gesichert, dann gesendet, nie nachgesendet), `fw-alarm report-failure` (für
   `ExecStopPost`: nach einem Absturz EINE Bark-Meldung an `bark_key_status`,
   höchstens eine je 30 min, Merker `crash-reported` neben dem Steuer-Socket,
-  sonst im Datenordner – ohne schreibbaren Merker keine Meldung) und die
+  sonst im Datenordner, wenn er dem Aufrufer gehört – ohne schreibbaren
+  Merker keine Meldung) und die
   Befehle an den laufenden Server über den Steuer-Socket `control_socket`:
   `health` (`running=1`, `version=`, `state=`, `save_ok=`, `config_ok=`, wen
   ein Alarm jetzt erreichte aus `dashapi.RecipientsNow` – `alarm_mode=`,

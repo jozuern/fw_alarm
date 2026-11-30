@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"fwalarm/internal/bark"
@@ -65,10 +66,7 @@ func RunReportFailure(configPath, lastGoodPath string, getenv func(string) strin
 		fmt.Fprintln(stdout, "Kein bark_key_status eingetragen – keine Meldung.")
 		return 0
 	}
-	places := []string{
-		filepath.Join(filepath.Dir(cfg.ControlSocket), crashMarker),
-		filepath.Join(cfg.StateDir, crashMarker),
-	}
+	places := markerPlaces(cfg.ControlSocket, cfg.StateDir, os.Geteuid())
 	for _, marker := range places {
 		info, err := os.Stat(marker)
 		if err == nil {
@@ -85,9 +83,13 @@ func RunReportFailure(configPath, lastGoodPath string, getenv func(string) strin
 	// Erst den Ort des Merkers sichern, dann melden.
 	marker, undo, err := claimMarker(places)
 	if err != nil {
-		fmt.Fprintf(stderr, "Fehler: keine Meldung – der Merker %s lässt sich weder in %s noch in %s schreiben "+
-			"(ohne ihn käme bei jedem Neustart eine Meldung): %v\n",
-			crashMarker, filepath.Dir(places[0]), filepath.Dir(places[1]), err)
+		dirs := make([]string, len(places))
+		for i, p := range places {
+			dirs[i] = filepath.Dir(p)
+		}
+		fmt.Fprintf(stderr, "Fehler: keine Meldung – der Merker %s lässt sich nicht schreiben (%s; den Datenordner nur als "+
+			"dessen Besitzer) – ohne ihn käme bei jedem Neustart eine Meldung: %v\n",
+			crashMarker, strings.Join(dirs, ", "), err)
 		return 1
 	}
 

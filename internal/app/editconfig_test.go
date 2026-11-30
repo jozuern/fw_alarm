@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Der Editor der Tests ist dieses Testprogramm selbst (TestFakeEditor):
@@ -21,10 +23,16 @@ import (
 //	unbreak                 diese Zeile wieder entfernen
 //	keep                    nichts ändern
 //	fail                    mit Rückgabe 3 enden
+//	race                    wie eine zweite Sitzung: config.toml selbst
+//	                        (FW_FAKE_EDITOR_ORIGINAL) bekommt eine Zeile,
+//	                        die Kopie eine gültige Änderung
 //
 // FW_FAKE_EDITOR_LOG: Datei, in die jeder Aufruf Pfad und Rechte der Kopie
 // schreibt (eine Zeile je Aufruf; die Zahl der Zeilen zählt die Aufrufe).
 const brokenLine = "= kaputt ohne Schlüssel"
+
+// raceLine: die Änderung der "anderen Sitzung" (ein TOML-Kommentar).
+const raceLine = "# Änderung einer anderen Sitzung"
 
 func TestFakeEditor(t *testing.T) {
 	steps := os.Getenv("FW_FAKE_EDITOR")
@@ -64,6 +72,16 @@ func TestFakeEditor(t *testing.T) {
 		text += brokenLine + "\n"
 	case step == "unbreak":
 		text = strings.Replace(text, brokenLine+"\n", "", 1)
+	case step == "race":
+		orig := os.Getenv("FW_FAKE_EDITOR_ORIGINAL")
+		other, err := os.ReadFile(orig)
+		if err != nil {
+			os.Exit(2)
+		}
+		if err := os.WriteFile(orig, append(other, []byte(raceLine+"\n")...), 0o600); err != nil {
+			os.Exit(2)
+		}
+		text = strings.Replace(text, "\nlogin_max_failures = ", "\nlogin_max_failures = 1", 1)
 	case strings.HasPrefix(step, "set:"):
 		key, value, _ := strings.Cut(strings.TrimPrefix(step, "set:"), "=")
 		var out []string
@@ -92,10 +110,11 @@ func runEditConfig(t *testing.T, b *bench, steps, answers string) editRun {
 	t.Helper()
 	logPath := filepath.Join(t.TempDir(), "editor.log")
 	env := map[string]string{
-		"VISUAL":             os.Args[0] + " -test.run=^TestFakeEditor$",
-		"EDITOR":             "nie-benutzt",
-		"FW_FAKE_EDITOR":     steps,
-		"FW_FAKE_EDITOR_LOG": logPath,
+		"VISUAL":                  os.Args[0] + " -test.run=^TestFakeEditor$",
+		"EDITOR":                  "nie-benutzt",
+		"FW_FAKE_EDITOR":          steps,
+		"FW_FAKE_EDITOR_LOG":      logPath,
+		"FW_FAKE_EDITOR_ORIGINAL": b.config,
 	}
 	for k, v := range env {
 		t.Setenv(k, v) // der Editor erbt die Umgebung
@@ -257,6 +276,63 @@ func TestEditConfig(t *testing.T) {
 		noTempLeft(t, b)
 	})
 
+	// Zwei Sitzungen zugleich: Hat sich config.toml seit dem Anlegen der
+	// Kopie geändert, wird nichts ersetzt (sonst ginge die andere Änderung
+	// still verloren); die Bearbeitung wird nirgends ausgegeben.
+	t.Run("config.toml inzwischen geändert: nichts ersetzt", func(t *testing.T) {
+		b := newBench(t)
+		r := runEditConfig(t, b, "race", "")
+		if r.code != 1 || !strings.Contains(r.stder, "inzwischen geändert") || !strings.Contains(r.stder, "edit-config") {
+			t.Errorf("Rückgabe %d\n%s%s", r.code, r.stdout, r.stder)
+		}
+		data, _ := os.ReadFile(b.config)
+		if !strings.HasSuffix(string(data), raceLine+"\n") || strings.Contains(string(data), "login_max_failures = 1") {
+			t.Errorf("die andere Änderung ist nicht mehr da oder überschrieben:\n%s", data)
+		}
+		if strings.Contains(r.stdout+r.stder, "login_max_failures") {
+			t.Errorf("die Bearbeitung steht in der Ausgabe:\n%s%s", r.stdout, r.stder)
+		}
+		noTempLeft(t, b)
+	})
+
+	// Eine Kopie, die ein abgebrochener Lauf liegen ließ (älter als eine
+	// Stunde), wird beim Start entfernt – nur Namen genau dieses Musters.
+	t.Run("alte Kopien werden weggeräumt", func(t *testing.T) {
+		b := newBench(t)
+		dir := filepath.Dir(b.config)
+		base := filepath.Base(b.config)
+		stale := filepath.Join(dir, "."+base+".123456.edit")
+		fresh := filepath.Join(dir, "."+base+".987654.edit")
+		other := filepath.Join(dir, "."+base+".abc.edit") // kein Name von edit-config
+		for _, p := range []string{stale, fresh, other} {
+			if err := os.WriteFile(p, []byte("geheim"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		old := time.Now().Add(-2 * time.Hour)
+		for _, p := range []string{stale, other} {
+			if err := os.Chtimes(p, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r := runEditConfig(t, b, "keep", "")
+		if r.code != 0 {
+			t.Fatalf("Rückgabe %d %s", r.code, r.stder)
+		}
+		if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("alte Kopie liegt noch da: %v", err)
+		}
+		for _, p := range []string{fresh, other} {
+			if _, err := os.Stat(p); err != nil {
+				t.Errorf("%s entfernt: %v", filepath.Base(p), err)
+			}
+			_ = os.Remove(p)
+		}
+		if !strings.Contains(r.stdout, "."+base+".123456.edit") {
+			t.Errorf("Ausgabe nennt die entfernte Kopie nicht:\n%s", r.stdout)
+		}
+	})
+
 	t.Run("laufender Server lädt neu", func(t *testing.T) {
 		b := newBench(t)
 		done, logs := b.start()
@@ -292,4 +368,36 @@ func fileOwner(t *testing.T, path string) string {
 		return ""
 	}
 	return strconv.Itoa(uid) + ":" + strconv.Itoa(gid)
+}
+
+// Der Abbruch selbst (auf jedem System prüfbar; das Signal dazu nur unter
+// Unix, TestEditConfigSignalRemovesCopy): Die Kopie verschwindet, danach
+// legt der Lauf keine mehr an und ersetzt nichts.
+func TestEditConfigAbortDropsCopy(t *testing.T) {
+	b := newBench(t)
+	original, err := os.ReadFile(b.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(b.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errOut bytes.Buffer
+	s := &editSession{configPath: b.config, target: b.config, info: info, original: original,
+		getenv: func(string) string { return "" }, stdout: &bytes.Buffer{}, stderr: &errOut}
+	if !s.makeCopy() {
+		t.Fatal(errOut.String())
+	}
+	if code := s.abort(os.Interrupt); code != 1 || !strings.Contains(errOut.String(), "Abgebrochen") {
+		t.Errorf("abort: %d %q", code, errOut.String())
+	}
+	noTempLeft(t, b)
+	if err := s.replace(); err == nil {
+		t.Error("nach dem Abbruch ersetzt")
+	}
+	if s.makeCopy() {
+		t.Error("nach dem Abbruch eine neue Kopie")
+	}
+	noTempLeft(t, b)
 }

@@ -453,13 +453,19 @@ func health(c *core.Core, prov *config.Provider, info store.StartInfo) control.H
 	if c.Store.Emergency() {
 		state = "emergency"
 	}
+	alarm := alarmTargets(c)
+	var hints []string
+	if len(alarm.Targets) == 0 {
+		hints = append(hints, "Ein Alarm erreichte gerade niemanden – keine gültigen Empfänger und keine Not-Liste der Konfiguration (bark_keys_alarm)")
+	}
+	hints = append(hints, healthHints(c, info, saved)...)
 	return control.Health{
 		Version:  c.Version,
 		State:    state,
 		SaveOK:   saved.Durable && saved.Volatile && saved.Sessions && saved.History && saved.Rescue,
 		ConfigOK: prov.OK(),
-		Alarm:    alarmTargets(c),
-		Hints:    append(healthHints(c, info, saved), prov.Hints()...),
+		Alarm:    alarm,
+		Hints:    append(hints, prov.Hints()...),
 	}
 }
 

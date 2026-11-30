@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"time"
 
 	"fwalarm/internal/clock"
@@ -20,6 +21,9 @@ import (
 // Rücksprung (Verlauf state_rewound, Meldung an den Admin, Hinweis in
 // health).
 //
+// Nur als Besitzer des Datenordners (sudo -u fwalarm …): Als root gehörten
+// die neuen Dateien root, und der Dienst hielte state.json für kaputt.
+//
 // Ausgabe: die alten und neuen Nummern und 0. Läuft ein Server auf dem
 // Datenordner oder lässt sich die Sperre nicht anlegen, ist state.json
 // nicht lesbar (die Vorfassung zählt nicht) oder scheitert das Sichern:
@@ -33,6 +37,10 @@ func RunStateBump(configPath string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	dir := cfg.StateDir
+	if err := checkOwner(dir, os.Geteuid(), "state-bump"); err != nil {
+		fmt.Fprintf(stderr, "Fehler: %v – nichts geändert.\n", err)
+		return 1
+	}
 	res, err := store.Bump(dir, store.OSFS(), clock.Real(), slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	switch {
 	case errors.Is(err, store.ErrLocked):

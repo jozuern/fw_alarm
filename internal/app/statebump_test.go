@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"fwalarm/internal/clock"
+	"fwalarm/internal/config"
 	"fwalarm/internal/model"
 	"fwalarm/internal/store"
 )
@@ -28,7 +33,18 @@ func runStateBump(b *bench) (code int, stdout, stderr string) {
 // ein Server auf dem Datenordner oder lässt sich die Sperre nicht anlegen,
 // ändert es nichts (Rückgabe 1).
 func TestStateBump(t *testing.T) {
+	const statusKey = "erfundenerStatusKey1"
+	var mu sync.Mutex
+	var msgs []string // Pfad, Titel und Text jeder Meldung an Bark
+	barkSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		mu.Lock()
+		msgs = append(msgs, r.URL.Path+" | "+r.PostForm.Get("title")+" | "+r.PostForm.Get("body"))
+		mu.Unlock()
+	}))
+	t.Cleanup(barkSrv.Close)
 	b := newBench(t)
+	b.writeConfig(func(c *config.Config) { c.BarkHost, c.BarkKeyStatus = barkSrv.URL, statusKey })
 	var cmdID int
 	seed(t, b.state, func(d *model.State) {
 		threeRecipients(d)
@@ -75,10 +91,30 @@ func TestStateBump(t *testing.T) {
 		}
 	}
 
-	// Der nächste Start: health nennt den Rücksprung, der Verlauf hat ihn.
+	// Der nächste Start: health nennt den Rücksprung, der Verlauf hat ihn,
+	// und der Admin bekommt genau eine Meldung mit dem Text zur
+	// zurückgespielten Sicherung.
 	done, logs := b.start()
 	if _, out, _ := b.run("health"); !strings.Contains(out, "hint=Gestartet nach fw-alarm state-bump") {
 		t.Errorf("health nach state-bump:\n%s", out)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		mu.Lock()
+		n := len(msgs)
+		mu.Unlock()
+		if n > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // Zeit für eine Meldung zu viel
+	mu.Lock()
+	got := slices.Clone(msgs)
+	mu.Unlock()
+	if len(got) != 1 || !strings.HasPrefix(got[0], "/"+statusKey+" | Dashboard: Stand zurueckgesetzt | [") ||
+		!strings.Contains(got[0], "] Der Server ist auf einer zurueckgespielten Sicherung gestartet (fw-alarm state-bump). ") {
+		t.Errorf("Meldungen an den Admin: %q", got)
 	}
 
 	// Ein Server hält die Sperre: nichts geändert.

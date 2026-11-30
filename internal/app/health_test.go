@@ -233,6 +233,22 @@ func TestHealthHints(t *testing.T) {
 		}
 	})
 
+	// Keine Empfänger und keine Not-Liste: Das muss auffallen.
+	t.Run("ein Alarm erreichte niemanden", func(t *testing.T) {
+		h := newHealthSetup(t, func(c *config.Config) { c.BarkKeysAlarm = nil }, nil)
+		if text := h.text(); !strings.Contains(text, "alarm_targets=0\n") {
+			t.Fatalf("health:\n%s", text)
+		}
+		has(t, hints(h), "Ein Alarm erreichte gerade niemanden")
+		h2 := newHealthSetup(t, func(c *config.Config) { c.BarkKeysAlarm = nil }, nil)
+		h2.update(threeRecipients)
+		for _, hint := range hints(h2) {
+			if strings.Contains(hint, "niemanden") {
+				t.Errorf("Hinweis trotz Empfängern: %q", hint)
+			}
+		}
+	})
+
 	t.Run("check_interval_seconds = 0", func(t *testing.T) {
 		h := newHealthSetup(t, func(c *config.Config) { c.CheckIntervalSeconds = 0 }, nil)
 		has(t, hints(h), "check_interval_seconds = 0")
