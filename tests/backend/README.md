@@ -10,7 +10,7 @@ Server-Seite ändert oder ergänzt, schreibt den Test dazu hier.
 ```bash
 node --test "tests/backend/*.test.mjs"            # alles gegen PHP (ca. 1 min)
 node --test "tests/backend/box-poll-ack.test.mjs" # eine Datei
-bash tools/test-go.sh                             # gegen Go: die Dateien aus tools/go-green.txt
+bash tools/test-go.sh                             # alles gegen Go (ca. 3 min)
 bash tools/test-go.sh tests/backend/session.test.mjs   # gegen Go: genau diese Datei
 ```
 
@@ -45,6 +45,9 @@ die Chrome-Szenarien (`tests/dashboard/e2e/run.mjs`, README unter `tests/dashboa
 | `go-storage.test.mjs` | Nur Go: die Gegenstücke zu `php-storage.test.mjs` – was gilt, wenn nichts gesichert werden kann (der Status-Push gilt im Speicher und wird mit 200 bestätigt; der Poll antwortet 200 `type=NONE` und liefert einen Befehl erst aus, wenn „ausgeliefert“ gesichert ist; der Alarm geht raus) und der Notbetrieb (Alarm an die Not-Kopie, ohne sie an die Not-Liste; eine im Demo-Modus gesicherte Not-Kopie zeigt der Status als Demo-Modus) |
 | `go-guard.test.mjs` | Nur Go: Probe-Sperre – Alarm, Entwarnung, Test-Push und Info „wieder laut“ nur an die freigegebenen Keys, eine abgelaufene hält nichts, eine mehr als 3 Stunden voraus wird nicht angenommen |
 | `go-session.test.mjs` | Nur Go: keine gespeicherte Sitzung für Unbekannte (`sessions.json` des Servers), welche Antwort welches Cookie setzt – Sitzung und Geräte-Ausweis `boss925_device` (Sitzung zuerst), Abmelden löscht nur die Sitzung |
+| `go-concurrency.test.mjs` | Nur Go: viele Anfragen zugleich – ein Befehl geht bei 20 gleichzeitigen Polls genau einmal hinaus, die Bremse der Anmeldung zählt gleichzeitige Versuche richtig, gleichzeitige Änderungen gehen nicht verloren (ids, Tokens, Version), und keine Antwort an Box, Kurzbefehl oder Dashboard wartet auf Bark |
+| `go-restart.test.mjs` | Nur Go: Neustart und hartes Ende – ein Neustart verliert nichts, Anhalten wartet einen laufenden Alarm ab, nach einem harten Ende kein Befehl doppelt, kein Relaisalarm doppelt oder verloren, ein unterbrochener Alarm wird gemeldet und nie von selbst nachgesendet; zweites `serve` auf demselben Ordner; kaputte Zustandsdatei: Rückfall auf die Vorfassung mit Rücksprung der Nummern (+ 1000), beide kaputt: Notbetrieb |
+| `go-config.test.mjs` | Nur Go: kaputte `config.toml` im Betrieb – es gilt die letzte gültige Fassung, alle Sitzungen enden, Meldung an den Admin; ein Neustart nimmt die Kopie, die reparierte Datei gilt wieder; ein bloßer Hinweis beendet keine Sitzung |
 | `go-driver.test.mjs` | Nur Go: der Treiber selbst – Starten, Anhalten, hartes Beenden, zweiter Server auf demselben Ordner, Konfiguration und der Wächter, der nie ein fremdes `bark_host` schreibt, Neustarts ohne tote Verbindungen, jeder Helfer schreibt, was der Server annimmt, die Prüfung nach jedem Start, Sichern scheitern lassen |
 
 ## Regeln für neue Tests
@@ -97,7 +100,8 @@ die Chrome-Szenarien (`tests/dashboard/e2e/run.mjs`, README unter `tests/dashboa
   auf `main`, `box().oldStatus()` die der Box im Betrieb (ohne `alarm_seq`,
   `alarm_source`, `core`, `max_alloc_heap`, `alarm_gaveup`).
 - Der Test-Server von PHP bedient unter Windows nur eine Anfrage zugleich:
-  Regeln über gleichzeitige Anfragen lassen sich hier nicht prüfen. Er
+  Regeln über gleichzeitige Anfragen lassen sich hier nicht prüfen (unter Go:
+  `go-concurrency.test.mjs`). Er
   antwortet außerdem erst, wenn auch die Arbeit „nach der Antwort“ erledigt
   ist (`fastcgi_finish_request()` gibt es nur unter PHP-FPM).
 - Unter PHP übersprungen (`backend.kind === 'php'`, Hinweis in der Ausgabe):
@@ -119,9 +123,9 @@ prüft all das gleich nach dem Start des Treibers und bricht ab, wenn etwas
 fehlt. Alles andere (Attrappe, übrige Helfer, Tests) bleibt gleich.
 
 **Go:** `bash tools/test-go.sh [dateien…]` baut `bin/fw-alarm` (ohne CGO, mit
-`vendor/`) und lässt die Dateien mit `FW_BACKEND=go` laufen; ohne Angabe die
-aus `tools/go-green.txt` (die unter Go schon ganz grünen – so auch GitHub,
-Job „server-tests“). Der Treiber startet `fw-alarm serve` auf einem freien
+`vendor/`) und lässt die Dateien mit `FW_BACKEND=go` laufen; ohne Angabe alle
+`tests/backend/*.test.mjs` (die nur für PHP überspringen sich selbst – so
+auch GitHub, Job „server-tests“). Der Treiber startet `fw-alarm serve` auf einem freien
 Port aus 20000–29999 mit eigenem `config.toml`, Datenordner und
 Steuer-Socket im Temp-Ordner. Zustand ändert er, indem er den Server
 geordnet anhält (`fw-alarm stop`), die Dateien des Datenordners ändert und

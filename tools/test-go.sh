@@ -2,15 +2,13 @@
 # Lässt die Server-Tests (tests/backend/) gegen die Go-Fassung laufen.
 #
 # Aufruf im Repo (Git Bash oder Linux):
-#     bash tools/test-go.sh                      die Dateien aus tools/go-green.txt
+#     bash tools/test-go.sh                      alle tests/backend/*.test.mjs
 #     bash tools/test-go.sh <datei> [<datei>…]   genau diese Testdateien
 #
 # Baut zuerst bin/fw-alarm wie das Produkt (ohne CGO, -trimpath, mit den
 # mitgelieferten Modulen aus vendor/), dann
 #     FW_BACKEND=go FW_GO_BIN=<absoluter Pfad> node --test <dateien>
-# tools/go-green.txt: je Zeile eine Testdatei, Pfad ab dem Repo
-# (z.B. tests/backend/go-driver.test.mjs); leere Zeilen und Zeilen mit #
-# zählen nicht. Steht dort nichts, gibt es nichts zu tun.
+# Die Dateien nur für PHP (php-*.test.mjs) überspringen sich unter Go selbst.
 set -euo pipefail
 
 # Unter Windows liegt Go pro Benutzer installiert und nicht im PATH.
@@ -31,15 +29,11 @@ files=()
 if [ "$#" -gt 0 ]; then
     files=("$@")
 else
-    while IFS= read -r line || [ -n "$line" ]; do
-        line="${line%$'\r'}"
-        case "$line" in '' | '#'*) continue ;; esac
-        files+=("$line")
-    done < tools/go-green.txt
-fi
-if [ "${#files[@]}" -eq 0 ]; then
-    echo "tools/go-green.txt nennt noch keine Testdatei – nichts zu tun."
-    exit 0
+    files=(tests/backend/*.test.mjs)
+    if [ ! -e "${files[0]}" ]; then
+        echo "Keine Testdatei unter tests/backend/ gefunden." >&2
+        exit 1
+    fi
 fi
 
 # Node unter Windows versteht keine /c/…-Pfade: dann die Form C:/… nehmen.

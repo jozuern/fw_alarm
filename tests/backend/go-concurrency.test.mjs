@@ -1,0 +1,209 @@
+// Viele Anfragen zugleich (Entwurf §6.2): Befehle höchstens einmal, die
+// Bremse der Anmeldung zählt gleichzeitige Versuche richtig, gleichzeitige
+// Änderungen gehen nicht verloren, und keine Antwort wartet auf Bark. Unter
+// PHP lässt sich das nicht prüfen (der Test-Server von PHP bedient nur eine
+// Anfrage zugleich, README). Nur Go.
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import {
+  ADMIN, BACKEND_KIND, box, rawLogin, request, session, sleep, startBackend, waitFor,
+} from './harness.mjs';
+
+const FAILED = 'Login fehlgeschlagen.';
+const SLOW_KEY = 'slowkey00001';
+const ANNA_KEY = 'annakey00001';
+const INFO_TITLE = 'Alarmton wieder LAUT';
+const MUTE_MAX = 43200;   // Standard: nach 12 Std wieder laut
+const QUICK_MS = 1000;    // so schnell muss jede Antwort hier kommen
+
+// Wie lange fn braucht; liefert { ms, value }.
+async function timed(fn) {
+  const start = performance.now();
+  const value = await fn();
+  return { ms: performance.now() - start, value };
+}
+
+describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+  let backend;
+  let admin;
+  let b;
+  before(async () => { backend = await startBackend(); });
+  after(async () => { await backend?.stop(); });
+  beforeEach(async () => {
+    await backend.reset();
+    admin = await session(backend);
+    b = box(backend);
+  });
+
+  const ok = async (pending) => {
+    const res = await pending;
+    assert.equal(res.ok, true, JSON.stringify(res));
+    return res;
+  };
+  const alarm = () => admin.post({ action: 'alarm', expect_demo: '0' });
+  const linkOf = (entry, state) => `${backend.base}/api/mute.php?${new URLSearchParams({ t: entry.mute_token, state })}`;
+  const events = async (name) => (await backend.state.log()).filter((e) => e.event === name);
+  // Ein Alarm an den langsamen Empfänger läuft: Er ist gestartet und die
+  // Anfrage an Bark ist da (die Antwort kommt erst nach slowMs).
+  async function alarmRunning() {
+    const mark = backend.bark.mark();
+    const running = alarm();
+    await waitFor(() => backend.bark.to(SLOW_KEY, mark).length > 0, 'Alarm-Anfrage an den langsamen Empfänger');
+    return running;
+  }
+
+  it('20 Polls zugleich, ein wartender Befehl: genau eine Antwort trägt ihn, alle 200', async () => {
+    await ok(admin.post({ action: 'enqueue', type: 'TEST' }));
+    const answers = await Promise.all(Array.from({ length: 20 }, (_, i) => b.poll({ nonce: `p${i}` })));
+    for (const [i, r] of answers.entries()) {
+      assert.equal(r.status, 200, `Poll ${i}: ${r.text}`);
+      assert.equal(r.kv.ok, '1');
+      assert.equal(r.kv.nonce, `p${i}`, 'Nonce gespiegelt');
+    }
+    const carrying = answers.filter((r) => r.kv.type === 'TEST');
+    assert.equal(carrying.length, 1, answers.map((r) => r.kv.type).join(','));
+    assert.equal(carrying[0].kv.id, '1');
+    assert.equal(answers.filter((r) => r.kv.type === 'NONE').length, 19);
+    assert.equal((await b.poll({ nonce: 'danach' })).kv.type, 'NONE', 'auch danach nicht noch einmal');
+    assert.equal((await events('delivered')).length, 1);
+    assert.equal((await admin.get('status')).command.state, 'delivered');
+  });
+
+  it('30 falsche Anmeldungen zugleich bei login_max_failures 8: höchstens 8 "Login fehlgeschlagen.", der Rest 429 oder 503', async () => {
+    await backend.configure({ login_max_failures: 8 });
+    const answers = await Promise.all(Array.from({ length: 30 }, (_, i) => rawLogin(backend, ADMIN.user, `falsch${i}`)));
+    const failed = answers.filter((r) => r.status === 200);
+    for (const r of failed) assert.ok(r.text.includes(FAILED), r.text.slice(0, 200));
+    assert.ok(failed.length >= 1 && failed.length <= 8, `${failed.length} Antworten "${FAILED}"`);
+    const rest = answers.filter((r) => r.status !== 200);
+    for (const r of rest) assert.ok([429, 503].includes(r.status), `Status ${r.status}`);
+    assert.equal(failed.length + rest.length, 30);
+    for (const r of answers) assert.equal((r.headers.getSetCookie?.() ?? []).some((c) => c.startsWith('boss925_dashboard=')), false);
+  });
+
+  it('10 keys_add zugleich: 10 Einträge, 10 verschiedene ids und Tokens, Version + 10', async () => {
+    const before = await backend.state.listVersion();
+    const answers = await Promise.all(Array.from({ length: 10 }, (_, i) => admin.post({
+      action: 'keys_add', label: `Person ${i}`, key: `parallel${String(i).padStart(4, '0')}`,
+    })));
+    for (const res of answers) assert.equal(res.ok, true, JSON.stringify(res));
+    const { keys } = await admin.keys();
+    assert.equal(keys.length, 10);
+    assert.equal(new Set(keys.map((k) => k.id)).size, 10, 'ids verschieden');
+    assert.equal(new Set(keys.map((k) => k.mute_token)).size, 10, 'Tokens verschieden');
+    assert.deepEqual(keys.map((k) => k.label).sort(), Array.from({ length: 10 }, (_, i) => `Person ${i}`).sort());
+    assert.equal(await backend.state.listVersion(), before + 10);
+    const stored = await backend.state.recipients();
+    assert.equal(stored.keys.length, 10, 'auch gesichert');
+    assert.equal((await events('key_added')).length, 10);
+  });
+
+  it('10 Kurzbefehl-Aufrufe "stumm" zugleich für einen Empfänger: ein key_muted, Version + 1', async () => {
+    const anna = await admin.addKey('Anna', ANNA_KEY);
+    const before = await backend.state.listVersion();
+    const answers = await Promise.all(Array.from({ length: 10 }, () => request(linkOf(anna, 'on'))));
+    for (const r of answers) {
+      assert.equal(r.status, 200);
+      assert.equal(r.text, 'ok=1\nmuted=1\n');
+    }
+    assert.equal((await events('key_muted')).length, 1);
+    assert.equal(await backend.state.listVersion(), before + 1);
+    assert.equal((await backend.state.recipient(anna.id)).muted, true);
+  });
+
+  it('Status-Push alle 20 ms während "Alarm an alle" an einen langsamen Empfänger: jede Antwort 200 in unter 1 s', async () => {
+    await admin.addKey('Langsam', SLOW_KEY);
+    backend.bark.slowMs = 3000;
+    const running = alarmRunning();
+    let done = false;
+    const finished = running.then((res) => { done = true; return res; });
+    const pushes = [];
+    for (let i = 0; !done; i++) {
+      pushes.push(timed(() => b.status({ uptime_s: String(360000 + i), rssi: String(-60 - (i % 10)) })));
+      await sleep(20);
+    }
+    const res = await finished;
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.message, '1/1 Empfänger erreicht.');
+    const results = await Promise.all(pushes);
+    assert.ok(results.length >= 20, `nur ${results.length} Pushs während des Alarms`);
+    for (const [i, { ms, value }] of results.entries()) {
+      assert.equal(value.status, 200, `Push ${i}`);
+      assert.equal(value.text, 'OK\n');
+      assert.ok(ms < QUICK_MS, `Push ${i} brauchte ${Math.round(ms)} ms`);
+    }
+  });
+
+  it('200 status-Abfragen des Dashboards zugleich: alle 200', async () => {
+    await b.status();
+    const answers = await Promise.all(Array.from({ length: 200 }, () => admin.get('status')));
+    for (const [i, res] of answers.entries()) {
+      assert.equal(res.http, 200, `Abfrage ${i}: ${JSON.stringify(res).slice(0, 200)}`);
+      assert.equal(res.ok, true);
+      assert.equal(res.status.device_id, 'fw-box-1');
+    }
+  });
+
+  describe('Antworten warten nie auf Bark', () => {
+    let slow;
+    let anna;
+    beforeEach(async () => {
+      slow = await admin.addKey('Langsam', SLOW_KEY);
+      anna = await admin.addKey('Anna', ANNA_KEY);
+      backend.bark.slowMs = 4000;
+    });
+    // Der langsame Empfänger ist seit mehr als 12 Std stumm: Die nächste
+    // Anfrage, die zurückschaltet, schickt ihm danach die Info "wieder laut".
+    const overdue = async () => {
+      await ok(admin.post({ action: 'keys_mute', id: slow.id, muted: '1' }));
+      await backend.state.ageMute(slow.id, MUTE_MAX + 100);
+    };
+    // Jeder Aufruf schaltet selbst zurück (ohne Prüf-Läufe tut es sonst
+    // niemand): Seine Antwort zeigt schon die neue Listen-Version v.
+    const calls = {
+      'Poll der Box': async (v) => {
+        const r = await b.poll({ nonce: 'x1' });
+        assert.equal(r.kv.type, 'NONE');
+        assert.equal(r.kv.keys_version, String(v), 'zurückgeschaltet und gesichert vor der Antwort');
+        return r;
+      },
+      'api/keys.php': async (v) => {
+        const r = await b.keys({ nonce: 'x2' });
+        assert.equal(r.kv.version, String(v), 'zurückgeschaltet und gesichert vor der Antwort');
+        assert.equal(r.kv.count, '2');
+        assert.equal(r.kv.muted0, '0', 'schon laut ausgeliefert');
+        return r;
+      },
+      'Kurzbefehl-Link': async () => {
+        const r = await request(linkOf(anna, 'off'));
+        assert.equal(r.text, 'ok=1\nmuted=0\n');
+        return r;
+      },
+    };
+    for (const [name, call] of Object.entries(calls)) {
+      it(`überfällige Stummschaltung: ${name} antwortet in unter 1 s, die Info "wieder laut" kommt danach`, async () => {
+        await overdue();
+        const version = await backend.state.listVersion() + 1;
+        const mark = backend.bark.mark();
+        const { ms, value } = await timed(() => call(version));
+        assert.equal(value.status, 200, value.text);
+        assert.ok(ms < QUICK_MS, `${name} brauchte ${Math.round(ms)} ms`);
+        const info = await waitFor(() => backend.bark.to(SLOW_KEY, mark).find((r) => r.fields.title === INFO_TITLE),
+          'Info "wieder laut"', 10000);
+        assert.equal(info.fields.level, 'passive');
+        assert.equal((await backend.state.recipient(slow.id)).muted, false);
+        assert.equal(await backend.state.listVersion(), version);
+      });
+    }
+
+    it('während "Alarm an alle" an einen langsamen Empfänger antwortet keys_add in unter 1 s', async () => {
+      const running = await alarmRunning();
+      const { ms, value } = await timed(() => admin.post({ action: 'keys_add', label: 'Neu', key: 'neukey000001' }));
+      assert.equal(value.ok, true, JSON.stringify(value));
+      assert.ok(ms < QUICK_MS, `keys_add brauchte ${Math.round(ms)} ms`);
+      const res = await running;
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.equal(res.message, '2/2 Empfänger erreicht.');
+    });
+  });
+});

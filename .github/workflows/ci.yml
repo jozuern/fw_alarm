@@ -53,8 +53,8 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=vendor -trimpath -o "$RUNNER_TEMP/linux-arm64/fw-alarm" ./cmd/fw-alarm
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -mod=vendor -trimpath -o "$RUNNER_TEMP/windows-amd64/fw-alarm.exe" ./cmd/fw-alarm
 
-  # Die Server-Tests (tests/backend/) gegen die Go-Fassung: genau die Dateien
-  # aus tools/go-green.txt, gebaut wie das Produkt.
+  # Die Server-Tests (tests/backend/) gegen die Go-Fassung: alle Dateien (die
+  # nur für PHP überspringen sich selbst), gebaut wie das Produkt.
   server-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

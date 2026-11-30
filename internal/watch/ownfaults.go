@@ -34,7 +34,9 @@ import (
 //     config_broken_notified_at); endet er, wird der Merker gelöscht und
 //     nichts mehr gesendet. Ein Neustart innerhalb der 24 h bei
 //     fortdauerndem Zustand sendet nichts erneut (der Merker liegt in
-//     runtime.json).
+//     runtime.json). Ist die Art abgeschaltet oder kein Status-Key da, wird
+//     kein Merker gesetzt: nach dem Wiedereinschalten kommt die Meldung
+//     beim nächsten Versuch.
 //
 // Versucht wird sofort (OnStart, OnConfig, Queue: auf einer eigenen
 // Goroutine, nie im Start oder unter der Sperre des Konfig-Prüfers), dann in
@@ -230,8 +232,9 @@ func (w *Watcher) ownFaults(ctx context.Context, now time.Time) (tokens []string
 // repeating: eine wiederkehrende Meldung. active: Der Zustand dauert an.
 // Fällig, wenn noch nie gemeldet oder vor mindestens 24 h; ein Merker in
 // der Zukunft (die Uhr sprang zurück) zählt als jetzt und wird so gemerkt.
-// Angenommen oder abgeschaltet → Merker = jetzt; sonst bleibt er, der
-// nächste Versuch kommt frühestens nach der Sperrfrist.
+// Angenommen → Merker = jetzt; abgeschaltet → kein Merker (beim nächsten
+// Versuch nach dem Wiedereinschalten fällig); gescheitert → der Merker
+// bleibt, der nächste Versuch kommt frühestens nach der Sperrfrist.
 func (w *Watcher) repeating(ctx context.Context, now time.Time, name string, active bool,
 	marker func(*model.Watch) *int64, title string, body func() string) (token string, off bool) {
 	if !active {
@@ -249,12 +252,16 @@ func (w *Watcher) repeating(ctx context.Context, now time.Time, name string, act
 	}
 	res := w.Notify(ctx, notify.KindNasWeb, title, textde.Stamp(now, w.c.Cfg().Location())+body(), now)
 	switch res {
-	case notify.Sent, notify.Off:
+	case notify.Sent:
 		w.c.Store.UpdateRuntime(func(d *model.Runtime) { *marker(&d.Watch) = n })
-		if res == notify.Off {
-			return "", true
-		}
 		return name + "_NOTIFIED", false
+	case notify.Off:
+		// Abgeschaltet (oder kein Status-Key): KEIN Merker – sonst wartete
+		// die Meldung nach dem Wiedereinschalten bis zu 24 h (Regel (4) der
+		// Meldungen an den Admin: eine fällige, abgeschaltete Meldung wird
+		// gleich danach nachgeholt). Der volle Lauf führt nas_web dafür,
+		// solange der Zustand dauert, unter OHNE_PUSH.
+		return "", true
 	}
 	return name + "_SEND_FAILED", false
 }

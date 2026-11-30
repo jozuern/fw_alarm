@@ -448,10 +448,35 @@ func TestEmergencySkipsRemindersAndReport(t *testing.T) {
 	// Dienstag, 11:00 in Berlin: Wochenbericht fällig (in der Not-Kopie an).
 	b, _ := emergencyBench(t, rescueDoc(2, `{"types":{"weekly_report":{"enabled":"1","weekday":"2","hour":"8"},"demo_reminder":{"after_s":"3600"}}}`,
 		rescueEntry(1, keyAnna, "Anna", time.Minute), rescueEntry(2, keyBert, "Bert", 0)), nil)
+	// Gesetzte Merker der Erinnerungen und des Berichts bleiben, wie sie
+	// sind (Durchsicht Aufgabe 23 (b)): Der Notbetrieb setzt sie weder
+	// zurück noch auf jetzt.
+	preset := model.Watch{
+		DemoRemindedAt: t0.Add(-30 * time.Hour).Unix(), DemoRemindedFor: t0.Add(-50 * time.Hour).Unix(),
+		MuteRemindedAt: t0.Add(-26 * time.Hour).Unix(), PermanentMuteRemindedAt: t0.Add(-8 * 24 * time.Hour).Unix(),
+		WeeklyReportAt: t0.Add(-8 * 24 * time.Hour).Unix(),
+	}
+	b.runtime(func(d *model.Runtime) {
+		d.Watch.DemoRemindedAt, d.Watch.DemoRemindedFor = preset.DemoRemindedAt, preset.DemoRemindedFor
+		d.Watch.MuteRemindedAt, d.Watch.PermanentMuteRemindedAt = preset.MuteRemindedAt, preset.PermanentMuteRemindedAt
+		d.Watch.WeeklyReportAt = preset.WeeklyReportAt
+	})
 	w := New(b.c, t0)
 	NewChecks().Register(w)
 	mark := b.mark()
 	line := b.full(w)
+	got := b.c.Store.Runtime().Watch
+	for name, pair := range map[string][2]int64{
+		"demo_reminded_at":           {got.DemoRemindedAt, preset.DemoRemindedAt},
+		"demo_reminded_for":          {got.DemoRemindedFor, preset.DemoRemindedFor},
+		"mute_reminded_at":           {got.MuteRemindedAt, preset.MuteRemindedAt},
+		"permanent_mute_reminded_at": {got.PermanentMuteRemindedAt, preset.PermanentMuteRemindedAt},
+		"weekly_report_at":           {got.WeeklyReportAt, preset.WeeklyReportAt},
+	} {
+		if pair[0] != pair[1] {
+			t.Errorf("%s nach dem Lauf %d, vorher %d", name, pair[0], pair[1])
+		}
+	}
 	for _, tok := range []string{"WEEKLY", "DEMO", "MUTE"} {
 		if strings.Contains(line, tok) {
 			t.Errorf("Zeile mit %s: %q", tok, line)
@@ -463,4 +488,65 @@ func TestEmergencySkipsRemindersAndReport(t *testing.T) {
 	if !strings.Contains(line, "EMERGENCY_NOTIFIED") {
 		t.Errorf("Zeile: %q", line)
 	}
+}
+
+// Durchsicht Aufgabe 23 (a): Eine wiederkehrende Meldung, die fällig war,
+// als die Art abgeschaltet war (oder kein Status-Key eingetragen), wird
+// gleich nach dem Wiedereinschalten nachgeholt – wie Regel (4) der
+// Meldungen an den Admin – und wartet nicht bis zu 24 h. Abgeschaltet setzt
+// deshalb keinen Merker.
+func TestRepeatingCaughtUpAfterReenable(t *testing.T) {
+	t.Run("Konfiguration fehlerhaft, Art aus, dann an", func(t *testing.T) {
+		b, w, _ := newChecked(t)
+		ok := b.withCfgOK()
+		ok.Store(false)
+		b.setNotify(notify.KindNasWeb, "enabled", "0")
+		mark := b.mark()
+		w.OnConfig(false)
+		settle(w)
+		b.minuteAt(w, time.Minute)
+		if got := b.titles(mark); len(got) != 0 {
+			t.Fatalf("abgeschaltet gesendet: %v", got)
+		}
+		if at := b.c.Store.Runtime().Watch.ConfigBrokenNotifiedAt; at != 0 {
+			t.Errorf("Merker gesetzt, obwohl nichts gesendet: %d", at)
+		}
+		if line := b.full(w); !strings.Contains(line, "OHNE_PUSH") || !strings.Contains(line, notify.KindNasWeb) {
+			t.Errorf("Zeile nennt nas_web nicht unter OHNE_PUSH: %q", line)
+		}
+		b.setNotify(notify.KindNasWeb, "enabled", "1")
+		b.minuteAt(w, 2*time.Minute)
+		if got := b.titles(mark); !slices.Equal(got, []string{"Dashboard: Konfiguration fehlerhaft"}) {
+			t.Fatalf("nach dem Einschalten: %v", got)
+		}
+		b.minuteAt(w, 3*time.Minute)
+		if n := len(b.msgsSince(mark)); n != 1 {
+			t.Errorf("danach %d Meldungen statt einer", n)
+		}
+	})
+	t.Run("Notbetrieb ohne Status-Key, dann mit", func(t *testing.T) {
+		b, _ := emergencyBench(t, rescueDoc(0, "", rescueEntry(1, keyAnna, "Anna", 0)), nil)
+		b.configure(func(c *config.Config) { c.BarkKeyStatus = "" })
+		w := New(b.c, t0)
+		NewChecks().Register(w)
+		mark := b.mark()
+		w.OnStart(b.info)
+		settle(w)
+		b.minuteAt(w, time.Minute)
+		if got := b.titles(mark); len(got) != 0 {
+			t.Fatalf("ohne Status-Key gesendet: %v", got)
+		}
+		if at := b.c.Store.Runtime().Watch.EmergencyNotifiedAt; at != 0 {
+			t.Errorf("Merker gesetzt, obwohl nichts gesendet: %d", at)
+		}
+		b.configure(func(c *config.Config) { c.BarkKeyStatus = statusKey })
+		b.minuteAt(w, 2*time.Minute)
+		if got := b.titles(mark); !slices.Equal(got, []string{"Dashboard NOTBETRIEB"}) {
+			t.Fatalf("mit Status-Key: %v", got)
+		}
+		b.minuteAt(w, 3*time.Minute)
+		if n := len(b.msgsSince(mark)); n != 1 {
+			t.Errorf("danach %d Meldungen statt einer", n)
+		}
+	})
 }

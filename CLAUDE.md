@@ -148,8 +148,8 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   `go mod tidy -diff`, `go vet` für PC und `linux/arm64`, staticcheck,
   govulncheck, `go test` ohne Race-Detektor) und `bash tools/test-go.sh [dateien…]` (baut
   `bin/fw-alarm` wie das Produkt – ohne CGO, `-trimpath` – und lässt
-  Server-Tests aus `tests/backend/` gegen Go laufen; ohne Angabe die Dateien
-  aus `tools/go-green.txt`). Go ist auf dem PC pro Benutzer installiert, die
+  Server-Tests aus `tests/backend/` gegen Go laufen; ohne Angabe alle, die
+  nur für PHP überspringen sich selbst). Go ist auf dem PC pro Benutzer installiert, die
   Skripte finden es selbst. staticcheck ohne ST1005 (`staticcheck.conf`:
   deutsche Fehlertexte beginnen mit Hauptwörtern). Kommentare deutsch mit
   Umlauten, Bezeichner englisch.
@@ -157,8 +157,8 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   (`.github/workflows/ci.yml`): Job „go“ – gofmt, `go mod tidy -diff`,
   `go vet`, staticcheck, govulncheck, `go test -race` (läuft auf dem PC
   mangels C-Compiler nicht) und Bau für `linux/arm64` und `windows/amd64`;
-  Job „server-tests“ – `bash tools/test-go.sh` (die Server-Tests aus
-  `tools/go-green.txt` gegen Go); Job „node“ – die Node-Tests unter
+  Job „server-tests“ – `bash tools/test-go.sh` (alle Server-Tests unter
+  `tests/backend/` gegen Go); Job „node“ – die Node-Tests unter
   `tests/dashboard/`, `tests/server/` und `tests/watcher/` (die Server-Tests
   unter `tests/backend/` gegen PHP noch nicht). Nur
   Leserechte, keine Geheimnisse, kein Einspielen; die Aktionen sind an feste
