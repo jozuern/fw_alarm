@@ -73,6 +73,8 @@ test('watchdog', () => {
 test('watchdog: remaining branches', () => {
   assert.equal(L.watchdogState(null, 1), null);
   assert.equal(L.watchdogState({ configured: false }, 1).warn, true);
+  assert.equal(L.watchdogState({ configured: false }, 1).text, 'nicht konfiguriert (bark_key_status in der Konfiguration des Servers setzen)');
+  assert.equal(L.watchdogState({ configured: true, last_run: 0 }, 1).text, 'noch nie gelaufen – läuft der Wächter auf dem Server?');
   assert.equal(L.watchdogState({ configured: true, last_run: 0 }, 1).warn, true);
   assert.equal(L.watchdogState({ configured: true, last_run: 1000, offline_alert: false }, 1010).warn, true);
   assert.equal(L.watchdogState({ configured: true, last_run: 1000, web_alert: false }, 1010).warn, true);

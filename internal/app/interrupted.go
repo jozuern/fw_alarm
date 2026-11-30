@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"time"
 
@@ -29,6 +30,9 @@ const (
 	interruptedScan = 200
 
 	titleInterrupted = "Dashboard: Versand unterbrochen"
+	// interruptedFlushWait: so lange darf das Sichern von Eintrag und
+	// Vormerkung den Start aufhalten.
+	interruptedFlushWait = 5 * time.Second
 	// idInterrupted + uid des "gestartet": eine vorgemerkte Meldung je
 	// Versand (Watcher.Queue fasst gleiche ids zusammen).
 	idInterrupted = "send_interrupted:"
@@ -67,10 +71,15 @@ func interruptedSends(c *core.Core, now time.Time) []model.Entry {
 }
 
 // reportInterrupted schreibt für jeden unterbrochenen Versand
-// send_interrupted und merkt die Meldung an den Admin vor (w.Queue: übersteht
-// einen weiteren Neustart, gesendet, sobald Bark annimmt). Nach
-// Watcher.OnStart aufzurufen, bevor Anfragen angenommen werden. Liefert die
-// Zahl der gefundenen Versände.
+// send_interrupted und merkt die Meldung an den Admin vor (übersteht einen
+// weiteren Neustart, gesendet, sobald Bark annimmt). Erst wenn beides auf
+// der Platte liegt (Store.Flush, höchstens 5 s), darf sie hinaus: Stürzte
+// der Server gleich nach der Annahme durch Bark ab, fände der nächste Start
+// den Versand sonst wieder ohne send_interrupted und meldete ihn noch
+// einmal. Scheitert das Sichern, geht sie trotzdem hinaus (lieber doppelt
+// als gar nicht). VOR Watcher.OnStart aufzurufen (dessen Versuch nähme die
+// Vormerkung sonst vor dem Sichern mit) und bevor Anfragen angenommen
+// werden. Liefert die Zahl der gefundenen Versände.
 func reportInterrupted(c *core.Core, w *watch.Watcher) int {
 	now := c.Clock.Now()
 	found := interruptedSends(c, now)
@@ -84,8 +93,18 @@ func reportInterrupted(c *core.Core, w *watch.Watcher) int {
 		}))
 		c.Log.Warn("Versand lief beim Neustart – Ergebnis unbekannt, es wird NICHT nachgesendet",
 			"art", kind, "gestartet", time.Unix(at, 0).In(loc).Format(time.RFC3339))
-		w.Queue(idInterrupted+s.Str("uid"), titleInterrupted, interruptedBody(kind, time.Unix(at, 0).In(loc)))
+		w.Prepare(idInterrupted+s.Str("uid"), titleInterrupted, interruptedBody(kind, time.Unix(at, 0).In(loc)))
 	}
+	if len(found) == 0 {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), interruptedFlushWait)
+	defer cancel()
+	if err := c.Store.Flush(ctx); err != nil {
+		c.Log.Warn("unterbrochener Versand: Eintrag und Vormerkung nicht gesichert – die Meldung geht trotzdem hinaus, nach einem Absturz evtl. doppelt",
+			"err", err)
+	}
+	w.Kick()
 	return len(found)
 }
 

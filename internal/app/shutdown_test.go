@@ -313,3 +313,69 @@ func sha256Hex(v string) string {
 	sum := sha256.Sum256([]byte(v))
 	return hex.EncodeToString(sum[:])
 }
+
+// recordingServer meldet, wann Shutdown begann.
+type recordingServer struct {
+	stubServer
+	once   sync.Once
+	called chan struct{}
+}
+
+func (s *recordingServer) Shutdown(ctx context.Context) error {
+	s.once.Do(func() { close(s.called) })
+	return s.stubServer.Shutdown(ctx)
+}
+
+// Beenden nimmt sofort keine neuen Verbindungen mehr an – auch solange der
+// Prüf-Lauf noch zu Ende läuft (Rest der Durchsicht von Aufgabe 24: srv.Shutdown
+// kam erst nach dem Prüf-Lauf, HTTP nahm bis dahin weiter an). Beides zusammen
+// höchstens 40 s.
+func TestShutdownStopsAcceptingFirst(t *testing.T) {
+	clk := clock.NewFake(time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC))
+	log := slog.New(slog.DiscardHandler)
+	srv := &recordingServer{stubServer: stubServer{release: make(chan struct{})}, called: make(chan struct{})}
+	watch := make(chan struct{})
+	done := make(chan bool, 1)
+	go func() {
+		done <- drain(drainParts{clk: clk, log: log, watch: watch, srv: srv, handlers: newInflight(), bg: bg.New(log)})
+	}()
+	select {
+	case <-srv.called:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Shutdown beginnt erst nach dem Prüf-Lauf")
+	}
+	close(watch)
+	select {
+	case <-done:
+		t.Fatal("Beenden ging weiter, während offene Anfragen liefen")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(srv.release)
+	select {
+	case ok := <-done:
+		if !ok || srv.closed.Load() {
+			t.Errorf("ok=%v, hart geschlossen=%v", ok, srv.closed.Load())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Beenden endet nicht")
+	}
+
+	// Ein Prüf-Lauf, der nie endet: nach 40 s hart zu, Shutdown lief da schon.
+	clk2 := clock.NewFake(clk.Now())
+	srv2 := &recordingServer{stubServer: *doneServer(), called: make(chan struct{})}
+	never := make(chan struct{})
+	go func() {
+		done <- drain(drainParts{clk: clk2, log: log, watch: never, srv: srv2, handlers: newInflight(), bg: bg.New(log)})
+	}()
+	<-srv2.called
+	waitTimers(t, clk2, 1)
+	clk2.Advance(40 * time.Second)
+	select {
+	case ok := <-done:
+		if ok || !srv2.closed.Load() {
+			t.Errorf("ok=%v, hart geschlossen=%v", ok, srv2.closed.Load())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Beenden nach 40 s noch nicht weiter")
+	}
+}

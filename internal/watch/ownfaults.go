@@ -167,6 +167,15 @@ func (w *Watcher) Queue(id, title, body string) {
 	w.kick()
 }
 
+// Prepare merkt eine einmalige Meldung vor wie Queue, versucht sie aber
+// noch nicht: Wer erst sichern muss, was zur Meldung gehört (Store.Flush),
+// ruft danach Kick – vor dem Sichern darf sie nicht hinaus.
+func (w *Watcher) Prepare(id, title, body string) { w.queue(id, title, body, w.c.Clock.Now()) }
+
+// Kick versucht die Meldungen über Störungen des Servers sofort (auf einer
+// eigenen Goroutine, wie nach Queue).
+func (w *Watcher) Kick() { w.kick() }
+
 func (w *Watcher) queue(id, title, body string, now time.Time) {
 	n := model.PendingNotice{ID: id, Title: title, Body: body, Since: now.Unix()}
 	w.c.Store.UpdateRuntime(func(d *model.Runtime) {

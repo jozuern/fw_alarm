@@ -46,6 +46,7 @@ type StartInfo struct {
 	RewindSource                        model.RewindSource
 	RuntimeDiscarded, SessionsDiscarded bool
 	LockUnavailable                     bool      // Sperre ließ sich nicht anlegen (Ordner nicht beschreibbar)
+	HistoryUnreadable                   bool      // history.jsonl (oder history.1.jsonl) war beim Start nicht lesbar
 	LastLifebeat                        time.Time // null = unbekannt
 }
 
@@ -89,8 +90,13 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 	now := clk.Now()
 	s.openState(now, &info)
 	s.openVolatile(now, &info)
-	s.openHistory()
-	s.startCheck()
+	info.HistoryUnreadable = !s.openHistory()
+	if src := s.startCheck(); src != "" && !info.Rewound {
+		// Ein Rücksprung, den ein anderes Programm in die outbox von
+		// state.json schrieb (fw-alarm state-bump, erneute Übernahme) und
+		// der noch nicht im Verlauf steht: Dieser Start meldet ihn.
+		info.Rewound, info.RewindSource = true, src
+	}
 	s.startWriters()
 	log.Info("Ablage geöffnet", "start", info.Mode.String(), "ruecksprung", info.Rewound,
 		"laufzeit_verworfen", info.RuntimeDiscarded, "sitzungen_verworfen", info.SessionsDiscarded,

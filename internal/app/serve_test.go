@@ -209,7 +209,10 @@ func TestServeStartAndStop(t *testing.T) {
 		}
 
 		code, out, errOut := b.run("health")
-		want := "running=1\nversion=test-1\nstate=normal\nsave_ok=1\nconfig_ok=1\n"
+		want := "running=1\nversion=test-1\nstate=normal\nsave_ok=1\nconfig_ok=1\n" +
+			// Ohne Empfänger und ohne Not-Liste: ein Alarm erreichte niemanden.
+			"alarm_mode=live\nalarm_source=config\nalarm_targets=0\nsend_guard=aus\n" +
+			"hint=check_interval_seconds = 0 – keine selbsttätigen Prüf-Läufe: der Server meldet weder eine stumme Box noch andere Störungen\n"
 		if code != 0 || out != want || errOut != "" {
 			t.Errorf("health: %d\n%s%s", code, out, errOut)
 		}

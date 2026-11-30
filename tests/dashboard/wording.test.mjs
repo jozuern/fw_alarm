@@ -38,6 +38,18 @@ test('kein sichtbarer Text nennt den alten Aufbau', () => {
   assert.deepEqual(hits, []);
 });
 
+// Die Oberfläche läuft unter PHP und Go: Kein sichtbarer Text nennt den
+// Wächter-Timer oder config.php (die Datei heißt unter Go config.toml).
+test('kein sichtbarer Text der Oberfläche nennt Wächter-Timer oder config.php', () => {
+  const hits = [];
+  for (const rel of sources.filter((f) => f.startsWith('nas_dashboard/assets/app/'))) {
+    for (const l of codeLines(rel)) {
+      if (/Wächter-Timer|config\.php/.test(l.text)) hits.push(`${rel}:${l.no}: ${l.text.trim().slice(0, 120)}`);
+    }
+  }
+  assert.deepEqual(hits, []);
+});
+
 test('„DSM“ kommt nur noch beim Außen-Wächter auf dem NAS vor', () => {
   const hits = [];
   for (const rel of sources) {
@@ -48,11 +60,15 @@ test('„DSM“ kommt nur noch beim Außen-Wächter auf dem NAS vor', () => {
   assert.deepEqual(hits, []);
 });
 
-test('Offline-Wächter: Texte nennen den Wächter-Timer auf dem Server', () => {
+// Die Texte stimmen für beide Fassungen des Servers: PHP (Timer, der
+// check_offline.php startet) und Go (der Wächter läuft im Server selbst).
+test('Offline-Wächter: Texte nennen den Wächter auf dem Server', () => {
   assert.equal(L.watchdogState({ configured: true, last_run: 0 }, 1).text,
-    'noch nie gelaufen – Wächter-Timer auf dem Server eingerichtet?');
+    'noch nie gelaufen – läuft der Wächter auf dem Server?');
   assert.equal(L.watchdogState({ configured: true, last_run: 1000 }, 1000 + 2400).text,
-    'seit 40 Min nicht gelaufen – Wächter-Timer prüfen!');
+    'seit 40 Min nicht gelaufen – Wächter auf dem Server prüfen!');
+  assert.equal(L.watchdogState({ configured: false }, 1).text,
+    'nicht konfiguriert (bark_key_status in der Konfiguration des Servers setzen)');
   assert.equal(L.watchdogState({ configured: true, last_run: 1000, web_alert: false }, 1010).text,
     'läuft, aber die Meldung „Dashboard defekt“ ist abgeschaltet');
 });
@@ -77,6 +93,10 @@ test('Prüfzeilen und Hinweise: Server innen, NAS außen', () => {
   const tips = rows.map((r) => (typeof r.tip === 'string' ? r.tip : '')).join(' ');
   assert.doesNotMatch(tips, /Cloud|DSM-Aufgabe auf dem NAS prüft/);
   assert.match(tips, /Das NAS zu Hause ruft den Server alle 5 Minuten von außen auf/);
+  assert.match(tips, /Der Wächter auf dem Server prüft alle 15 Minuten/);
+  assert.match(tips, /oder wenn der Wächter dort nicht mehr läuft/);
+  // Kein Text nennt einen Timer oder die Konfigurationsdatei einer Fassung.
+  assert.doesNotMatch(tips, /Timer|config\.php|config\.toml/);
   // Außer beim Außen-Wächter nennt kein Hilfetext das NAS.
   for (const r of rows.filter((x) => x.id !== 'outside')) {
     const tip = typeof r.tip === 'function' ? r.tip({ offline: false }) + r.tip({ offline: true }) : String(r.tip || '');

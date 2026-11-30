@@ -8,7 +8,8 @@ test('every known log event has a text', () => {
   for (const ev of ['created','delivered','acked','expired','cancelled','late_ack','demo_enabled','demo_disabled','demo_repaired',
     'key_added','key_removed','key_muted','key_unmuted','key_mute_volume','key_mute_permanent','key_test','notify_changed',
     'nas_alarm_started','false_alarm_started','nas_alarm','false_alarm','relay_alarm','box_offline','box_recovered','box_restart',
-    'nas_web_failed','nas_web_recovered','watcher_silent','watcher_recovered','key_renamed','key_replaced','key_phone_changed','key_token_renewed','setting_changed'])
+    'nas_web_failed','nas_web_recovered','watcher_silent','watcher_recovered','key_renamed','key_replaced','key_phone_changed','key_token_renewed','setting_changed',
+    'state_rewound','send_interrupted'])
     assert.notEqual(L.describeLogEntry({ event: ev, label: 'A', old_label: 'B', id: 1, type: 'TEST' }).text, ev);
   assert.equal(L.describeLogEntry({ event: 'relay_alarm', source: 'relay', info: '[13.11. 21:42] x' }).tone, 'alarm');
   assert.ok(L.logMatches({ event: 'key_added', label: 'Anna', key: 'ab…cd' }, 'anna'));
@@ -21,6 +22,66 @@ test('new events', () => {
   assert.equal(d({ event: 'key_phone_changed', label: 'A', by: 'x' }).text, 'Telefonnummer von "A" geändert – von x');
   assert.equal(d({ event: 'key_token_renewed', label: 'A', by: 'x' }).text, 'Neue Kurzbefehl-Links für "A" erzeugt (die alten gelten nicht mehr) – von x');
   assert.equal(d({ event: 'setting_changed', label: 'Ruhezeit', value: 'aus', by: 'x' }).text, 'Einstellung „Ruhezeit“: aus – von x');
+});
+
+// Zwei Ereignisse schreibt nur der Go-Server (die Texte stimmen für beide
+// Fassungen: PHP schreibt sie nie).
+test('Go-Ereignisse: Rücksprung und unterbrochener Versand', () => {
+  const d = (o) => L.describeLogEntry(o);
+  const rew = d({ event: 'state_rewound', by: 'system', source: 'restore' });
+  assert.equal(rew.text, 'Server: Stand zurückgesetzt – die letzte Änderung kann fehlen');
+  assert.equal(rew.tone, 'warn');
+  assert.equal(d({ event: 'state_rewound', source: 'prev' }).text, rew.text);
+  const alarm = d({ event: 'send_interrupted', kind: 'nas_alarm', started_at: 100, demo: false });
+  assert.equal(alarm.text, 'Versand unterbrochen (Neustart des Servers) – Ergebnis unbekannt');
+  assert.equal(alarm.tone, 'warn');
+  assert.equal(alarm.icon, 'alarm');
+  assert.equal(d({ event: 'send_interrupted', kind: 'false_alarm', started_at: 100 }).icon, 'clear');
+  assert.ok(L.logMatches({ event: 'send_interrupted', kind: 'nas_alarm' }, 'unterbrochen'));
+});
+
+// „Letzter Alarm“ der Übersicht: Ein Versand, der beim Neustart des Servers
+// lief (send_interrupted, nennt started_at seines „gestartet“), heißt dort
+// „unterbrochen – Ergebnis unbekannt“ statt „Ergebnis offen“.
+test('Letzter Alarm: unterbrochener Versand', () => {
+  const now = 1800000000;
+  const started = now - 600;
+  const info = L.deriveAlarmInfo([
+    { event: 'send_interrupted', at: now - 60, kind: 'nas_alarm', started_at: started, demo: false },
+    { event: 'nas_alarm_started', at: started, by: 'x', resend: 0, demo: false }]);
+  assert.equal(info.kind, 'manual_interrupted');
+  assert.equal(info.at, started);
+  const f = L.alarmFact(info, null, now);
+  assert.match(f.text, /^vor 10 min \(.*Uhr\), manueller Alarm – unterbrochen \(Neustart des Servers\), Ergebnis unbekannt$/);
+  assert.equal(f.tone, 'crit');
+  const demo = L.deriveAlarmInfo([
+    { event: 'send_interrupted', at: now - 60, kind: 'nas_alarm', started_at: started, demo: true },
+    { event: 'nas_alarm_started', at: started, demo: true }]);
+  assert.equal(demo.kind, 'manual_demo_interrupted');
+  assert.match(L.alarmFact(demo, null, now).text, /Demo-Alarm \(Dashboard\) – unterbrochen \(Neustart des Servers\), Ergebnis unbekannt$/);
+  // Ein anderes, abgeschlossenes "gestartet" bleibt, was es war.
+  assert.equal(L.deriveAlarmInfo([
+    { event: 'send_interrupted', at: now - 60, kind: 'nas_alarm', started_at: started - 5 },
+    { event: 'nas_alarm_started', at: started }]).kind, 'manual_open');
+
+  // Eine unterbrochene Entwarnung nach dem Alarm: Ergebnis unbekannt, nie
+  // „gesendet“ – und die Zeile bleibt rot.
+  const cleared = L.deriveAlarmInfo([
+    { event: 'send_interrupted', at: now - 30, kind: 'false_alarm', started_at: now - 120, demo: false },
+    { event: 'false_alarm_started', at: now - 120, demo: false },
+    { event: 'nas_alarm', at: started, ok: true, demo: false }]);
+  assert.equal(cleared.kind, 'manual');
+  assert.equal(cleared.clearedAt, now - 120);
+  assert.equal(cleared.clearedOk, false);
+  assert.equal(cleared.clearedUnknown, true);
+  const g = L.alarmFact(cleared, null, now);
+  assert.match(g.text, /\. Entwarnung um .* Uhr – unterbrochen, Ergebnis unbekannt$/);
+  assert.equal(g.tone, 'crit');
+  // Eine unterbrochene Demo-Entwarnung entwarnt keinen echten Alarm.
+  assert.equal(L.deriveAlarmInfo([
+    { event: 'send_interrupted', at: now - 30, kind: 'false_alarm', started_at: now - 120, demo: true },
+    { event: 'false_alarm_started', at: now - 120, demo: true },
+    { event: 'relay_alarm', at: started }]).clearedAt, undefined);
 });
 
 test('texts, tones, icons ported from app.js', () => {

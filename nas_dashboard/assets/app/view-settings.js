@@ -30,7 +30,7 @@
     { value: 'light', label: 'Hell' },
     { value: 'system', label: 'System' }
   ];
-  const UNCONFIGURED = 'In config.php ist kein Status-Empfänger eingetragen (bark_key_status) – der Server verschickt deshalb gerade gar keine Meldungen. Die Einstellungen hier greifen, sobald der Key gesetzt ist.';
+  const UNCONFIGURED = 'In der Konfiguration des Servers ist kein Status-Empfänger eingetragen (bark_key_status) – der Server verschickt deshalb gerade gar keine Meldungen. Die Einstellungen hier greifen, sobald der Key gesetzt ist.';
 
   // ---- Kleine Helfer -----------------------------------------------------------
   // Rückmeldungen erst setzen, wenn die Komponente noch steht.

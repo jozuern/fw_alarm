@@ -1,0 +1,164 @@
+package store_test
+
+import (
+	"bytes"
+	"errors"
+	"maps"
+	"strings"
+	"testing"
+
+	"fwalarm/internal/model"
+	"fwalarm/internal/store"
+	"fwalarm/internal/store/storetest"
+)
+
+// fw-alarm state-bump nach dem Zurückspielen einer Sicherung: Unter der
+// Sperre wird die Rücksprung-Regel auf die lesbare state.json angewandt
+// (+1000, offener Befehl abgebrochen, state_rewound mit source=restore in
+// der outbox) und gesichert – der alte Stand wird zur Vorfassung. Der
+// nächste Start meldet den Rücksprung (StartInfo), genau einmal.
+func TestBump(t *testing.T) {
+	f := storetest.New()
+	plant(t, f, "state.json", sample(12))
+	original, _ := f.Get(at("state.json"))
+
+	res, err := store.Bump(dir, f, clockAt(), quiet())
+	if err != nil {
+		t.Fatalf("Bump: %v", err)
+	}
+	if want := (store.BumpNumbers{KeysVersion: 12, NextID: 8, CommandID: 5}); res.Before != want {
+		t.Errorf("vorher %+v, erwartet %+v", res.Before, want)
+	}
+	if want := (store.BumpNumbers{KeysVersion: 1012, NextID: 1008, CommandID: 1005}); res.After != want {
+		t.Errorf("nachher %+v, erwartet %+v", res.After, want)
+	}
+	if res.Cancelled == nil || res.Cancelled.ID != 4 || res.Cancelled.Type != "TEST" {
+		t.Errorf("abgebrochener Befehl: %+v", res.Cancelled)
+	}
+
+	st := stateIn(f, "state.json")
+	if st.KeysVersion != 1012 || st.NextID != 1008 || st.Commands.NextID != 1005 {
+		t.Errorf("gesichert: Version %d, id %d, Befehl %d", st.KeysVersion, st.NextID, st.Commands.NextID)
+	}
+	if c := st.Commands.Current; c == nil || c.State != model.CommandCancelled || c.CancelReason != model.RewindCancelReason {
+		t.Errorf("Befehl nach dem Rücksprung: %+v", c)
+	}
+	events := map[string]string{}
+	for _, e := range st.Outbox {
+		events[e.Str("event")] = e.Str("source")
+	}
+	if src, ok := events[model.EvStateRewound]; !ok || src != string(model.RewindRestore) {
+		t.Errorf("outbox: %v", events)
+	}
+	if _, ok := events[model.EvCancelled]; !ok {
+		t.Errorf("outbox ohne cancelled: %v", events)
+	}
+	if prev, _ := f.Get(at("state.prev.json")); !bytes.Equal(prev, original) {
+		t.Error("die Vorfassung ist nicht der zurückgespielte Stand")
+	}
+	for _, name := range f.Names() {
+		if strings.HasSuffix(name, ".tmp") {
+			t.Errorf("Temp-Datei liegt noch da: %s", name)
+		}
+	}
+
+	// Der nächste Start: normal, mit gemeldetem Rücksprung aus der Sicherung –
+	// die Einträge kommen in den Verlauf.
+	s, info := open(t, f)
+	if info.Mode != store.StartNormal || !info.Rewound || info.RewindSource != model.RewindRestore {
+		t.Errorf("Start nach state-bump: %+v", info)
+	}
+	flush(t, s)
+	closeStore(t, s)
+	if n := strings.Count(strings.Join(fileLines(f, "history.jsonl"), "\n"), `"event":"state_rewound"`); n != 1 {
+		t.Errorf("state_rewound %d-mal im Verlauf", n)
+	}
+	// Und der Start danach meldet nichts mehr.
+	if _, info := open(t, f); info.Rewound {
+		t.Errorf("zweiter Start meldet den Rücksprung erneut: %+v", info)
+	}
+}
+
+// state-bump ändert nichts, wenn es die Sperre nicht bekommt (ein Server
+// läuft, oder sie lässt sich nicht anlegen) oder state.json selbst nicht
+// lesbar ist – die Vorfassung zählt hier nicht.
+func TestBumpRefuses(t *testing.T) {
+	newerSchema := []byte(`{"schema":99}`)
+	for _, tc := range []struct {
+		name  string
+		setup func(f *storetest.FaultFS) (release func())
+		want  error // nil = nur ein Fehler
+	}{
+		{"ein Server hält die Sperre", func(f *storetest.FaultFS) func() {
+			plant(t, f, "state.json", sample(12))
+			release, err := f.Lock(at("server.lock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() { _ = release() }
+		}, store.ErrLocked},
+		{"Sperre nicht anlegbar", func(f *storetest.FaultFS) func() {
+			plant(t, f, "state.json", sample(12))
+			f.Fail(at("server.lock"), errors.New("keine Rechte"))
+			return nil
+		}, store.ErrNoLock},
+		{"nur die Vorfassung lesbar", func(f *storetest.FaultFS) func() {
+			f.Put(at("state.json"), garbage)
+			plant(t, f, "state.prev.json", sample(12))
+			return nil
+		}, nil},
+		{"state.json fehlt", func(f *storetest.FaultFS) func() {
+			plant(t, f, "state.prev.json", sample(12))
+			return nil
+		}, nil},
+		{"Schema neuer als das Programm", func(f *storetest.FaultFS) func() {
+			f.Put(at("state.json"), newerSchema)
+			return nil
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New()
+			if release := tc.setup(f); release != nil {
+				defer release()
+			}
+			before := files(f)
+			_, err := store.Bump(dir, f, clockAt(), quiet())
+			if err == nil {
+				t.Fatal("Bump gelang")
+			}
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Errorf("Fehler %v, erwartet %v", err, tc.want)
+			}
+			after := files(f)
+			delete(after, at("server.lock")) // die Sperre selbst darf angelegt worden sein
+			delete(before, at("server.lock"))
+			if !maps.Equal(before, after) {
+				t.Errorf("Dateien geändert:\nvorher %v\nnachher %v", before, after)
+			}
+		})
+	}
+}
+
+// Ein Verlauf, der beim Start nicht lesbar ist, steht in StartInfo
+// (fw-alarm health nennt es).
+func TestStartNamesUnreadableHistory(t *testing.T) {
+	f := storetest.New()
+	plant(t, f, "state.json", sample(12))
+	f.PutDir(at("history.jsonl"))
+	f.Put(at("history.jsonl", "inhalt"), []byte("x\n"))
+	if _, info := open(t, f); !info.HistoryUnreadable {
+		t.Errorf("StartInfo: %+v", info)
+	}
+	// Aufräumen, damit das Schließen am Ende sichern kann.
+	if err := f.Remove(at("history.jsonl", "inhalt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Remove(at("history.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	g := storetest.New()
+	plant(t, g, "state.json", sample(12))
+	if _, info := open(t, g); info.HistoryUnreadable {
+		t.Errorf("lesbarer Verlauf: %+v", info)
+	}
+}

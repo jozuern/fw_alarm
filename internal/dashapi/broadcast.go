@@ -74,6 +74,10 @@ func recipientsOf(c *core.Core, st *model.State, cfg *config.Config, now time.Ti
 	return configRecipients(cfg, st.DemoEnabled())
 }
 
+// ConfigRecipients: die Not-Liste der Konfiguration, bereinigt wie beim
+// Versand – fw-alarm health vergleicht ihre Länge mit der Empfängerliste.
+func ConfigRecipients(cfg *config.Config) Recipients { return configRecipients(cfg, false) }
+
 // configRecipients: die Not-Liste der Konfiguration, bereinigt wie die
 // Firmware – gültig (Leerraum außen zählt nicht), einmalig (sonst zwei
 // Critical Alerts mit call=1), höchstens 10; id 0 und ohne Namen (sie lassen

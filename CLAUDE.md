@@ -131,19 +131,34 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   er, wenn `config.toml` nicht ladbar ist. `state_dir`, `listen` und
   `control_socket` gelten erst nach einem Neustart. Befehle bisher:
   `fw-alarm version`, `fw-alarm check-config [--config <datei>]`,
-  `fw-alarm hash-password` (Argon2id), `fw-alarm serve` (beim Beenden laufen
-  offene Anfragen, ein „Alarm an alle“ und `Core.Bg` höchstens 40 s zu Ende;
+  `fw-alarm edit-config [--config <datei>]` (Kopie neben der Datei, 0600, im
+  Editor `$VISUAL`/`$EDITOR`/`nano`; fehlerhaft → „(b)earbeiten oder
+  (v)erwerfen?“; Ersetzen in einem Schritt, Besitzer und Rechte bleiben;
+  `reload` beim laufenden Server; nie bleibt eine Kopie liegen),
+  `fw-alarm check-state [--config <datei>] [--list]` (Rückgabe 0 nur bei
+  lesbarer `state.json` – die Vorfassung zählt nicht; `--list` je Empfänger
+  id, Name, Key maskiert, laut/stumm/dauerhaft, nie Key oder Token),
+  `fw-alarm state-bump [--config <datei>]` (nach dem Zurückspielen einer
+  Sicherung, nur unter `server.lock`: Rücksprung-Regel +1000, offener Befehl
+  abgebrochen; der nächste Start meldet den Rücksprung),
+  `fw-alarm hash-password` (Argon2id), `fw-alarm serve` (beim Beenden nimmt
+  HTTP sofort nichts Neues mehr an, offene Anfragen, ein „Alarm an alle“ und
+  `Core.Bg` laufen höchstens 40 s zu Ende;
   unter systemd `READY=1` und `WATCHDOG=1` nur, solange die Selbst-Probe
   `GET /index.php` antwortet; Zugriffsprotokoll ohne Query auf stdout; ein beim
-  Neustart unterbrochener Versand wird `send_interrupted` plus Meldung, nie
-  nachgesendet), `fw-alarm report-failure` (für `ExecStopPost`: nach einem
-  Absturz EINE Bark-Meldung an `bark_key_status`, höchstens eine je 30 min,
-  Merker `crash-reported` neben dem Steuer-Socket) und die Befehle an
-  den laufenden Server über den Steuer-Socket `control_socket`: `health`
-  (`running=1`, `version=`, `state=`, `save_ok=`, `config_ok=`, `hint=`;
-  Rückgabe 0 nur gesund), `check`, `flush`, `reload`, `stop` (kehrt zurück,
-  wenn der Server fort ist) – alle mit `[--config <datei>] [--last-good
-  <datei>]`.
+  Neustart unterbrochener Versand wird `send_interrupted` plus Meldung – erst
+  gesichert, dann gesendet, nie nachgesendet), `fw-alarm report-failure` (für
+  `ExecStopPost`: nach einem Absturz EINE Bark-Meldung an `bark_key_status`,
+  höchstens eine je 30 min, Merker `crash-reported` neben dem Steuer-Socket,
+  sonst im Datenordner – ohne schreibbaren Merker keine Meldung) und die
+  Befehle an den laufenden Server über den Steuer-Socket `control_socket`:
+  `health` (`running=1`, `version=`, `state=`, `save_ok=`, `config_ok=`, wen
+  ein Alarm jetzt erreichte aus `dashapi.RecipientsNow` – `alarm_mode=`,
+  `alarm_source=`, `alarm_targets=`, je Empfänger `alarm_target=<Name> <Key
+  maskiert>` samt Vermerk der Probe-Sperre –, `send_guard=` gemessen beim
+  Aufruf, `hint=`; Rückgabe 0 nur gesund, eine Probe-Sperre ändert sie
+  nicht), `check`, `flush`, `reload`, `stop` (kehrt zurück, wenn der Server
+  fort ist) – alle mit `[--config <datei>] [--last-good <datei>]`.
 - Prüfen auf dem PC: `bash tools/check-go.sh` (nur Go: gofmt,
   `go mod tidy -diff`, `go vet` für PC und `linux/arm64`, staticcheck,
   govulncheck, `go test` ohne Race-Detektor) und `bash tools/test-go.sh [dateien…]` (baut

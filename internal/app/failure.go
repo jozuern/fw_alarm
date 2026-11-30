@@ -22,7 +22,10 @@ import (
 // SERVICE_RESULT. Endete er nicht sauber, geht EINE Bark-Anfrage an den
 // Status-Empfänger – höchstens eine je 30 min (Merker crash-reported neben
 // dem Steuer-Socket, also in /run/fw-alarm: übersteht Neustarts des
-// Dienstes und hängt nicht am Datenordner). Bewusst außerhalb der
+// Dienstes und hängt nicht am Datenordner; lässt er sich dort nicht
+// schreiben, im Datenordner). Ohne schreibbaren Merker wird NICHT gemeldet:
+// Unter Restart=always brächte sonst jeder Absturz einer Schleife eine
+// Meldung. Bewusst außerhalb der
 // einstellbaren Meldungen: Es braucht weder den Server noch den Datenordner,
 // nur die Konfiguration (notfalls die Kopie der letzten gültigen).
 
@@ -36,9 +39,10 @@ const (
 
 // RunReportFailure ist fw-alarm report-failure. getenv liefert die Umgebung
 // (SERVICE_RESULT; os.Getenv). Rückgabe 0: nichts zu tun, schon gemeldet oder
-// Bark hat angenommen; 1: keine brauchbare Konfiguration oder die Meldung
-// ging nicht hinaus (dann bleibt der Merker unberührt – der nächste Absturz
-// versucht es wieder).
+// Bark hat angenommen; 1: keine brauchbare Konfiguration, an keinem der
+// beiden Orte ein schreibbarer Merker (dann wird gar nicht gemeldet) oder
+// die Meldung ging nicht hinaus (dann bleibt kein junger Merker – der
+// nächste Absturz versucht es wieder).
 func RunReportFailure(configPath, lastGoodPath string, getenv func(string) string, stdout, stderr io.Writer) int {
 	result := getenv("SERVICE_RESULT")
 	if result == "success" {
@@ -61,16 +65,30 @@ func RunReportFailure(configPath, lastGoodPath string, getenv func(string) strin
 		fmt.Fprintln(stdout, "Kein bark_key_status eingetragen – keine Meldung.")
 		return 0
 	}
-	marker := filepath.Join(filepath.Dir(cfg.ControlSocket), crashMarker)
-	if info, err := os.Stat(marker); err == nil {
-		// Ein Merker aus der Zukunft (die Uhr sprang zurück) gilt nur bis
-		// 30 min voraus als jung – sonst schwiege die Meldung tagelang.
-		if age := now.Sub(info.ModTime()); age < crashQuiet && age > -crashQuiet {
-			fmt.Fprintf(stdout, "Absturz (%s) – schon vor %s gemeldet, keine weitere Meldung.\n", result, age.Round(time.Second))
-			return 0
+	places := []string{
+		filepath.Join(filepath.Dir(cfg.ControlSocket), crashMarker),
+		filepath.Join(cfg.StateDir, crashMarker),
+	}
+	for _, marker := range places {
+		info, err := os.Stat(marker)
+		if err == nil {
+			// Ein Merker aus der Zukunft (die Uhr sprang zurück) gilt nur bis
+			// 30 min voraus als jung – sonst schwiege die Meldung tagelang.
+			if age := now.Sub(info.ModTime()); age < crashQuiet && age > -crashQuiet {
+				fmt.Fprintf(stdout, "Absturz (%s) – schon vor %s gemeldet, keine weitere Meldung.\n", result, age.Round(time.Second))
+				return 0
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(stderr, "Hinweis: Merker %s nicht lesbar: %v\n", marker, err)
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(stderr, "Hinweis: Merker %s nicht lesbar: %v\n", marker, err)
+	}
+	// Erst den Ort des Merkers sichern, dann melden.
+	marker, undo, err := claimMarker(places)
+	if err != nil {
+		fmt.Fprintf(stderr, "Fehler: keine Meldung – der Merker %s lässt sich weder in %s noch in %s schreiben "+
+			"(ohne ihn käme bei jedem Neustart eine Meldung): %v\n",
+			crashMarker, filepath.Dir(places[0]), filepath.Dir(places[1]), err)
+		return 1
 	}
 
 	log := slog.New(slog.NewTextHandler(stderr, nil))
@@ -89,13 +107,46 @@ func RunReportFailure(configPath, lastGoodPath string, getenv func(string) strin
 			r = res[0]
 		}
 		fmt.Fprintf(stderr, "Fehler: Meldung nach dem Absturz nicht angenommen (HTTP %d %s)\n", r.HTTP, r.Err)
+		undo() // kein Merker: der nächste Absturz versucht es wieder
 		return 1
 	}
 	if err := touch(marker, now); err != nil {
+		// Eben noch schreibbar (claimMarker) – geschieht es doch, meldet der
+		// nächste Absturz erneut.
 		fmt.Fprintf(stderr, "Hinweis: Merker %s nicht geschrieben: %v\n", marker, err)
 	}
 	fmt.Fprintf(stdout, "Absturz (%s) an den Status-Empfänger gemeldet.\n", result)
 	return 0
+}
+
+// claimMarker wählt den ersten Ort, an dem sich der Merker schreiben lässt:
+// Ein vorhandener (alter) Merker wird zum Schreiben geöffnet, sonst wird er
+// mit einer Zeit weit in der Vergangenheit angelegt (er gilt so nicht als
+// jung). undo entfernt einen eben angelegten wieder (gescheiterte Meldung).
+func claimMarker(places []string) (marker string, undo func(), err error) {
+	var errs []error
+	for _, p := range places {
+		f, oerr := os.OpenFile(p, os.O_WRONLY, 0)
+		if oerr == nil {
+			if cerr := f.Close(); cerr != nil {
+				errs = append(errs, cerr)
+				continue
+			}
+			return p, func() {}, nil
+		}
+		if !errors.Is(oerr, fs.ErrNotExist) {
+			errs = append(errs, oerr)
+			continue
+		}
+		if cerr := touch(p, time.Unix(0, 0)); cerr != nil {
+			errs = append(errs, cerr)
+			_ = os.Remove(p) // falls halb angelegt; fehlt er, ist es gut so
+			continue
+		}
+		// Scheitert das Entfernen, bleibt ein alter Merker: Er hält nichts zurück.
+		return p, func() { _ = os.Remove(p) }, nil
+	}
+	return "", nil, errors.Join(errs...)
 }
 
 // touch legt den Merker an bzw. setzt seine Zeit auf now.

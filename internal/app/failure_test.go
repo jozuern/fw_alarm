@@ -136,3 +136,58 @@ func TestReportFailure(t *testing.T) {
 		t.Error("Merker trotz gescheiterter Meldung")
 	}
 }
+
+// Lässt sich der Merker neben dem Steuer-Socket nicht schreiben, liegt er im
+// Datenordner – sonst brächte unter Restart=always jeder Absturz eine
+// Meldung. Geht beides nicht, wird gar nicht gemeldet (Rückgabe 1).
+func TestReportFailureMarkerFallback(t *testing.T) {
+	const statusKey = "erfundenerStatusKey1"
+	var mu sync.Mutex
+	sent := 0
+	bark := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sent++
+		mu.Unlock()
+	}))
+	t.Cleanup(bark.Close)
+	count := func() int { mu.Lock(); defer mu.Unlock(); return sent }
+
+	b := newBench(t)
+	if err := os.MkdirAll(b.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(b.dir, "fehlt") // kein Ordner: dort lässt sich nichts anlegen
+	b.writeConfig(func(c *config.Config) {
+		c.BarkHost, c.BarkKeyStatus = bark.URL, statusKey
+		c.ControlSocket = filepath.Join(missing, "control.sock")
+	})
+	report := func() (int, string) {
+		var out, errOut bytes.Buffer
+		code := RunReportFailure(b.config, b.lastGood, func(string) string { return "exit-code" }, &out, &errOut)
+		return code, out.String() + errOut.String()
+	}
+	if code, out := report(); code != 0 || count() != 1 {
+		t.Fatalf("erster Absturz: %d %q, %d Anfragen", code, out, count())
+	}
+	if _, err := os.Stat(filepath.Join(b.state, "crash-reported")); err != nil {
+		t.Fatalf("Merker nicht im Datenordner: %v", err)
+	}
+	for i := range 3 {
+		if code, out := report(); code != 0 || count() != 1 {
+			t.Fatalf("Absturz %d danach: %d %q, %d Anfragen", i+2, code, out, count())
+		}
+	}
+
+	// Weder neben dem Socket noch im Datenordner schreibbar: keine Meldung.
+	b.writeConfig(func(c *config.Config) {
+		c.BarkHost, c.BarkKeyStatus = bark.URL, statusKey
+		c.ControlSocket = filepath.Join(missing, "control.sock")
+		c.StateDir = filepath.Join(missing, "state")
+	})
+	for range 2 {
+		code, out := report()
+		if code != 1 || count() != 1 || !strings.Contains(out, "crash-reported") {
+			t.Fatalf("ohne Merker: %d %q, %d Anfragen", code, out, count())
+		}
+	}
+}

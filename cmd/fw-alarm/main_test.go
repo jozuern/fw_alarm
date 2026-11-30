@@ -38,6 +38,21 @@ func TestRun(t *testing.T) {
 	if code, _, errOut := call("check-config", "-config", "gibt/es/nicht.toml"); code != 1 || !strings.HasPrefix(errOut, "Fehler: ") {
 		t.Errorf("check-config ohne Datei: %d %q", code, errOut)
 	}
+	// Die Befehle für den Datenordner und die Konfiguration kommen an (ohne
+	// Datei: Fehler, Rückgabe 1); --list gibt es nur bei check-state.
+	for _, args := range [][]string{
+		{"check-state", "--config", "gibt/es/nicht.toml"},
+		{"check-state", "--list", "--config", "gibt/es/nicht.toml"},
+		{"state-bump", "--config", "gibt/es/nicht.toml"},
+		{"edit-config", "--config", "gibt/es/nicht.toml"},
+	} {
+		if code, _, errOut := call(args...); code != 1 || !strings.HasPrefix(errOut, "Fehler: ") {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
+	if code, _, _ := call("state-bump", "--list"); code != 2 {
+		t.Errorf("state-bump --list: %d", code)
+	}
 	// hash-password nimmt --config an (wie jeder Befehl), braucht es aber nicht.
 	if code, _, errOut := call("hash-password", "--config", "egal.toml"); code != 1 || !strings.Contains(errOut, "\nFehler: ") {
 		t.Errorf("hash-password ohne Eingabe: %d %q", code, errOut)

@@ -142,7 +142,7 @@ func Serve(ctx context.Context, o ServeOptions) error {
 			}
 			return line, err
 		},
-		Health: func() control.Health { return health(c, prov) },
+		Health: func() control.Health { return health(c, prov, info) },
 		Flush: func(ctx context.Context) error {
 			if !ops.enter() {
 				return errStopping
@@ -180,12 +180,15 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	// der Start nicht mehr scheitern kann – sie werden sofort versucht, und
 	// erst Run wartet beim Beenden auf diesen Versuch. Vor dem Steuer-Zugang
 	// (reload) und dem Konfig-Prüfer.
+	//
+	// Zuerst ein Versand, der beim letzten Ende lief: Eintrag und Meldung –
+	// nie ein Nachsenden. Vor dem ersten Annehmen (kein eigener Versand
+	// läuft) und vor OnStart (die Meldung darf erst hinaus, wenn Eintrag und
+	// Vormerkung gesichert sind).
+	reportInterrupted(c, checker)
 	prov.OnChange(checker.OnConfig)
 	checker.OnStart(info)
 	checker.OnConfig(prov.OK())
-	// Ein Versand, der beim letzten Ende lief: Eintrag und Meldung – nie ein
-	// Nachsenden. Vor dem ersten Annehmen (kein eigener Versand läuft).
-	reportInterrupted(c, checker)
 	// Was die Server annehmen; Schließen schließt immer auch das Original.
 	var httpAccept, ctlAccept net.Listener = httpLn, ctlLn
 	if o.wrapListener != nil {
@@ -279,11 +282,12 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	}
 	wdCancel()
 	<-wdDone
-	// 1. Zu Ende laufen lassen, zusammen höchstens 40 s (drain): der
-	//    Prüf-Lauf (kein neuer, ein laufender bricht ab; Run schreibt danach
-	//    ein Lebenszeichen), HTTP (keine neuen Verbindungen; offene Anfragen,
-	//    auch ein laufender "Alarm an alle", laufen zu Ende), dann die Arbeit
-	//    nebenher (Core.Bg). Nach der Frist: HTTP hart zu, noch laufende
+	// 1. Zu Ende laufen lassen, zusammen höchstens 40 s (drain): HTTP nimmt
+	//    sofort keine neuen Verbindungen mehr an (offene Anfragen, auch ein
+	//    laufender "Alarm an alle", laufen zu Ende), daneben der Prüf-Lauf
+	//    (kein neuer, ein laufender bricht ab; Run schreibt danach ein
+	//    Lebenszeichen), dann die Arbeit nebenher (Core.Bg). Nach der
+	//    Frist: HTTP hart zu, noch laufende
 	//    Handler höchstens 2 s – was sie danach schreiben, lehnt die
 	//    geschlossene Ablage ab.
 	watchCancel()
@@ -439,8 +443,11 @@ func waitForStop(ctx context.Context, stop <-chan struct{}, srvDone, ctlDone <-c
 	return false, false, nil
 }
 
-// health ist die Antwort auf fw-alarm health.
-func health(c *core.Core, prov *config.Provider) control.Health {
+// health ist die Antwort auf fw-alarm health (info: wie der Start verlief).
+// Alles aus dem Speicher, gemessen beim Aufruf – auch die Probe-Sperre
+// (Config.SendGuard(jetzt)), nie aus den Hinweisen beim Laden der Datei:
+// Die nennten eine Sperre, die schon geendet hat.
+func health(c *core.Core, prov *config.Provider, info store.StartInfo) control.Health {
 	saved := c.Store.SaveHealth()
 	state := "normal"
 	if c.Store.Emergency() {
@@ -451,8 +458,100 @@ func health(c *core.Core, prov *config.Provider) control.Health {
 		State:    state,
 		SaveOK:   saved.Durable && saved.Volatile && saved.Sessions && saved.History && saved.Rescue,
 		ConfigOK: prov.OK(),
-		Hints:    prov.Hints(),
+		Alarm:    alarmTargets(c),
+		Hints:    append(healthHints(c, info, saved), prov.Hints()...),
 	}
+}
+
+// guardMark steht hinter einem Empfänger, den die Probe-Sperre gerade
+// zurückhielte (ASCII wie die Texte an Bark).
+const guardMark = " (Probe-Sperre: wuerde NICHT gesendet)"
+
+// alarmTargets: an wen ein Alarm vom Dashboard JETZT ginge – aus
+// dashapi.RecipientsNow, derselben Rechnung wie beim Versand –, und ob die
+// Probe-Sperre ihn zurückhielte (dieselbe Regel wie bark.PostMany: nur die
+// Keys aus send_guard_keys gehen hinaus). Keys nur maskiert.
+func alarmTargets(c *core.Core) *control.AlarmTargets {
+	r := dashapi.RecipientsNow(c)
+	cfg := c.Cfg()
+	keys, until, locked := cfg.SendGuard(c.Clock.Now())
+	allowed := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		allowed[k] = true
+	}
+	a := &control.AlarmTargets{Mode: "live", Source: r.Source, Guard: "aus"}
+	if r.Demo {
+		a.Mode = "demo"
+	}
+	if locked {
+		a.Guard = fmt.Sprintf("aktiv bis %s (%d Keys)", until.In(cfg.Location()).Format("15:04"), len(keys))
+	}
+	for _, t := range r.Targets {
+		name := strings.TrimSpace(t.Label)
+		if name == "" {
+			name = "(ohne Namen)"
+		}
+		line := name + " " + model.MaskKey(t.Key)
+		if locked && !allowed[t.Key] {
+			line += guardMark
+		}
+		a.Targets = append(a.Targets, line)
+	}
+	return a
+}
+
+// healthHints: was health über diesen Start und den Betrieb sagt, ohne dass
+// der Server deshalb ungesund wäre (die Hinweise zur Konfiguration selbst
+// kommen vom Provider).
+func healthHints(c *core.Core, info store.StartInfo, saved store.SaveHealth) []string {
+	var hints []string
+	cfg := c.Cfg()
+	if info.Rewound {
+		switch info.RewindSource {
+		case model.RewindRestore:
+			hints = append(hints, "Gestartet nach fw-alarm state-bump (zurückgespielte Sicherung) – Nummern um 1000 angehoben, die letzte Änderung vor der Sicherung kann fehlen")
+		case model.RewindImport:
+			hints = append(hints, "Gestartet nach einer erneuten Übernahme der PHP-Daten – Nummern um 1000 angehoben")
+		default:
+			hints = append(hints, "Gestartet auf der Vorfassung (state.prev.json) – state.json fehlte oder war nicht lesbar; Nummern um 1000 angehoben, die letzte Änderung kann fehlen (Empfänger, Stumm/Laut prüfen)")
+		}
+	}
+	if net, list := len(dashapi.ConfigRecipients(cfg).Targets), listLength(c); net < list {
+		hints = append(hints, fmt.Sprintf("Not-Liste der Konfiguration (bark_keys_alarm) hat %d gültige Keys, die Empfängerliste %d – "+
+			"wäre die Liste samt Not-Kopie nicht lesbar, erreichte ein Alarm nicht alle", net, list))
+	}
+	if cfg.CheckIntervalSeconds <= 0 {
+		hints = append(hints, fmt.Sprintf("check_interval_seconds = %d – keine selbsttätigen Prüf-Läufe: "+
+			"der Server meldet weder eine stumme Box noch andere Störungen", cfg.CheckIntervalSeconds))
+	}
+	if info.LockUnavailable {
+		hints = append(hints, "server.lock ließ sich beim Start nicht anlegen – ein zweites fw-alarm auf diesem Datenordner würde nicht abgewiesen (Rechte von "+cfg.StateDir+" prüfen)")
+	}
+	if !saved.Rescue {
+		hints = append(hints, "Not-Kopie (recipients.rescue.json) ließ sich zuletzt nicht schreiben – im Notbetrieb gälte ein älterer Stand der Empfänger")
+	}
+	if info.HistoryUnreadable {
+		hints = append(hints, "Verlauf (history.jsonl) war beim Start nicht lesbar – ältere Einträge fehlen in der Oberfläche")
+	}
+	return hints
+}
+
+// listLength: so viele Empfänger alarmierte die volle Liste (ohne
+// Demo-Modus), bereinigt wie beim Versand – im Notbetrieb die Not-Kopie.
+func listLength(c *core.Core) int {
+	now, cfg := c.Clock.Now(), c.Cfg()
+	if c.Store.Emergency() {
+		r, ok := c.Store.Rescue()
+		if !ok {
+			return 0
+		}
+		r.DemoKeyID = 0
+		targets, _, _ := r.Targets(now, cfg.MuteMaxSeconds)
+		return len(targets)
+	}
+	st := *c.Store.State() // flache Kopie: nur gelesen
+	st.Demo.Enabled = false
+	return len(st.Effective(now, st.MuteMax(cfg.MuteMaxSeconds)))
 }
 
 // listen öffnet die Adresse aus listen: "unix:<Pfad>" (Rechte 0600, ein

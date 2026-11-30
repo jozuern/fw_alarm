@@ -37,9 +37,18 @@ Befehle:
                   je 30 min)
   version         Stand des Programms ausgeben
   check-config    Konfiguration prüfen (Fehler: Rückgabe 1)
+  edit-config     Konfiguration sicher ändern: Kopie im Editor ($VISUAL,
+                  $EDITOR, sonst nano), Prüfung, Ersetzen in einem Schritt
+                  (Besitzer und Rechte bleiben), reload beim laufenden Server
+  check-state     Zustand im Datenordner lesbar? (nur state.json zählt;
+                  --list: die Empfänger mit maskiertem Key)
+  state-bump      nach dem Zurückspielen einer Sicherung, bei gestopptem
+                  Server: Nummern um 1000 anheben, offenen Befehl abbrechen
   hash-password   Passwort-Hash für dashboard_password_hash erzeugen
 
 --config: Pfad der Konfiguration (Standard ` + defaultConfigPath + `)
+--list: nur check-state – je Empfänger eine Zeile (id, Name, Key maskiert,
+  laut/stumm/dauerhaft), nie ein Key oder Token
 --last-good: Kopie der letzten gültigen Konfiguration (nur serve, health,
   check, flush, reload, stop, report-failure) – gilt, wenn config.toml nicht
   ladbar ist.
@@ -78,6 +87,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if serverCommands[cmd] {
 		lastGood = flags.String("last-good", app.DefaultLastGoodPath(), "Kopie der letzten gültigen Konfiguration")
 	}
+	list := new(bool)
+	if cmd == "check-state" {
+		list = flags.Bool("list", false, "die Empfänger auflisten (Key maskiert)")
+	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -95,6 +108,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "check-config":
 		return app.RunCheckConfig(*configPath, time.Now(), stdout, stderr)
+	case "edit-config":
+		return app.RunEditConfig(*configPath, os.Getenv, stdin, stdout, stderr)
+	case "check-state":
+		return app.RunCheckState(*configPath, *list, stdout, stderr)
+	case "state-bump":
+		return app.RunStateBump(*configPath, stdout, stderr)
 	case "hash-password":
 		return app.RunHashPassword(stdin, stdout, stderr)
 	case "serve":

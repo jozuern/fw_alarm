@@ -44,13 +44,13 @@ type drainParts struct {
 	bg       *bg.Group
 }
 
-// drain lässt beim Beenden zu Ende laufen, was läuft – in dieser
-// Reihenfolge, zusammen höchstens stopLimit (auf p.clk): der Prüf-Lauf, dann
-// HTTP (keine neuen Verbindungen, offene Anfragen laufen zu Ende), dann die
-// Arbeit nebenher (Core.Bg – auch die, die eine Anfrage eben noch
-// angestoßen hat). Ist die Frist um, wird HTTP hart geschlossen und ein noch
-// laufender Handler höchstens lateLimit abgewartet. true = alles rechtzeitig
-// fertig.
+// drain lässt beim Beenden zu Ende laufen, was läuft – zusammen höchstens
+// stopLimit (auf p.clk): HTTP nimmt sofort keine neuen Verbindungen mehr an
+// (srv.Shutdown beginnt gleich, offene Anfragen laufen zu Ende), daneben
+// endet der Prüf-Lauf; dann die laufenden Handler und die Arbeit nebenher
+// (Core.Bg – auch die, die eine Anfrage eben noch angestoßen hat). Ist die
+// Frist um, wird HTTP hart geschlossen und ein noch laufender Handler
+// höchstens lateLimit abgewartet. true = alles rechtzeitig fertig.
 func drain(p drainParts) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -63,15 +63,19 @@ func drain(p drainParts) bool {
 		}
 	}()
 
+	// Zuerst: keine neuen Verbindungen – nicht erst, wenn der Prüf-Lauf fort
+	// ist (er kann bis zur Frist brauchen).
+	shut := make(chan error, 1)
+	go func() { shut <- p.srv.Shutdown(ctx) }()
 	ok := waitIdle(ctx, func() <-chan struct{} { return p.watch })
 	if !ok {
 		p.log.Warn("Prüf-Lauf nach der Frist nicht beendet", "frist", stopLimit)
 	}
-	if ok {
-		if err := p.srv.Shutdown(ctx); err != nil {
-			ok = false
+	if err := <-shut; err != nil { // endet spätestens mit ctx (Frist)
+		if ok {
 			p.log.Warn("offene Anfragen nach der Frist abgebrochen", "frist", stopLimit, "err", err)
 		}
+		ok = false
 	}
 	if ok && !waitIdle(ctx, p.handlers.idle) {
 		ok = false

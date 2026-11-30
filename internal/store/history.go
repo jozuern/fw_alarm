@@ -98,7 +98,7 @@ type history struct {
 // nicht lesbar (etwa ein Ordner an ihrer Stelle), ist sie im Speicher leer
 // und SaveHealth().History false – history.jsonl wird dann vor dem
 // nächsten Anhängen neu gelesen.
-func (s *Store) openHistory() {
+func (s *Store) openHistory() (readable bool) {
 	cur, errCur := s.readHistory(fileHistory)
 	old, errOld := s.readHistory(fileHistory1)
 	if errCur != nil {
@@ -111,6 +111,7 @@ func (s *Store) openHistory() {
 		s.logTrimmed()
 	}
 	s.saved.history.Store(errCur == nil && errOld == nil)
+	return errCur == nil && errOld == nil
 }
 
 // load setzt den Verlauf im Speicher beim Start; true = gekürzt.
@@ -292,7 +293,7 @@ func (s *Store) ensureUIDs(file string, box []model.Entry) int {
 // gelesen) und die des Zustands, wenn er so auf der Platte liegt (ein
 // gescheitertes Sichern beim Start: erst mit dem nächsten gelungenen).
 // Läuft vor den Schreibern.
-func (s *Store) startCheck() {
+func (s *Store) startCheck() (rewound model.RewindSource) {
 	s.fixRuntimeUIDs() // runtime.json kann Einträge ohne uid tragen
 	var cands []queued
 	if s.saved.durable.Load() {
@@ -304,7 +305,7 @@ func (s *Store) startCheck() {
 		cands = append(cands, queued{e: e, uid: e.Str("uid"), kind: kindRuntime, start: true})
 	}
 	if len(cands) == 0 {
-		return
+		return ""
 	}
 	want := make(map[string]bool, len(cands))
 	for _, c := range cands {
@@ -318,6 +319,17 @@ func (s *Store) startCheck() {
 	// Was schon dastand, fällt aus der outbox der flüchtigen Daten – im
 	// Speicher; gesichert wird mit dem nächsten Durchgang.
 	s.pruneRuntime(false)
+	// Ein state_rewound in der outbox von state.json, das noch nicht im
+	// Verlauf steht und nicht aus einem Rückfall dieses Starts stammt: ein
+	// Rücksprung, den ein anderes Programm vor diesem Start schrieb.
+	for _, c := range cands {
+		if c.kind == kindState && !found[c.uid] && c.e.Str("event") == model.EvStateRewound {
+			if src := model.RewindSource(c.e.Str("source")); src != model.RewindPrev && src != "" {
+				rewound = src
+			}
+		}
+	}
+	return rewound
 }
 
 // lines: die Zeilen im Speicher (Slice-Köpfe; die Zeilen selbst ändern

@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,18 +35,31 @@ type Hooks struct {
 }
 
 // Health ist der Zustand für fw-alarm health. State: normal | emergency
-// (ein Start aus der Vorfassung ist ein Hinweis, kein Zustand).
+// (ein Start aus der Vorfassung ist ein Hinweis, kein Zustand). Alarm: wen
+// ein Alarm jetzt erreichte (nil = keine Angabe).
 type Health struct {
 	Version, State   string
 	SaveOK, ConfigOK bool
+	Alarm            *AlarmTargets
 	Hints            []string
+}
+
+// AlarmTargets: an wen ein Alarm vom Dashboard JETZT ginge und ob die
+// Probe-Sperre gilt. Nie ein voller Key.
+type AlarmTargets struct {
+	Mode    string   // live | demo
+	Source  string   // list | rescue | config (Liste, Not-Kopie, Not-Liste der Konfiguration)
+	Targets []string // je Empfänger "<Name> <Key maskiert>", dahinter ggf. der Vermerk der Probe-Sperre
+	Guard   string   // "aus" | "aktiv bis <HH:MM> (<n> Keys)"
 }
 
 // OK: Gilt der Server als gesund (Rückgabe 0 von fw-alarm health)?
 func (h Health) OK() bool { return h.State == "normal" && h.SaveOK && h.ConfigOK }
 
 // Text sind die Zeilen von fw-alarm health: running=1, version=…, state=…,
-// save_ok=0|1, config_ok=0|1, je Hinweis eine Zeile hint=…. Ein
+// save_ok=0|1, config_ok=0|1, mit Alarm alarm_mode=…, alarm_source=…,
+// alarm_targets=<n>, je Empfänger alarm_target=…, send_guard=…, dann je
+// Hinweis eine Zeile hint=…. Ein
 // Zeilenumbruch in einem Wert wird zum Leerzeichen – jede Angabe bleibt
 // eine Zeile.
 func (h Health) Text() string {
@@ -56,6 +70,15 @@ func (h Health) Text() string {
 	line("state", h.State)
 	line("save_ok", bit(h.SaveOK))
 	line("config_ok", bit(h.ConfigOK))
+	if a := h.Alarm; a != nil {
+		line("alarm_mode", a.Mode)
+		line("alarm_source", a.Source)
+		line("alarm_targets", strconv.Itoa(len(a.Targets)))
+		for _, t := range a.Targets {
+			line("alarm_target", t)
+		}
+		line("send_guard", a.Guard)
+	}
 	for _, hint := range h.Hints {
 		line("hint", hint)
 	}

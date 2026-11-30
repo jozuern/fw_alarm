@@ -213,16 +213,16 @@
   function watchdogState(info, serverTime) {
     if (!info) return null;
     if (!info.configured) {
-      return { warn: true, text: 'nicht konfiguriert (bark_key_status in config.php setzen)' };
+      return { warn: true, text: 'nicht konfiguriert (bark_key_status in der Konfiguration des Servers setzen)' };
     }
     if (!info.last_run) {
-      return { warn: true, text: 'noch nie gelaufen – Wächter-Timer auf dem Server eingerichtet?' };
+      return { warn: true, text: 'noch nie gelaufen – läuft der Wächter auf dem Server?' };
     }
     const age = Math.max(0, serverTime - info.last_run);
-    // Der Wächter-Timer läuft alle 15 min - erst warnen, wenn mehr als zwei
+    // Der Wächter läuft alle 15 min - erst warnen, wenn mehr als zwei
     // Läufe ausgefallen sind (35 min).
     if (age > 2100) {
-      return { warn: true, text: `seit ${fmtUptime(age)} nicht gelaufen – Wächter-Timer prüfen!` };
+      return { warn: true, text: `seit ${fmtUptime(age)} nicht gelaufen – Wächter auf dem Server prüfen!` };
     }
     // Läuft, aber sein letzter Bark-Versand ist gescheitert (und seitdem kam
     // kein erfolgreicher): Dann würde er eine Offline-Box gar nicht melden.
@@ -387,16 +387,16 @@
         return fmtHeap(s.free_heap) + (isNaN(maxAlloc) ? '' : ` · größter Block ${Math.round(maxAlloc / 1024)} kB`);
       },
       cls: (s) => (lowMemory(s) ? 'warn' : '') },
-    // Server-seitig, nicht Box-seitig: Der Wächter (Timer) muss auch dann
+    // Server-seitig, nicht Box-seitig: Der Wächter muss auch dann
     // laufen, wenn die Box offline ist - deshalb live.
     { id: 'watchdog', group: 'Wartung', label: 'Offline-Wächter (Server)', live: true,
-      tip: 'Der Wächter-Timer auf dem Server prüft alle 15 Minuten, ob die Box sich noch meldet, und schickt sonst eine Bark-Warnung. Hier steht, ob dieser Timer selbst noch läuft – der Wächter darf nicht unbemerkt ausfallen. Welche Meldungen er schickt, stellt der Admin unter „Einstellungen → Meldungen“ ein.',
+      tip: 'Der Wächter auf dem Server prüft alle 15 Minuten, ob die Box sich noch meldet, und schickt sonst eine Bark-Warnung. Hier steht, ob er selbst noch läuft – der Wächter darf nicht unbemerkt ausfallen. Welche Meldungen er schickt, stellt der Admin unter „Einstellungen → Meldungen“ ein.',
       value: (s, ctx) => (ctx.watchdog ? ctx.watchdog.text : 'n/a'),
       cls: (s, ctx) => (ctx.watchdog && ctx.watchdog.warn ? 'warn' : '') },
     // Der Gegenpart von außen: das NAS prüft alle 5 min, ob der Server
     // erreichbar ist. Bewertet in outsideState(), hängt an ctx.watchdog.
     { id: 'outside', group: 'Wartung', label: 'Außen-Wächter (NAS)', live: true,
-      tip: 'Das NAS zu Hause ruft den Server alle 5 Minuten von außen auf und meldet per Bark, wenn er nicht erreichbar ist (Server gestoppt, Tunnel oder Internet gestört, Zertifikat) oder wenn der Wächter-Timer dort nicht mehr läuft. Der Server selbst kann seinen eigenen Ausfall nicht melden. Hier steht, wann sich das NAS zuletzt gemeldet hat.',
+      tip: 'Das NAS zu Hause ruft den Server alle 5 Minuten von außen auf und meldet per Bark, wenn er nicht erreichbar ist (Server gestoppt, Tunnel oder Internet gestört, Zertifikat) oder wenn der Wächter dort nicht mehr läuft. Der Server selbst kann seinen eigenen Ausfall nicht melden. Hier steht, wann sich das NAS zuletzt gemeldet hat.',
       value: (s, ctx) => (ctx.watchdog && ctx.watchdog.outside ? ctx.watchdog.outside.text : 'nicht eingerichtet'),
       cls: (s, ctx) => (ctx.watchdog && ctx.watchdog.outside && ctx.watchdog.outside.warn ? 'warn' : '') }
   ];
@@ -712,7 +712,9 @@
     manual: 'manueller Alarm (Dashboard)',
     manual_demo: 'Demo-Alarm (Dashboard)',
     manual_open: 'manueller Alarm – Ergebnis offen',
-    manual_demo_open: 'Demo-Alarm (Dashboard) – Ergebnis offen'
+    manual_demo_open: 'Demo-Alarm (Dashboard) – Ergebnis offen',
+    manual_interrupted: 'manueller Alarm – unterbrochen (Neustart des Servers), Ergebnis unbekannt',
+    manual_demo_interrupted: 'Demo-Alarm (Dashboard) – unterbrochen (Neustart des Servers), Ergebnis unbekannt'
   };
 
   // Jüngsten Alarm aus den Verlaufs-Einträgen (neueste zuerst) ableiten.
@@ -726,17 +728,27 @@
     // Demo-Versand: Neuere Server markieren ihn im Verlauf (demo); bei
     // Alt-Einträgen ohne das Feld bleibt nur der Anzeigetext als Erkennung.
     const isDemo = (e) => (typeof e.demo === 'boolean' ? e.demo : /^DEMO-MODUS/.test(e.message || ''));
-    let cleared = null;        // jüngste Entwarnung nach dem Alarm: { at, ok, demo }
+    let cleared = null;        // jüngste Entwarnung nach dem Alarm: { at, ok, demo, unknown }
     let clearResent = null;    // Ergebnis der jüngsten Entwarnungs-Nachsendung
     let resent = null;         // Ergebnis der jüngsten Alarm-Nachsendung
+    // Versände, die beim Neustart des Servers liefen (send_interrupted, nur
+    // der Go-Server): "<kind>:<started_at>" - started_at ist die Zeit ihres
+    // "gestartet"-Eintrags, der älter ist und also später kommt.
+    const interrupted = new Set();
+    const wasInterrupted = (kind, e) => interrupted.has(`${kind}:${e.at}`);
     const finish = (info, alarmIsDemo) => {
       if (cleared && (alarmIsDemo || !cleared.demo)) {
         info.clearedAt = cleared.at;
         info.clearedOk = cleared.ok || clearResent === true;
+        if (cleared.unknown && !info.clearedOk) info.clearedUnknown = true;
       }
       return info;
     };
     for (const e of entries || []) {
+      if (e.event === 'send_interrupted') {
+        interrupted.add(`${e.kind}:${e.started_at}`);
+        continue;
+      }
       if (e.resend) {
         if (e.event === 'nas_alarm' && resent === null) resent = !!e.ok;
         if (e.event === 'false_alarm' && clearResent === null && !cleared) clearResent = !!e.ok;
@@ -744,6 +756,9 @@
       }
       if (e.event === 'false_alarm') {
         if (!cleared) cleared = { at: e.at, ok: !!e.ok, demo: isDemo(e) };
+      } else if (e.event === 'false_alarm_started' && wasInterrupted('false_alarm', e)) {
+        // Unterbrochene Entwarnung: Ergebnis unbekannt, nie "gesendet".
+        if (!cleared) cleared = { at: e.at, ok: false, demo: e.demo === true, unknown: true };
       } else if (e.event === 'relay_alarm') {
         const demo = e.source === 'remote';
         return finish({ kind: demo ? 'demo_box' : 'relay', at: e.at }, demo);
@@ -753,6 +768,9 @@
       } else if (e.event === 'nas_alarm_started') {
         // Ohne demo-Feld (Alt-Eintrag) unbekannt - wie bisher als echter Alarm.
         const demo = e.demo === true;
+        if (wasInterrupted('nas_alarm', e)) {
+          return finish({ kind: demo ? 'manual_demo_interrupted' : 'manual_interrupted', at: e.at }, demo);
+        }
         return finish({ kind: demo ? 'manual_demo_open' : 'manual_open', at: e.at }, demo);
       }
     }
@@ -779,9 +797,9 @@
       text += alarmInfo.resent ? ' – nicht alle erreicht, Nachsendung zugestellt' : ' – nicht alle erreicht';
     }
     if (alarmInfo.clearedAt) {
-      text += alarmInfo.clearedOk
-        ? `. Entwarnung um ${fmtClock(alarmInfo.clearedAt)} Uhr gesendet`
-        : `. Entwarnung um ${fmtClock(alarmInfo.clearedAt)} Uhr – NICHT alle erreicht`;
+      if (alarmInfo.clearedOk) text += `. Entwarnung um ${fmtClock(alarmInfo.clearedAt)} Uhr gesendet`;
+      else if (alarmInfo.clearedUnknown) text += `. Entwarnung um ${fmtClock(alarmInfo.clearedAt)} Uhr – unterbrochen, Ergebnis unbekannt`;
+      else text += `. Entwarnung um ${fmtClock(alarmInfo.clearedAt)} Uhr – NICHT alle erreicht`;
     }
     // Gelb erst, wenn die Entwarnung wirklich alle erreicht hat.
     return { text, tone: recent ? (alarmInfo.clearedAt && alarmInfo.clearedOk ? 'warn' : 'crit') : '' };
@@ -950,6 +968,11 @@
         return mk(`REAL ALARM direkt vom Server: ${entry.message || ''}${who}`, 'alarm', 'alarm');
       case 'false_alarm':
         return mk(`ENTWARNUNG (Fehlalarm) gesendet: ${entry.message || ''}${who}`, 'warn', 'clear');
+      case 'state_rewound':
+        // Nur der Go-Server: Er startete nicht auf seinem zuletzt selbst
+        // geschriebenen Stand (Vorfassung, zurückgespielte Sicherung,
+        // erneute Übernahme) - Nummern sprangen um 1000.
+        return mk('Server: Stand zurückgesetzt – die letzte Änderung kann fehlen', 'warn', 'box');
       case 'send_interrupted':
         // Ein Versand lief, als der Server neu startete (kind: nas_alarm |
         // false_alarm) - der Server sendet nicht von selbst nach.
