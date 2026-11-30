@@ -15,3 +15,5 @@ tests/backend/alarm-send.test.mjs
 tests/backend/go-guard.test.mjs
 tests/backend/alive.test.mjs
 tests/backend/dashboard-access.test.mjs
+tests/backend/watchdog.test.mjs
+tests/backend/go-watch.test.mjs

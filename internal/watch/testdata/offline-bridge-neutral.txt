@@ -1,0 +1,1 @@
+Kein Status vom ESP32 seit 12 min. Strom/WLAN/Box pruefen! Der Relaisalarm wuerde gerade NICHT ausgeloest. (Manueller REAL ALARM ueber das Dashboard geht weiterhin.) Die Box meldet sich noch ueber das NAS zu Hause - ist nur dieser Weg gestoert, alarmiert sie trotzdem direkt ueber Bark.

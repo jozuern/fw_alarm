@@ -213,9 +213,10 @@ func TestServeStartAndStop(t *testing.T) {
 		if code != 0 || out != want || errOut != "" {
 			t.Errorf("health: %d\n%s%s", code, out, errOut)
 		}
-		// Ein voller Lauf ohne die Abschnitte der Aufgaben 22/23: nur die
-		// Aufräumarbeiten, die nichts zu sagen haben – eine leere Zeile.
-		if code, out, errOut := b.run("check"); code != 0 || out != "" || errOut != "" {
+		// Ein voller Lauf ohne Status-Key: Die Abschnitte prüfen nichts, nur
+		// die Aufräumarbeiten laufen (wie PHP: DISABLED).
+		wantCheck := "DISABLED (bark_key_status fehlt in config.toml; Stumm-Ablauf lief trotzdem)\n"
+		if code, out, errOut := b.run("check"); code != 0 || out != wantCheck || errOut != "" {
 			t.Errorf("check: %d %q %q", code, out, errOut)
 		}
 		if !strings.Contains(logs.String(), "msg=Prüf-Lauf") {

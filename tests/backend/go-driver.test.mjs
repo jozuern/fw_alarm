@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  BACKEND_KIND, COMMAND_FIELDS, MARK_KINDS, RECIPIENT_FIELDS, now, request, session, sha256, startBackend,
+  BACKEND_KIND, COMMAND_FIELDS, MARK_KINDS, RECIPIENT_FIELDS, box, now, request, session, sha256, startBackend,
 } from './harness.mjs';
 
 const near = (actual, expected, slack = 5) => Math.abs(actual - expected) <= slack;
@@ -588,6 +588,27 @@ describe('Treiber für den Go-Server', { skip: BACKEND_KIND !== 'go' && 'nur Go'
       await assert.rejects(backend.state.ageDevice('bastel-1', 10), /nie gemeldet/);
     });
 
+    it('ageBoxStatus, ageWatcher, setWatcher: Der Server lief die ganze Zeit (silence_from rückt mit zurück, nie vor)', async () => {
+      // Nach reset() fehlte das Lebenszeichen: silence_from = Start des Servers.
+      const started = backend.files.read('runtime.json').silence_from;
+      assert.ok(near(started, now()), `silence_from nach reset ${started}`);
+      await box(backend).status();
+      await backend.state.ageBoxStatus(700);
+      let rt = backend.files.read('runtime.json');
+      assert.ok(near(rt.silence_from, now() - 700), 'nicht später als der Status der Box');
+      await backend.state.setWatcher({ seenAgo: 3700 });
+      assert.ok(near(backend.files.read('runtime.json').silence_from, now() - 3700));
+      await backend.state.ageWatcher(5000);
+      rt = backend.files.read('runtime.json');
+      assert.ok(near(rt.silence_from, now() - 5000));
+      // Ein jüngerer Zeitpunkt schiebt silence_from nicht vor.
+      await backend.state.ageBoxStatus(10);
+      assert.ok(near(backend.files.read('runtime.json').silence_from, now() - 5000));
+      // Wirkung: Die Box gilt nach ageBoxStatus wirklich als so lange still.
+      await backend.state.ageBoxStatus(700);
+      assert.ok((await backend.runWatchdog()).split(' | ').includes('NOTIFIED_OFFLINE'));
+    });
+
     it('Außen-Wächter, Sperrfrist und Bremse: herstellen, verschieben, lesen', async () => {
       assert.equal(await backend.state.watcher(), null);
       await assert.rejects(backend.state.ageWatcher(10), /nie gemeldet/);
@@ -698,6 +719,13 @@ describe('Treiber für den Go-Server', { skip: BACKEND_KIND !== 'go' && 'nur Go'
       // früherer Nutzung, der Server ginge in den Notbetrieb statt neu anzufangen.
       backend.files.remove('runtime.json');
       await assert.rejects(backend.startServer(), /nicht gesund.*start=neu auf einem nicht leeren Datenordner/s);
+    });
+
+    it('nur state.json verloren, Spuren da (runtime.json): Notbetrieb statt Neuanfang - state=emergency', async () => {
+      await backend.stopServer();
+      backend.files.remove('state.json');
+      assert.equal(backend.files.exists('runtime.json'), true, 'das Lebenszeichen beim Beenden');
+      await assert.rejects(backend.startServer(), /nicht gesund.*state=emergency/s);
     });
   });
 

@@ -1,0 +1,1 @@
+Kein Status vom ESP32 seit 12 min. Strom/WLAN/Box pruefen! Der Relaisalarm wuerde gerade NICHT ausgeloest. (Manueller REAL ALARM ueber das Dashboard geht weiterhin.)

@@ -39,6 +39,11 @@ type Section func(ctx context.Context, w *Watcher, now time.Time) (token string)
 // wird beendet (fw-alarm check bekommt dann einen Fehler statt einer Zeile).
 var ErrStopped = errors.New("der Server wird gerade beendet – kein Prüf-Lauf mehr")
 
+// ErrAborted: Der volle Lauf brach ab, weil der Server beendet wird – seine
+// Zeile wäre unvollständig; last_run_at und last_run_line bleiben, wie sie
+// waren.
+var ErrAborted = errors.New("der Prüf-Lauf brach ab – der Server wird gerade beendet")
+
 // Watcher ist der Prüf-Lauf eines Servers.
 type Watcher struct {
 	c         *core.Core
@@ -62,8 +67,9 @@ type Watcher struct {
 // flight ist ein laufender voller Lauf; wer ihn anfordert, während er läuft,
 // wartet auf ihn und bekommt seine Zeile.
 type flight struct {
-	done chan struct{} // geschlossen, sobald line feststeht
+	done chan struct{} // geschlossen, sobald line und err feststehen
 	line string
+	err  error // ErrAborted: Der Lauf brach beim Beenden des Servers ab
 }
 
 // New baut den Prüf-Lauf für c; startedAt ist der Start des Servers (für die
@@ -105,7 +111,8 @@ func (w *Watcher) RunFull(ctx context.Context) string {
 }
 
 // Full ist RunFull mit dem Grund, warum es keine Zeile gibt: ErrStopped
-// (der Server wird beendet) oder der Fehler von ctx.
+// (der Server wird beendet), ErrAborted (der Lauf brach dabei ab) oder der
+// Fehler von ctx.
 func (w *Watcher) Full(ctx context.Context) (string, error) {
 	w.mu.Lock()
 	if w.life.Err() != nil {
@@ -124,6 +131,9 @@ func (w *Watcher) Full(ctx context.Context) (string, error) {
 	w.mu.Unlock()
 	select {
 	case <-f.done:
+		if f.err != nil {
+			return "", f.err
+		}
 		return f.line, nil
 	case <-ctx.Done():
 		return "", ctx.Err()
@@ -146,7 +156,7 @@ func (w *Watcher) fly(f *flight) {
 	}()
 	w.runMu.Lock()
 	defer w.runMu.Unlock()
-	f.line = w.runSections(w.life, w.fullSections(), true)
+	f.line, f.err = w.runSections(w.life, w.fullSections(), true)
 }
 
 // RunMinute führt die Abschnitte des Minutentakts aus. Läuft gerade ein
@@ -163,7 +173,7 @@ func (w *Watcher) RunMinute(ctx context.Context) {
 	if len(sections) == 0 {
 		return
 	}
-	w.runSections(ctx, sections, false)
+	_, _ = w.runSections(ctx, sections, false) // die Zeile des Minutentakts geht nirgendwohin
 }
 
 // fullSections: die angehängten Abschnitte, danach die Aufräumarbeiten.
@@ -180,16 +190,28 @@ const panicToken = "ABSCHNITT_FEHLER (siehe Journal)"
 
 // runSections führt die Abschnitte nacheinander aus und liefert die Zeile.
 // full: ein voller Lauf – er hält last_run_at und seine Zeile fest und
-// schreibt sie ins Journal.
-func (w *Watcher) runSections(ctx context.Context, sections []Section, full bool) string {
+// schreibt sie ins Journal. Endet ctx (der Server wird beendet), beginnt
+// kein Abschnitt mehr; ein so abgebrochener voller Lauf hält nichts fest
+// (seine Zeile bürgte sonst für Abschnitte, die nicht liefen) und liefert
+// ErrAborted.
+func (w *Watcher) runSections(ctx context.Context, sections []Section, full bool) (string, error) {
 	now := w.c.Clock.Now()
 	var tokens []string
 	for i, s := range sections {
+		if ctx.Err() != nil {
+			break
+		}
 		if tok := w.section(ctx, i, s, now); tok != "" {
 			tokens = append(tokens, tok)
 		}
 	}
 	line := strings.Join(tokens, " | ")
+	if ctx.Err() != nil {
+		if full {
+			w.c.Log.Info("Prüf-Lauf abgebrochen – der Server wird beendet", "zeile", line)
+		}
+		return "", ErrAborted
+	}
 	if full {
 		at := now.Unix()
 		w.c.Store.UpdateRuntime(func(d *model.Runtime) {
@@ -198,7 +220,7 @@ func (w *Watcher) runSections(ctx context.Context, sections []Section, full bool
 		})
 		w.c.Log.Info("Prüf-Lauf", "zeile", line)
 	}
-	return line
+	return line, nil
 }
 
 // section führt einen Abschnitt aus; ein Laufzeitfehler darin beendet nur
@@ -225,11 +247,15 @@ func (w *Watcher) logPanic(where string, r any) {
 
 // --- Aufräumarbeiten jedes vollen Laufs ------------------------------------
 
-// expireMutes: überfällige Stummschaltungen zurück auf laut, mit der Frist
-// einer festen Änderung neben einer Anfrage (5 s). Den Fehler schreibt
-// mutes.Expire selbst ins Journal (höchstens einmal je Minute).
-func expireMutes(_ context.Context, w *Watcher, _ time.Time) string {
-	ctx, cancel := web.Budget(web.BudgetUI)
+// housekeepingBudget: Frist einer festen Änderung neben einer Anfrage (Plan:
+// 5 s) – abgeleitet vom Kontext des Laufs, damit das Beenden des Servers sie
+// nicht abwarten muss.
+const housekeepingBudget = 5 * time.Second
+
+// expireMutes: überfällige Stummschaltungen zurück auf laut. Den Fehler
+// schreibt mutes.Expire selbst ins Journal (höchstens einmal je Minute).
+func expireMutes(ctx context.Context, w *Watcher, _ time.Time) string {
+	ctx, cancel := context.WithTimeout(ctx, housekeepingBudget)
 	defer cancel()
 	_ = mutes.Expire(ctx, w.c) // meldet sich selbst im Journal; der Lauf geht weiter
 	return ""
@@ -240,14 +266,14 @@ var errNotExpired = errors.New("nichts verfallen")
 
 // expireCommands: ein zu lange wartender Befehl verfällt – EINE Änderung mit
 // der Frist 5 s, nur wenn der Schnappschuss einen solchen zeigt.
-func expireCommands(_ context.Context, w *Watcher, _ time.Time) string {
+func expireCommands(ctx context.Context, w *Watcher, _ time.Time) string {
 	c := w.c
 	now, ttl := c.Clock.Now(), c.Cfg().PendingCommandTTLSeconds
 	cur := c.Store.State().Commands.Current
 	if cur == nil || !cur.PendingPast(now, ttl) || c.Store.Emergency() {
 		return ""
 	}
-	ctx, cancel := web.Budget(web.BudgetUI)
+	ctx, cancel := context.WithTimeout(ctx, housekeepingBudget)
 	defer cancel()
 	err := c.Store.Update(ctx, func(d *model.State) error {
 		if !d.ExpirePending(now, ttl) {

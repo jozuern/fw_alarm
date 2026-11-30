@@ -140,9 +140,14 @@ func TestFutureMarkersCountAsNow(t *testing.T) {
 	if got := CronAge(b.c, t0, t0); got != 0 {
 		t.Errorf("cron_age %d", got)
 	}
-	// Ein Lebenszeichen aus der Zukunft: keine Auszeit.
+	// silence_from aus der Zukunft ist als jetzt gemerkt (sonst rutschte es
+	// mit und die Stille bliebe 0, bis die Uhr den alten Zeitpunkt erreicht).
+	if got := b.c.Store.Runtime().SilenceFrom; got != t0.Unix() {
+		t.Errorf("silence_from %d, erwartet jetzt", got)
+	}
+	// Ein Lebenszeichen aus der Zukunft: keine Auszeit, silence_from bleibt.
 	w.ApplyStart(store.StartInfo{LastLifebeat: t0.Add(time.Hour)})
-	if got := b.c.Store.Runtime().SilenceFrom; got != t0.Unix()+100 {
+	if got := b.c.Store.Runtime().SilenceFrom; got != t0.Unix() {
 		t.Errorf("silence_from %d", got)
 	}
 	// Die Sperrfrist aus der Zukunft gilt höchstens 15 min ab jetzt.

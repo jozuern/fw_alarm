@@ -107,6 +107,9 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	setLoginNotices()
 	checker := watch.New(c, startedAt)
 	checker.ApplyStart(info)
+	// Die Abschnitte des vollen Laufs in der Reihenfolge von
+	// cron/check_offline.php, "Box offline/wieder da" auch im Minutentakt.
+	watch.NewChecks().Register(checker)
 	rt := web.NewRouter(c)
 	routes(c, rt, startedAt)
 

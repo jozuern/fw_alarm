@@ -1,0 +1,1 @@
+Kein Status vom ESP32 seit 12 min - vermutlich liegt es aber am NAS zu Hause, nicht an der Box: Sie meldet sich noch ueber das NAS, und auch der Aussen-Waechter dort meldet sich seit 10 min nicht. NAS und Internet zu Hause pruefen. Kommen die taeglichen Bark-Heartbeats der Box noch an, laeuft sie normal und alarmiert weiter direkt ueber Bark.

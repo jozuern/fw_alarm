@@ -50,6 +50,16 @@ type bench struct {
 	barkReqs  atomic.Int64
 	barkCode  atomic.Int64 // 0 = 200
 	closeOnce sync.Once
+
+	barkMu   sync.Mutex
+	barkMsgs []barkMsg // jede Anfrage an die Attrappe, in der Reihenfolge des Eingangs
+}
+
+// barkMsg ist eine Anfrage an die Bark-Attrappe: Key aus dem Pfad, Felder
+// aus dem Formular.
+type barkMsg struct {
+	Key    string
+	Fields map[string]string
 }
 
 func newBench(t *testing.T) *bench {
@@ -57,6 +67,15 @@ func newBench(t *testing.T) *bench {
 	b := &bench{t: t, fs: storetest.New(), clk: clock.NewFake(t0)}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b.barkReqs.Add(1)
+		msg := barkMsg{Key: strings.TrimPrefix(r.URL.Path, "/"), Fields: map[string]string{}}
+		if r.ParseForm() == nil {
+			for k, v := range r.PostForm {
+				msg.Fields[k] = v[0]
+			}
+		}
+		b.barkMu.Lock()
+		b.barkMsgs = append(b.barkMsgs, msg)
+		b.barkMu.Unlock()
 		if code := b.barkCode.Load(); code != 0 {
 			w.WriteHeader(int(code))
 		}

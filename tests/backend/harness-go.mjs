@@ -624,6 +624,15 @@ export async function startGo(root, bark, options = {}) {
 
   const ago = (seconds) => now() - seconds;
   const deepCopy = (value) => JSON.parse(JSON.stringify(value));
+  // "Box/Außen-Wächter zuletzt gesehen vor s" heißt unter beiden Fassungen:
+  // Der Server lief die ganze Zeit und hat seitdem nichts gehört. Go zählt
+  // die Stille nach einer Auszeit erst ab silence_from (Auszeit-Regel) - nach
+  // reset() ist das der Start des Prüfstands, Sekunden her. Deshalb rückt
+  // silence_from hier mit zurück (nie vor).
+  const ranSince = (d, at) => {
+    const rt = d.runtime();
+    if (rt.silence_from > at) rt.silence_from = at;
+  };
 
   // ---- backend.state ------------------------------------------------------
   // Die Eingaben sind hier schon geprüft (STATE_INPUT in harness.mjs).
@@ -632,6 +641,7 @@ export async function startGo(root, bark, options = {}) {
       const box = d.runtime().box;
       if (!box) throw stateError('ageBoxStatus', 'noch kein Status der Box gespeichert');
       box.seen_at = ago(seconds);
+      ranSince(d, box.seen_at);
     }),
     ageDevice: (deviceId, seconds) => change('ageDevice', (d) => {
       const device = Object.hasOwn(d.runtime().devices, deviceId) ? d.runtime().devices[deviceId] : null;
@@ -662,6 +672,7 @@ export async function startGo(root, bark, options = {}) {
       const watcher = d.runtime().watcher;
       if (!watcher) throw stateError('ageWatcher', 'der Außen-Wächter hat sich nie gemeldet');
       watcher.seen_at = ago(seconds);
+      ranSince(d, watcher.seen_at);
     }),
     ageMark: (name, seconds) => change('ageMark', (d) => { d.runtime().watch[name] = ago(seconds); }),
     ageRetry: (kind, seconds) => change('ageRetry', (d) => {
@@ -716,6 +727,7 @@ export async function startGo(root, bark, options = {}) {
 
     setWatcher: ({ seenAgo, barkFailedAt }) => change('setWatcher', (d) => {
       d.runtime().watcher = { seen_at: ago(seenAgo), bark_failed_at: barkFailedAt };
+      ranSince(d, d.runtime().watcher.seen_at);
     }),
     setMarks: (marks) => change('setMarks', (d) => {
       const watch = d.runtime().watch;

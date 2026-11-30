@@ -46,11 +46,12 @@ func (w *Watcher) ApplyStart(info store.StartInfo) {
 // Status und silence_from, beide höchstens now. known = false: Die Box hat
 // sich nie gemeldet.
 func (w *Watcher) BoxSilentSince(now time.Time) (since time.Time, known bool) {
+	from := w.silenceFrom(now)
 	rt := w.c.Store.Runtime()
 	if rt.Box == nil || rt.Box.SeenAt <= 0 {
 		return time.Time{}, false
 	}
-	return silentSince(rt.Box.SeenAt, rt.SilenceFrom, now), true
+	return silentSince(rt.Box.SeenAt, from, now), true
 }
 
 // WatcherSilentSince: seit wann der Außen-Wächter schweigt – wie
@@ -58,11 +59,29 @@ func (w *Watcher) BoxSilentSince(now time.Time) (since time.Time, known bool) {
 // false: Er hat sich nie gemeldet (dann zählt der Abschnitt ab Beginn der
 // Überwachung, PHP: watcher_watch_since).
 func (w *Watcher) WatcherSilentSince(now time.Time) (since time.Time, known bool) {
+	from := w.silenceFrom(now)
 	rt := w.c.Store.Runtime()
 	if rt.Watcher == nil || rt.Watcher.SeenAt <= 0 {
 		return time.Time{}, false
 	}
-	return silentSince(rt.Watcher.SeenAt, rt.SilenceFrom, now), true
+	return silentSince(rt.Watcher.SeenAt, from, now), true
+}
+
+// silenceFrom: runtime.silence_from – liegt es in der Zukunft (die Uhr sprang
+// zurück), wird es auf now gesetzt und so gemerkt. Sonst zählte die Stille
+// bis zum alten Zeitpunkt als 0, und "Box OFFLINE" käme um den Sprung zu
+// spät (wie blocked() für die Sperrfrist).
+func (w *Watcher) silenceFrom(now time.Time) int64 {
+	from, at := w.c.Store.Runtime().SilenceFrom, now.Unix()
+	if from <= at {
+		return from
+	}
+	w.c.Store.UpdateRuntime(func(d *model.Runtime) {
+		if d.SilenceFrom > at {
+			d.SilenceFrom = at
+		}
+	})
+	return at
 }
 
 // silentSince: der spätere von seen und from; was in der Zukunft liegt,
