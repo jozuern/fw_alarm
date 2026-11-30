@@ -32,21 +32,26 @@ Befehle:
   flush           warten, bis der laufende Server alles gesichert hat
   reload          Konfiguration im laufenden Server sofort neu laden
   stop            den laufenden Server geordnet beenden
+  report-failure  nach dem Ende des Dienstes (systemd ExecStopPost): bei einem
+                  Absturz eine Bark-Meldung an bark_key_status (höchstens eine
+                  je 30 min)
   version         Stand des Programms ausgeben
   check-config    Konfiguration prüfen (Fehler: Rückgabe 1)
   hash-password   Passwort-Hash für dashboard_password_hash erzeugen
 
 --config: Pfad der Konfiguration (Standard ` + defaultConfigPath + `)
 --last-good: Kopie der letzten gültigen Konfiguration (nur serve, health,
-  check, flush, reload, stop) – gilt, wenn config.toml nicht ladbar ist.
+  check, flush, reload, stop, report-failure) – gilt, wenn config.toml nicht
+  ladbar ist.
   Standard: $STATE_DIRECTORY/config.last-good.toml, ohne STATE_DIRECTORY
   /var/lib/fw-alarm/config.last-good.toml
 `
 
-// serverCommands nehmen --last-good: serve und die Befehle an den
-// laufenden Server.
+// serverCommands nehmen --last-good: serve, die Befehle an den laufenden
+// Server und report-failure.
 var serverCommands = map[string]bool{
 	"serve": true, "health": true, "check": true, "flush": true, "reload": true, "stop": true,
+	"report-failure": true,
 }
 
 func main() {
@@ -94,6 +99,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return app.RunHashPassword(stdin, stdout, stderr)
 	case "serve":
 		return app.RunServe(*configPath, *lastGood, version, stdout, stderr)
+	case "report-failure":
+		return app.RunReportFailure(*configPath, *lastGood, os.Getenv, stdout, stderr)
 	case "health", "check", "flush", "reload", "stop":
 		return app.RunControl(cmd, *configPath, *lastGood, stdout, stderr)
 	default:

@@ -17,6 +17,12 @@ const flushRounds = 4
 // errClosed: Die Ablage ist geschlossen, ihre Schreiber laufen nicht mehr.
 var errClosed = errors.New("Ablage geschlossen")
 
+// ErrWritersHang: Close hat hängende Schreiber aufgegeben – server.lock
+// bleibt bis zum Ende des Prozesses. Wer das bekommt, beendet den Prozess,
+// bevor er "fort" meldet (ein sofort gestarteter Nachfolger sähe sonst
+// ErrLocked).
+var ErrWritersHang = errors.New("Schreiber hängen")
+
 // startWriters startet die Hintergrund-Schreiber und das Nachsichern der
 // outbox; sie laufen bis Close.
 func (s *Store) startWriters() {
@@ -220,7 +226,7 @@ func (s *Store) Close(ctx context.Context) error {
 		case <-ctx.Done():
 			s.gaveUp.Store(true)
 			s.log.Error("Schreiber der Ablage hängen – server.lock bleibt bis zum Ende des Prozesses")
-			return errors.Join(append(errs, fmt.Errorf("Schreiber hängen: %w", ctx.Err()))...)
+			return errors.Join(append(errs, fmt.Errorf("%w: %w", ErrWritersHang, ctx.Err()))...)
 		}
 	}
 	if s.release != nil {

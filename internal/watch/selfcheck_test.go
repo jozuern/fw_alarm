@@ -163,3 +163,23 @@ func TestSelfTestHangingDisk(t *testing.T) {
 		t.Fatalf("Zeile %q", got)
 	}
 }
+
+// Ein Laufzeitfehler im Selbsttest hängt nichts auf: Der Lauf bekommt sofort
+// ein Ergebnis, das ihn nennt (Schritt "panic", nicht "write"), und der
+// nächste Lauf beginnt einen neuen Test.
+func TestSelfTestPanicDoesNotStick(t *testing.T) {
+	b, w, k := newChecked(t)
+	k.selfTestWait = 10 * time.Second
+	b.fs.Mangle(selftestPath, func([]byte) []byte { panic("Platte kaputt") })
+	start := time.Now()
+	if got := b.full(w); !strings.HasPrefix(got, "WEB_FAIL (1) Speichern scheitert (Schritt: panic) | ") {
+		t.Fatalf("Zeile %q", got)
+	}
+	b.fs.Mangle(selftestPath, nil)
+	if got := b.full(w); !strings.HasPrefix(got, "WEB_OK | ") {
+		t.Fatalf("Zeile nach der Reparatur %q", got)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("die Läufe warteten %v auf einen Selbsttest, der nie antwortet", d)
+	}
+}

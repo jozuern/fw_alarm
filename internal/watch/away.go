@@ -46,12 +46,16 @@ func (w *Watcher) ApplyStart(info store.StartInfo) {
 // Status und silence_from, beide höchstens now. known = false: Die Box hat
 // sich nie gemeldet.
 func (w *Watcher) BoxSilentSince(now time.Time) (since time.Time, known bool) {
-	from := w.silenceFrom(now)
-	rt := w.c.Store.Runtime()
+	return w.boxSilentIn(w.c.Store.Runtime(), now)
+}
+
+// boxSilentIn ist BoxSilentSince auf dem Schnappschuss rt: Wer danach
+// rt.Box liest, sieht denselben Stand (known = true heißt rt.Box != nil).
+func (w *Watcher) boxSilentIn(rt *model.Runtime, now time.Time) (since time.Time, known bool) {
 	if rt.Box == nil || rt.Box.SeenAt <= 0 {
 		return time.Time{}, false
 	}
-	return silentSince(rt.Box.SeenAt, from, now), true
+	return silentSince(rt.Box.SeenAt, w.silenceFrom(rt, now), now), true
 }
 
 // WatcherSilentSince: seit wann der Außen-Wächter schweigt – wie
@@ -59,20 +63,24 @@ func (w *Watcher) BoxSilentSince(now time.Time) (since time.Time, known bool) {
 // false: Er hat sich nie gemeldet (dann zählt der Abschnitt ab Beginn der
 // Überwachung, PHP: watcher_watch_since).
 func (w *Watcher) WatcherSilentSince(now time.Time) (since time.Time, known bool) {
-	from := w.silenceFrom(now)
-	rt := w.c.Store.Runtime()
+	return w.watcherSilentIn(w.c.Store.Runtime(), now)
+}
+
+// watcherSilentIn ist WatcherSilentSince auf dem Schnappschuss rt (known =
+// true heißt rt.Watcher != nil).
+func (w *Watcher) watcherSilentIn(rt *model.Runtime, now time.Time) (since time.Time, known bool) {
 	if rt.Watcher == nil || rt.Watcher.SeenAt <= 0 {
 		return time.Time{}, false
 	}
-	return silentSince(rt.Watcher.SeenAt, from, now), true
+	return silentSince(rt.Watcher.SeenAt, w.silenceFrom(rt, now), now), true
 }
 
-// silenceFrom: runtime.silence_from – liegt es in der Zukunft (die Uhr sprang
+// silenceFrom: silence_from aus rt – liegt es in der Zukunft (die Uhr sprang
 // zurück), wird es auf now gesetzt und so gemerkt. Sonst zählte die Stille
 // bis zum alten Zeitpunkt als 0, und "Box OFFLINE" käme um den Sprung zu
 // spät (wie blocked() für die Sperrfrist).
-func (w *Watcher) silenceFrom(now time.Time) int64 {
-	from, at := w.c.Store.Runtime().SilenceFrom, now.Unix()
+func (w *Watcher) silenceFrom(rt *model.Runtime, now time.Time) int64 {
+	from, at := rt.SilenceFrom, now.Unix()
 	if from <= at {
 		return from
 	}

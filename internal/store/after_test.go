@@ -309,8 +309,10 @@ func TestUpdateThenClose(t *testing.T) {
 		}
 		cctx, ccancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer ccancel()
-		if err := s.Close(cctx); err == nil {
-			t.Fatal("Close gab den hängenden Schreiber nicht auf")
+		// Erkennbar am Fehler: Die Sperre bleibt bis zum Ende des Prozesses –
+		// der Server muss sich dann beenden, bevor fw-alarm stop Erfolg meldet.
+		if err := s.Close(cctx); !errors.Is(err, store.ErrWritersHang) {
+			t.Fatalf("Close gab den hängenden Schreiber nicht erkennbar auf: %v", err)
 		}
 		release()
 		eventually(t, "das Sichern landet doch", func() bool { return hasLabel(s.State(), "Dora") })

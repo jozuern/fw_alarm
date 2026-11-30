@@ -43,13 +43,28 @@ func (k *Checks) storage(ctx context.Context, w *Watcher, now time.Time) string 
 // selfTest führt Store.SelfTest neben dem Lauf aus (es hat keinen Kontext und
 // fasst die Platte an) und wartet höchstens selfTestWait darauf: Eine
 // hängende Platte darf den Prüf-Lauf nicht anhalten – keine Antwort
-// rechtzeitig = Schritt "write" gescheitert. Hängt ein früherer Test noch,
+// rechtzeitig = Schritt "write" gescheitert; ein Laufzeitfehler darin =
+// Schritt "panic". Hängt ein früherer Test noch,
 // beginnt kein weiterer (sonst stapelte sich je Lauf einer); der nächste Lauf
 // wartet auf ihn.
 func (k *Checks) selfTest(ctx context.Context, w *Watcher) store.SelfTest {
 	if k.selfRunning == nil {
 		done := make(chan store.SelfTest, 1)
-		w.c.Bg.Go("Speicher-Selbsttest", func() { done <- w.c.Store.SelfTest() })
+		w.c.Bg.Go("Speicher-Selbsttest", func() {
+			// Endet SelfTest mit einem Laufzeitfehler (Core.Bg fängt ihn ab und
+			// schreibt ihn ins Journal), bekommt der Lauf trotzdem eine Antwort –
+			// sonst bliebe selfRunning für immer gesetzt und jeder spätere Lauf
+			// meldete nach der Frist "write" (falsches "Dashboard DEFEKT").
+			answered := false
+			defer func() {
+				if !answered {
+					done <- store.SelfTest{Step: "panic"}
+				}
+			}()
+			res := w.c.Store.SelfTest()
+			answered = true
+			done <- res
+		})
 		k.selfRunning = done
 	}
 	timer := time.NewTimer(k.selfTestWait)

@@ -275,3 +275,28 @@ func TestSectionPanicStaysInSection(t *testing.T) {
 		t.Errorf("Journal:\n%s", j)
 	}
 }
+
+// Stille und Box bzw. Außen-Wächter kommen aus EINEM Schnappschuss: Meldet
+// sich die Box zum ersten Mal, während ein Abschnitt läuft, sieht er sie
+// entweder ganz oder gar nicht – nie "bekannt" mit leerem Status (das gäbe
+// einen nil-Zugriff).
+func TestSilenceFromOneSnapshot(t *testing.T) {
+	b, w, _ := newChecked(t)
+	rt := b.c.Store.Runtime() // vor dem ersten Status
+	b.boxSeen(time.Minute, false)
+	b.watcherSeen(time.Minute)
+	now := b.clk.Now()
+	if _, known := w.boxSilentIn(rt, now); known {
+		t.Error("Box im Schnappschuss ohne Status als bekannt")
+	}
+	if _, known := w.watcherSilentIn(rt, now); known {
+		t.Error("Außen-Wächter im Schnappschuss ohne Aufruf als bekannt")
+	}
+	rt = b.c.Store.Runtime()
+	if since, known := w.boxSilentIn(rt, now); !known || since.Unix() != rt.Box.SeenAt {
+		t.Errorf("Box %v %v", since, known)
+	}
+	if since, known := w.watcherSilentIn(rt, now); !known || since.Unix() != rt.Watcher.SeenAt {
+		t.Errorf("Außen-Wächter %v %v", since, known)
+	}
+}

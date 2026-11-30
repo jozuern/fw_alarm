@@ -41,7 +41,7 @@ func boxOfflineSection(ctx context.Context, w *Watcher, now time.Time, p *pass) 
 	}
 	c := w.c
 	rt := c.Store.Runtime()
-	since, known := w.BoxSilentSince(now)
+	since, known := w.boxSilentIn(rt, now)
 	if !known {
 		// Die Box hat sich noch NIE gemeldet (z.B. vor dem ersten Flash) –
 		// nichts zu überwachen.
@@ -57,7 +57,10 @@ func boxOfflineSection(ctx context.Context, w *Watcher, now time.Time, p *pass) 
 	// käme ein falsches "wieder ONLINE").
 	noNewPush := notified && seenAt <= wa.OfflineSeenAt
 	offline := age > p.threshold || noNewPush
-	mins := roundMinutes(age)
+	// Die Auszeit-Regel gilt für die Schwelle; Text und Verlaufseintrag sagen,
+	// wie alt der letzte Status wirklich ist (wie PHP) – nach einer Auszeit
+	// des Servers sonst "seit 12 min" bei einem Status von vor Stunden.
+	mins := roundMinutes(max(0, at-seenAt))
 	kind := p.kind(notify.KindBoxOffline)
 
 	// Text: Solange die Box über die Brücke meldet, kann auch das NAS zu
@@ -67,7 +70,7 @@ func boxOfflineSection(ctx context.Context, w *Watcher, now time.Time, p *pass) 
 	var watcherSilent int64
 	watcherKnown := false
 	if viaBridge && notify.OutsideWatcherConfigured(p.cfg) {
-		if ws, ok := w.WatcherSilentSince(now); ok {
+		if ws, ok := w.watcherSilentIn(rt, now); ok {
 			watcherSilent, watcherKnown = at-ws.Unix(), true
 		}
 	}

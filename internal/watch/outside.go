@@ -28,7 +28,7 @@ func (k *Checks) outsideWatcher(ctx context.Context, w *Watcher, now time.Time) 
 		kind := p.kind(notify.KindOutsideWatcher)
 		at := now.Unix()
 		var seen, ref int64
-		if since, known := w.WatcherSilentSince(now); known {
+		if since, known := w.watcherSilentIn(rt, now); known {
 			seen, ref = rt.Watcher.SeenAt, since.Unix()
 		} else {
 			// Hat er sich noch NIE gemeldet, zählt die Frist ab dem ersten

@@ -950,6 +950,11 @@
         return mk(`REAL ALARM direkt vom Server: ${entry.message || ''}${who}`, 'alarm', 'alarm');
       case 'false_alarm':
         return mk(`ENTWARNUNG (Fehlalarm) gesendet: ${entry.message || ''}${who}`, 'warn', 'clear');
+      case 'send_interrupted':
+        // Ein Versand lief, als der Server neu startete (kind: nas_alarm |
+        // false_alarm) - der Server sendet nicht von selbst nach.
+        return mk('Versand unterbrochen (Neustart des Servers) – Ergebnis unbekannt', 'warn',
+          entry.kind === 'false_alarm' ? 'clear' : 'alarm');
       case 'relay_alarm':
         // source 'remote' = per Dashboard-Befehl ausgelöster DEMO-Alarm (kein Melder).
         return entry.source === 'remote'

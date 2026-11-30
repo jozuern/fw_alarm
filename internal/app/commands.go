@@ -42,14 +42,15 @@ func DefaultLastGoodPath() string {
 	return filepath.Join(dir, config.LastGoodName)
 }
 
-// RunServe ist fw-alarm serve: Journal als Text auf stdout, Ende bei SIGTERM
+// RunServe ist fw-alarm serve: Journal als Text und Zugriffsprotokoll auf
+// stdout, Ende bei SIGTERM
 // oder Interrupt (oder fw-alarm stop). 0 nach einem geordneten Ende; sonst
 // "Fehler: …" auf stderr und 1.
 func RunServe(configPath, lastGoodPath, version string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err := Serve(ctx, ServeOptions{ConfigPath: configPath, LastGoodPath: lastGoodPath, Version: version,
-		Log: slog.New(slog.NewTextHandler(stdout, nil))})
+		Log: slog.New(slog.NewTextHandler(stdout, nil)), Access: stdout})
 	if err != nil {
 		fmt.Fprintf(stderr, "Fehler: %v\n", err)
 		return 1

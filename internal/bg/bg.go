@@ -72,6 +72,17 @@ func (g *Group) done() {
 	}
 }
 
+// Idle liefert einen Kanal, der schließt, sobald keine Arbeit mehr läuft
+// (läuft jetzt keine: schon geschlossen). Beginnt danach neue Arbeit, gilt
+// für sie ein neuer Kanal – wer "alles fertig" braucht, fragt nach dem
+// Schließen erneut (für eine Frist auf einer gestellten Uhr; Wait misst die
+// echte Zeit).
+func (g *Group) Idle() <-chan struct{} {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.idle
+}
+
 // Wait wartet höchstens timeout darauf, dass keine Arbeit mehr läuft.
 // true = alles fertig.
 func (g *Group) Wait(timeout time.Duration) bool {

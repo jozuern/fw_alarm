@@ -1,0 +1,138 @@
+package app
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"fwalarm/internal/config"
+)
+
+// stampRE: der Zeitstempel vor einer Meldung.
+var stampRE = regexp.MustCompile(`^\[\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}\] `)
+
+// fw-alarm report-failure (ExecStopPost): Endete der Dienst nicht sauber,
+// genau EINE Bark-Anfrage an den Status-Key – höchstens eine pro 30 min,
+// auch ohne Server und mit kaputter config.toml (dann die Kopie).
+func TestReportFailure(t *testing.T) {
+	const statusKey = "erfundenerStatusKey1"
+	var mu sync.Mutex
+	var got []map[string]string
+	var paths []string
+	bark := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		m := map[string]string{}
+		for k, v := range r.PostForm {
+			m[k] = v[0]
+		}
+		mu.Lock()
+		got = append(got, m)
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+	}))
+	t.Cleanup(bark.Close)
+	count := func() int { mu.Lock(); defer mu.Unlock(); return len(got) }
+
+	b := newBench(t)
+	runDir := filepath.Join(b.dir, "run")
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	set := func(c *config.Config) {
+		c.BarkHost = bark.URL
+		c.BarkKeyStatus = statusKey
+		c.ControlSocket = filepath.Join(runDir, "control.sock")
+	}
+	b.writeConfig(set)
+	marker := filepath.Join(runDir, "crash-reported")
+	report := func(result string) (int, string) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		env := func(name string) string {
+			if name == "SERVICE_RESULT" {
+				return result
+			}
+			return ""
+		}
+		code := RunReportFailure(b.config, b.lastGood, env, &out, &errOut)
+		return code, out.String() + errOut.String()
+	}
+
+	if code, out := report("success"); code != 0 || count() != 0 {
+		t.Fatalf("sauberes Ende: %d %q, %d Anfragen", code, out, count())
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("Merker nach sauberem Ende")
+	}
+
+	code, out := report("exit-code")
+	if code != 0 || count() != 1 {
+		t.Fatalf("Absturz: %d %q, %d Anfragen", code, out, count())
+	}
+	m := got[0]
+	if paths[0] != "/"+statusKey || m["title"] != "Dashboard-Dienst abgestuerzt" || m["level"] != "active" ||
+		!strings.HasSuffix(m["body"], "] systemd startet ihn neu. Nachsehen: journalctl -u fw-alarm -n 50") ||
+		!stampRE.MatchString(m["body"]) || len(m) != 3 {
+		t.Errorf("Meldung %s %v", paths[0], m)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("Merker fehlt: %v", err)
+	}
+
+	// Ein zweiter Absturz innerhalb von 30 min: nichts.
+	if code, out := report("watchdog"); code != 0 || count() != 1 {
+		t.Fatalf("zweiter Absturz: %d %q, %d Anfragen", code, out, count())
+	}
+	// Der Merker ist 31 min alt: wieder eine Meldung.
+	old := time.Now().Add(-31 * time.Minute)
+	if err := os.Chtimes(marker, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := report("signal"); code != 0 || count() != 2 {
+		t.Fatalf("nach 31 min: %d %q, %d Anfragen", code, out, count())
+	}
+
+	// config.toml kaputt, die Kopie gültig: trotzdem gemeldet.
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(b.lastGood), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.lastGood, b.configText(set), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.config, []byte("farbe = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := report("exit-code"); code != 0 || count() != 3 {
+		t.Fatalf("mit der Kopie: %d %q, %d Anfragen", code, out, count())
+	}
+
+	// Ohne jede brauchbare Konfiguration: Fehler, keine Anfrage.
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(b.lastGood); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := report("exit-code"); code != 1 || count() != 3 || !strings.Contains(out, "Fehler: ") {
+		t.Fatalf("ohne Konfiguration: %d %q, %d Anfragen", code, out, count())
+	}
+
+	// Bark nimmt nicht an: Rückgabe 1, kein Merker (der nächste Absturz versucht es wieder).
+	b.writeConfig(func(c *config.Config) { set(c); c.BarkHost = "http://127.0.0.1:1" })
+	if code, out := report("exit-code"); code != 1 || !strings.Contains(out, "Fehler: ") {
+		t.Fatalf("Bark nicht erreichbar: %d %q", code, out)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("Merker trotz gescheiterter Meldung")
+	}
+}

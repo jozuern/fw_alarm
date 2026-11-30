@@ -131,7 +131,14 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   er, wenn `config.toml` nicht ladbar ist. `state_dir`, `listen` und
   `control_socket` gelten erst nach einem Neustart. Befehle bisher:
   `fw-alarm version`, `fw-alarm check-config [--config <datei>]`,
-  `fw-alarm hash-password` (Argon2id), `fw-alarm serve` und die Befehle an
+  `fw-alarm hash-password` (Argon2id), `fw-alarm serve` (beim Beenden laufen
+  offene Anfragen, ein „Alarm an alle“ und `Core.Bg` höchstens 40 s zu Ende;
+  unter systemd `READY=1` und `WATCHDOG=1` nur, solange die Selbst-Probe
+  `GET /index.php` antwortet; Zugriffsprotokoll ohne Query auf stdout; ein beim
+  Neustart unterbrochener Versand wird `send_interrupted` plus Meldung, nie
+  nachgesendet), `fw-alarm report-failure` (für `ExecStopPost`: nach einem
+  Absturz EINE Bark-Meldung an `bark_key_status`, höchstens eine je 30 min,
+  Merker `crash-reported` neben dem Steuer-Socket) und die Befehle an
   den laufenden Server über den Steuer-Socket `control_socket`: `health`
   (`running=1`, `version=`, `state=`, `save_ok=`, `config_ok=`, `hint=`;
   Rückgabe 0 nur gesund), `check`, `flush`, `reload`, `stop` (kehrt zurück,

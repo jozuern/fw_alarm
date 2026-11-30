@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -21,18 +22,12 @@ import (
 	"fwalarm/internal/control"
 	"fwalarm/internal/core"
 	"fwalarm/internal/dashapi"
+	"fwalarm/internal/model"
 	"fwalarm/internal/mutelink"
 	"fwalarm/internal/notify"
 	"fwalarm/internal/store"
 	"fwalarm/internal/watch"
 	"fwalarm/internal/web"
-)
-
-// Fristen beim Beenden. Die vollen Regeln (40 s, Arbeit nebenher, Alarm an
-// alle) kommen mit dem geordneten Beenden (Aufgabe 24).
-const (
-	drainLimit = 10 * time.Second // offene Anfragen dürfen so lange zu Ende laufen
-	closeLimit = 10 * time.Second // Ablage schließen (alles Ausstehende sichern)
 )
 
 // ServeOptions sind die Angaben für Serve.
@@ -41,6 +36,7 @@ type ServeOptions struct {
 	LastGoodPath string       // Kopie der letzten gültigen Fassung, gelesen, wenn config.toml nicht ladbar ist
 	Version      string       // Stand des Programms (fw-alarm version)
 	Log          *slog.Logger // nil = Text auf stdout
+	Access       io.Writer    // Zugriffsprotokoll; nil = stdout
 
 	// wrapListener: nur für die Tests dieses Pakets (von außen nicht
 	// erreichbar) – legt eine Hülle um den Lauscher von listen ("http") und
@@ -52,21 +48,30 @@ type ServeOptions struct {
 // Serve ist der Server (fw-alarm serve). Start: Konfiguration (sonst die
 // Kopie) → Datenordner mit Sperre (ein zweiter Server dort: Abbruch) →
 // Steuer-Socket (ein verwaister wird ersetzt) → listen → Kopie der
-// Konfiguration in den Datenordner → Anfragen. Er läuft, bis ctx endet
-// (Signal), fw-alarm stop kommt oder der HTTP-Server bzw. der Steuer-Zugang
-// unerwartet endet (dann mit Fehler); beim Beenden: Prüf-Lauf aus (ein
-// laufender bricht ab), HTTP zu (offene Anfragen höchstens 10 s, Socket von
-// listen fort), kein reload/flush/check mehr, letztes Lebenszeichen, Ablage
-// schließen (alles sichern, Sperre frei), zuletzt der Steuer-Socket. Neben
-// den Anfragen läuft der Prüf-Lauf (internal/watch): Lebenszeichen jede
-// Minute, der erste volle Lauf 60 s nach dem Start.
-// Gelöscht wird eine Socket-Datei nur, solange sie noch die eigene ist. nil
-// nach einem geordneten Ende; ein Fehler, wenn der Start scheiterte, der
-// Server unerwartet endete oder beim Beenden nicht alles gesichert wurde.
+// Konfiguration in den Datenordner → Meldungen über Störungen des Servers
+// und unterbrochene Versände → Anfragen → READY=1 an systemd. Er läuft, bis
+// ctx endet (Signal), fw-alarm stop kommt oder der HTTP-Server bzw. der
+// Steuer-Zugang unerwartet endet (dann mit Fehler). Beim Beenden (Schritte
+// unten): STOPPING=1, Prüf-Lauf, offene Anfragen samt laufendem "Alarm an
+// alle" und die Arbeit nebenher laufen zu Ende (zusammen höchstens 40 s),
+// kein reload/flush/check mehr, letztes Lebenszeichen, Ablage schließen
+// (alles sichern, Sperre frei), zuletzt der Steuer-Socket. Neben den
+// Anfragen laufen der Prüf-Lauf (internal/watch) und – unter systemd – der
+// Watchdog mit der Selbst-Probe. Gelöscht wird eine Socket-Datei nur,
+// solange sie noch die eigene ist. nil nach einem geordneten Ende; ein
+// Fehler, wenn der Start scheiterte, der Server unerwartet endete oder beim
+// Beenden nicht alles gesichert wurde. Gibt die Ablage hängende Schreiber
+// auf (store.ErrWritersHang), bleibt der Steuer-Socket offen: Erst das Ende
+// des Prozesses schließt ihn und gibt server.lock frei – fw-alarm stop
+// meldet so nie "fort", solange die Sperre noch gilt.
 func Serve(ctx context.Context, o ServeOptions) error {
 	log := o.Log
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(os.Stdout, nil))
+	}
+	access := o.Access
+	if access == nil {
+		access = os.Stdout
 	}
 	clk := clock.Real()
 
@@ -178,6 +183,9 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	prov.OnChange(checker.OnConfig)
 	checker.OnStart(info)
 	checker.OnConfig(prov.OK())
+	// Ein Versand, der beim letzten Ende lief: Eintrag und Meldung – nie ein
+	// Nachsenden. Vor dem ersten Annehmen (kein eigener Versand läuft).
+	reportInterrupted(c, checker)
 	// Was die Server annehmen; Schließen schließt immer auch das Original.
 	var httpAccept, ctlAccept net.Listener = httpLn, ctlLn
 	if o.wrapListener != nil {
@@ -185,7 +193,14 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	}
 
 	ctlCtx, ctlCancel := context.WithCancel(context.Background())
-	defer ctlCancel()
+	// keepControl: Die Ablage hängt – der Steuer-Socket bleibt offen, bis der
+	// Prozess endet (siehe unten).
+	keepControl := false
+	defer func() {
+		if !keepControl {
+			ctlCancel()
+		}
+	}()
 	ctlDone := make(chan error, 1)
 	go func() { ctlDone <- control.ServeListener(ctlCtx, ctlAccept, hooks, log) }()
 
@@ -211,9 +226,38 @@ func Serve(ctx context.Context, o ServeOptions) error {
 		checker.Run(watchCtx)
 	}()
 
+	// Zugriffsprotokoll und Zählung der laufenden Handler um die Tabelle;
+	// die Selbst-Probe trägt eine Kennung, die nur dieser Prozess kennt.
+	probeToken := model.NewUID()
+	alog := newAccessLog(access, clk, func() *time.Location { return prov.Get().Location() }, probeToken)
+	defer alog.stop(time.Second) // auch nach einem frühen Ende
+	handlers := newInflight()
 	srv := rt.Server(httpSock != nil)
+	srv.Handler = alog.wrap(handlers.wrap(srv.Handler))
 	srvDone := make(chan error, 1)
 	go func() { srvDone <- srv.Serve(httpAccept) }()
+
+	// systemd: bereit, sobald listen offen ist und angenommen wird; danach
+	// alle 30 s die Selbst-Probe und WATCHDOG=1, solange sie antwortet.
+	sd := newSdNotifier(os.Getenv)
+	if err := sd.send("READY=1"); err != nil {
+		log.Warn("Meldung an systemd nicht gesendet", "meldung", "READY=1", "err", err)
+	}
+	wdCtx, wdCancel := context.WithCancel(context.Background())
+	defer wdCancel()
+	wdDone := make(chan struct{})
+	go func() {
+		defer close(wdDone)
+		if !sd.enabled() {
+			return
+		}
+		defer func() {
+			if r := recover(); r != nil { // die Probe fängt nichts selbst; dies ist der Rahmen
+				log.Error("Laufzeitfehler im Watchdog abgefangen – kein Lebenszeichen mehr an systemd", "art", fmt.Sprintf("%T", r))
+			}
+		}()
+		runWatchdog(wdCtx, clk, log, newProbe(cfg.Listen, probeToken).ok, sd.send)
+	}()
 
 	log.Info("Server läuft", "version", o.Version, "adresse", httpLn.Addr().String(),
 		"steuer", cfg.ControlSocket, "datenordner", cfg.StateDir, "start", info.Mode.String(),
@@ -228,31 +272,32 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	// jetzt noch kommt, ändert nichts: Hier wartet nichts mehr darauf, und
 	// jedes Warten unten endet von selbst (Frist, oder der Server ist schon
 	// fort und wird nicht noch einmal abgewartet).
-	// 0. Der Prüf-Lauf: kein neuer Lauf, ein laufender bricht ab und wird
-	//    abgewartet (Run schreibt danach ein Lebenszeichen).
-	watchCancel()
-	<-watchDone
-	// 1. HTTP: keine neuen Verbindungen, offene Anfragen höchstens drainLimit,
-	//    der Socket ist zu (seine Datei fort, wenn sie noch die eigene ist).
-	dctx, cancel := context.WithTimeout(context.Background(), drainLimit)
-	switch err := srv.Shutdown(dctx); {
-	case err == nil:
-	case errors.Is(err, context.DeadlineExceeded):
-		log.Warn("offene Anfragen nach der Frist abgebrochen", "frist", drainLimit)
-		_ = srv.Close() // hart schließen; ein Fehler dabei ändert nichts mehr
-	default:
-		log.Warn("HTTP-Lauscher nicht sauber geschlossen", "err", err)
-		_ = srv.Close() // wie oben
+	// 0. systemd erfährt, dass der Dienst endet; kein Watchdog mehr (eine
+	//    laufende Probe bricht ab).
+	if err := sd.send("STOPPING=1"); err != nil {
+		log.Warn("Meldung an systemd nicht gesendet", "meldung", "STOPPING=1", "err", err)
 	}
-	cancel()
+	wdCancel()
+	<-wdDone
+	// 1. Zu Ende laufen lassen, zusammen höchstens 40 s (drain): der
+	//    Prüf-Lauf (kein neuer, ein laufender bricht ab; Run schreibt danach
+	//    ein Lebenszeichen), HTTP (keine neuen Verbindungen; offene Anfragen,
+	//    auch ein laufender "Alarm an alle", laufen zu Ende), dann die Arbeit
+	//    nebenher (Core.Bg). Nach der Frist: HTTP hart zu, noch laufende
+	//    Handler höchstens 2 s – was sie danach schreiben, lehnt die
+	//    geschlossene Ablage ab.
+	watchCancel()
+	drain(drainParts{clk: clk, log: log, watch: watchDone, srv: srv, handlers: handlers, bg: c.Bg})
 	if !srvEnded { // sonst hat waitForStop sein Ergebnis schon genommen
 		if err := <-srvDone; !errors.Is(err, http.ErrServerClosed) {
 			log.Warn("HTTP-Server endete beim Beenden mit einem Fehler", "err", err)
 		}
 	}
+	// Der Socket von listen ist zu (seine Datei fort, wenn sie noch die eigene ist).
 	if err := httpLn.Close(); err != nil && httpSock != nil {
 		log.Warn("Socket von listen nicht sauber geschlossen", "pfad", httpSock.Path(), "err", err)
 	}
+	alog.stop(time.Second)
 	// 2. Kein reload, flush oder check mehr (laufende werden abgewartet).
 	ops.close()
 	// 3. Der Prüfer der Konfiguration (er schreibt die Kopie).
@@ -263,6 +308,14 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	closeErr := closeStore()
 	if closeErr != nil {
 		log.Error("Ablage nicht sauber geschlossen", "err", closeErr)
+	}
+	if errors.Is(closeErr, store.ErrWritersHang) {
+		// server.lock gilt, bis der Prozess endet: Der Steuer-Socket bleibt
+		// offen, bis main beendet – erst dann sieht fw-alarm stop den
+		// Server fort, und ein Nachfolger findet die Sperre frei.
+		keepControl = true
+		log.Error("Ablage hängt – der Prozess endet jetzt, erst dann ist die Sperre frei")
+		return errors.Join(runErr, closeErr)
 	}
 	// 5. Zuletzt der Steuer-Zugang.
 	if !ctlEnded {

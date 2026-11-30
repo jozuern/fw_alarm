@@ -200,3 +200,22 @@ func TestFutureSilenceFromSavedAsNow(t *testing.T) {
 		t.Fatalf("Meldungen %q", got)
 	}
 }
+
+// Nach einer Auszeit des Servers gilt die Auszeit-Regel für die SCHWELLE –
+// der Text (und der Verlaufseintrag) sagt aber, wie alt der letzte Status
+// wirklich ist, wie PHP: "seit 3 Std", nicht "seit 12 min".
+func TestOfflineTextNamesRealAge(t *testing.T) {
+	b, w, _ := newChecked(t)
+	b.boxSeen(3*time.Hour, false)
+	b.runtime(func(d *model.Runtime) { d.SilenceFrom = t0.Add(-12 * time.Minute).Unix() })
+	if got := b.full(w); !strings.Contains(got, "NOTIFIED_OFFLINE") {
+		t.Fatalf("Zeile %q", got)
+	}
+	msgs := b.msgsSince(0)
+	if len(msgs) != 1 || !strings.HasPrefix(text(t, msgs[0]), "Kein Status vom ESP32 seit 3 Std") {
+		t.Fatalf("Meldungen %v", msgs)
+	}
+	if e := b.events(model.EvBoxOffline); len(e) != 1 || e[0].Int("minutes") != 180 {
+		t.Errorf("Verlauf %v", e)
+	}
+}

@@ -64,7 +64,7 @@ func (k *Checks) boxHealth(ctx context.Context, w *Watcher, now time.Time) strin
 	return k.fullSection(ctx, w, func(p *pass) string {
 		c := w.c
 		rt := c.Store.Runtime()
-		since, known := w.BoxSilentSince(now)
+		since, known := w.boxSilentIn(rt, now)
 		at := now.Unix()
 		if !p.kind("box_health").Enabled || !known || at-since.Unix() > p.threshold {
 			// Abgeschaltet oder Box offline: Die Zählung "zwei Läufe IN FOLGE"
