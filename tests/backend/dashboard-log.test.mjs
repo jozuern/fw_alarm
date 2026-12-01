@@ -281,3 +281,41 @@ describe('Menge', () => {
       ['K5', 'K4', 'K3', 'K2', 'K1'], 'Lese-Rolle');
   });
 });
+
+describe('Rotation', () => {
+  // Einträge mit Füllfeld, zusammen etwa bytes groß (das Füllfeld geht nie
+  // hinaus, es macht den Verlauf nur groß).
+  const bulk = (bytes, at) => {
+    const pad = 'x'.repeat(1000);
+    const one = JSON.stringify({ ...keyAdded(0, at), pad }).length + 1;
+    return Array.from({ length: Math.ceil(bytes / one) }, (_, i) => ({ ...keyAdded(`P${i}`, at), pad }));
+  };
+  const MB = 1024 * 1024;
+
+  it('über 5 MB: der nächste Eintrag beginnt eine neue Datei, die bisher ältere fällt weg', async () => {
+    const at = now() - 1000;
+    await backend.state.seedLog([keyAdded('ALT', at - 10)], { rotated: true });
+    const big = bulk(5.2 * MB, at);
+    await backend.state.seedLog(big);
+    assert.equal((await admin.post({ action: 'keys_add', label: 'Neu', key: 'neukey000001' })).ok, true);
+
+    const all = await backend.state.log();
+    const names = all.map((e) => e.label);
+    assert.equal(names.includes('KALT'), false, 'die alte rotierte Datei ist fort');
+    assert.equal(names.filter((n) => /^KP\d+$/.test(n)).length, big.length, 'die bisherige Datei ist jetzt die ältere');
+    assert.equal(all.at(-1).label, 'Neu');
+    // Das Dashboard liest beide Dateien weiter.
+    assert.deepEqual(labels((await admin.get('log_view', { limit: 2, filter: 'keys' })).entries),
+      ['Neu', `KP${big.length - 1}`]);
+  });
+
+  it('unter 5 MB: keine Rotation, die ältere Datei bleibt', async () => {
+    const at = now() - 1000;
+    await backend.state.seedLog([keyAdded('ALT', at - 10)], { rotated: true });
+    await backend.state.seedLog(bulk(4.8 * MB, at));
+    assert.equal((await admin.post({ action: 'keys_add', label: 'Neu', key: 'neukey000001' })).ok, true);
+    const names = (await backend.state.log()).map((e) => e.label);
+    assert.ok(names.includes('KALT'));
+    assert.equal(names.at(-1), 'Neu');
+  });
+});

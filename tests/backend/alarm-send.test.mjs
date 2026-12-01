@@ -556,6 +556,41 @@ describe('Alarm: Teilausfälle und Wiederholungen', () => {
     assert.notEqual(failed.err, '', 'die Ursache steht dabei');
   });
 
+  it('Bark leitet um (302): der Server folgt nicht - der Empfänger gilt als nicht erreicht', async () => {
+    const KEY_MOVED = 'umleitkey001';
+    const TARGET = 'umgeleitet0001';
+    backend.bark.respond = (r) => (r.key === KEY_MOVED
+      ? { status: 302, headers: { location: `${backend.bark.base}/${TARGET}` } } : null);
+    await admin.addKey('Anna', KEY_A);
+    const moved = await admin.addKey('Umgezogen', KEY_MOVED);
+    const mark = backend.bark.mark();
+    const res = await alarm();
+
+    assert.equal(res.ok, false);
+    assert.match(res.message, /^1\/2 Empfänger erreicht\./);
+    const failed = res.results.find((r) => r.id === moved.id);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.http, 302);
+    assert.ok(sentTo(KEY_MOVED, mark).length >= 1);
+    await settle();
+    assert.deepEqual(sentTo(TARGET, mark), [], 'keiner Umleitung gefolgt');
+    assert.equal(sentTo(KEY_A, mark).length, 1);
+  });
+
+  it('eine große Antwort von Bark (5 MB) ändert nichts: es zählt nur der HTTP-Code', async () => {
+    const KEY_BIG = 'grosskey0001';
+    const big = 'x'.repeat(5 * 1024 * 1024);
+    backend.bark.respond = (r) => (r.key === KEY_BIG ? { status: 200, body: big } : null);
+    const gross = await admin.addKey('Gross', KEY_BIG);
+    await admin.addKey('Anna', KEY_A);
+    const mark = backend.bark.mark();
+    const res = await alarm();
+    assert.equal(res.ok, true, JSON.stringify(res).slice(0, 300));
+    assert.equal(res.message, '2/2 Empfänger erreicht.');
+    assert.equal(res.results.find((r) => r.id === gross.id).http, 200);
+    assert.equal(sentTo(KEY_BIG, mark).length, 1);
+  });
+
   it('scheitert nur der erste Versuch, gilt der Empfänger nach dem zweiten als erreicht', async () => {
     await admin.addKey('Anna', KEY_A);
     const ben = await admin.addKey('Ben', KEY_B);

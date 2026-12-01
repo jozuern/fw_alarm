@@ -2,6 +2,7 @@
 // (Entwurf §6.2, §7) – die Gegenstücke zu den Fällen in php-storage.test.mjs,
 // die dort nur unter PHP gelten. Nur Go.
 import assert from 'node:assert/strict';
+import { statSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
   BACKEND_KIND, WATCHER_TOKEN, box, now, postForm, request, session, settle, sha256, startBackend, waitFor,
@@ -94,6 +95,31 @@ describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
       assert.equal((await admin.get('status')).command.state, 'delivered');
       const delivered = (await backend.state.log()).filter((e) => e.event === 'delivered');
       assert.equal(delivered.length, 1);
+    });
+
+    // Der Poll ist der Takt der Box (alle paar Sekunden): Bringt er nichts
+    // Neues, schreibt der Server keine Datei - sonst nutzte er die Platte im
+    // Sekundentakt ab und ein klemmendes Sichern hielte jeden Poll auf.
+    it('ein Poll ohne Neues sichert nichts', async () => {
+      await admin.addKey('Anna', 'annakey00001');
+      assert.equal((await admin.post({ action: 'enqueue', type: 'TEST' })).ok, true);
+      assert.equal((await b.poll()).kv.type, 'TEST');
+      assert.equal((await b.ack({ id: 1, result: 'executed' })).text, 'OK\n');
+      await backend.state.listVersion();   // alles gesichert
+      await settle();
+      const snapshot = () => new Map(backend.files.list()
+        .filter((name) => !name.endsWith('.tmp'))
+        .map((name) => {
+          const st = statSync(backend.files.path(name));
+          return [name, st.isFile() ? `${st.mtimeMs}:${st.size}` : 'Ordner'];
+        }));
+      const before = snapshot();
+      for (let i = 0; i < 20; i++) {
+        const r = await b.poll({ nonce: `q${i}`, last_command_id: 1 });
+        assert.equal(r.kv.type, 'NONE');
+      }
+      await settle();
+      assert.deepEqual(snapshot(), before, 'keine Datei geschrieben');
     });
   });
 

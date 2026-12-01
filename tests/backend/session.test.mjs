@@ -330,3 +330,115 @@ describe('Hinter einem Proxy', () => {
     assert.equal(spoof.status, 429, 'vorangestellter Eintrag umgeht die Sperre nicht');
   });
 });
+
+describe('Bremse: was sie zählt und wie lange sie hält', () => {
+  const PROXY = { trusted_proxies: ['127.0.0.1', '::1'], proxy_client_ip_header: 'X-Forwarded-For' };
+
+  it('IPv6: ein ganzes /64 teilt sich die Sperre, ein anderes /64 bleibt frei', async () => {
+    await backend.configure({ ...PROXY, login_max_failures: 2 });
+    for (const ip of ['2001:db8:1:2::1', '2001:db8:1:2::2']) {
+      assert.equal((await rawLogin(backend, ADMIN.user, 'falsch', { 'x-forwarded-for': ip })).status, 200, ip);
+    }
+    const sameNet = await rawLogin(backend, ADMIN.user, ADMIN.password, { 'x-forwarded-for': '2001:db8:1:2:ffff:ffff:ffff:ffff' });
+    assert.equal(sameNet.status, 429, 'dieselbe /64: gesperrt');
+    assert.deepEqual(cookies(sameNet), []);
+    const otherNet = await rawLogin(backend, ADMIN.user, ADMIN.password, { 'x-forwarded-for': '2001:db8:1:3::1' });
+    assert.equal(otherNet.status, 302, 'anderes /64: frei');
+    assert.ok(find(otherNet));
+  });
+
+  it('IPv4: jede Adresse für sich, auch im selben Netz', async () => {
+    await backend.configure({ ...PROXY, login_max_failures: 2 });
+    for (let i = 0; i < 2; i++) await rawLogin(backend, ADMIN.user, 'falsch', { 'x-forwarded-for': '198.51.100.10' });
+    assert.equal((await rawLogin(backend, ADMIN.user, ADMIN.password, { 'x-forwarded-for': '198.51.100.10' })).status, 429);
+    assert.equal((await rawLogin(backend, ADMIN.user, ADMIN.password, { 'x-forwarded-for': '198.51.100.11' })).status, 302);
+  });
+
+  it('die Sperre übersteht einen Neustart des Servers', async () => {
+    await backend.configure({ login_max_failures: 2 });
+    for (let i = 0; i < 2; i++) assert.equal((await rawLogin(backend, ADMIN.user, 'falsch')).status, 200);
+    await backend.stopServer();
+    await backend.startServer();
+    const right = await rawLogin(backend, ADMIN.user, ADMIN.password);
+    assert.equal(right.status, 429, 'nach dem Neustart weiter gesperrt');
+    assert.deepEqual(cookies(right), []);
+  });
+
+  it('ein Fehlversuch dauert mindestens 1 s, eine Anmeldung nicht', async () => {
+    let start = performance.now();
+    assert.equal((await rawLogin(backend, ADMIN.user, 'falsch')).status, 200);
+    const failed = performance.now() - start;
+    start = performance.now();
+    assert.equal((await rawLogin(backend, ADMIN.user, ADMIN.password)).status, 302);
+    const ok = performance.now() - start;
+    assert.ok(failed >= 950, `Fehlversuch nach ${Math.round(failed)} ms beantwortet`);
+    assert.ok(ok < 900, `Anmeldung brauchte ${Math.round(ok)} ms`);
+  });
+});
+
+describe('Anmeldung, wenn nichts gesichert werden kann', () => {
+  const PARTS = ['durable', 'volatile', 'history'];
+
+  it('die Anmeldung gelingt (302 mit Cookie), das Dashboard antwortet - und Fehlversuche zählen weiter', async () => {
+    await backend.configure({ login_max_failures: 2 });
+    for (const part of PARTS) await backend.storage.fail(part);
+    try {
+      const r = await rawLogin(backend, ADMIN.user, ADMIN.password);
+      assert.equal(r.status, 302);
+      const cookie = find(r);
+      assert.ok(cookie, 'Sitzungs-Cookie gesetzt');
+      const st = await status(pairOf(cookie));
+      assert.equal(st.status, 200);
+      assert.equal(JSON.parse(st.text).ok, true);
+
+      for (let i = 0; i < 2; i++) assert.equal((await rawLogin(backend, ADMIN.user, 'falsch')).status, 200);
+      assert.equal((await rawLogin(backend, ADMIN.user, ADMIN.password)).status, 429, 'die Bremse greift trotzdem');
+    } finally {
+      for (const part of PARTS) await backend.storage.repair(part);
+    }
+  });
+});
+
+describe('Sicherheits-Kopfzeilen an jeder Antwort', () => {
+  const EXPECTED = {
+    'x-frame-options': 'DENY',
+    'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'strict-origin-when-cross-origin',
+    'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+    'x-robots-tag': 'noindex, nofollow',
+  };
+  const check = (what, res) => {
+    for (const [name, value] of Object.entries(EXPECTED)) {
+      assert.equal(res.headers.get(name), value, `${what}: ${name}`);
+    }
+    // Wo eine Sitzung beginnt, ergänzt PHP "no-cache, must-revalidate" - es
+    // zählt, dass no-store dabei ist.
+    assert.match(res.headers.get('cache-control') ?? '', /(^|,\s*)no-store(,|$)/, `${what}: cache-control`);
+  };
+
+  it('Anmeldeseite, App-Hülle, Dashboard-API (401 und 200), Box-Adressen, Kurzbefehl-Link, Außen-Wächter, classic.php', async () => {
+    const base = backend.base;
+    const cookie = await loginCookie();
+    const box = (name) => postForm(`${base}/api/${name}.php`, { token: 'falsch' });
+    const tries = {
+      'Anmeldeseite': await request(`${base}/index.php`),
+      'Anmeldeseite (/)': await request(`${base}/`),
+      'Fehlversuch': await rawLogin(backend, ADMIN.user, 'falsch'),
+      'Anmeldung (302)': await rawLogin(backend, ADMIN.user, ADMIN.password),
+      'App-Hülle': await request(`${base}/index.php`, { headers: { cookie } }),
+      'API ohne Anmeldung (401)': await status(),
+      'API angemeldet (200)': await status(cookie),
+      'API unbekannte Aktion': await request(`${base}/dashboard_api.php?action=gibtesnicht`, { headers: { cookie } }),
+      'status.php (403)': await box('status'),
+      'poll.php (403)': await box('poll'),
+      'ack.php (403)': await box('ack'),
+      'keys.php (403)': await box('keys'),
+      'alive.php': await postForm(`${base}/api/alive.php`, { token: 'falsch' }),
+      'mute.php (Text)': await request(`${base}/api/mute.php?t=gibtesnicht12&state=on`),
+      'mute.php (Seite)': await request(`${base}/api/mute.php?t=gibtesnicht12&state=on`, { headers: { accept: 'text/html' } }),
+      'classic.php': await request(`${base}/classic.php`),
+    };
+    for (const [what, res] of Object.entries(tries)) check(`${what} (HTTP ${res.status})`, res);
+  });
+});

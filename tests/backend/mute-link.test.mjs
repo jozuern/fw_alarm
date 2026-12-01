@@ -328,6 +328,36 @@ describe('Bremse gegen Durchprobieren', () => {
     assert.equal(r.status, 404);
     assert.equal(r.text, TEXT.unknown);
   });
+
+  it('die Sperre übersteht einen Neustart des Servers', async () => {
+    for (let i = 0; i < 20; i++) await request(link('on', 'gibtesnicht12'));
+    await backend.stopServer();
+    await backend.startServer();
+    assert.equal((await request(link('on', 'gibtesnicht12'))).status, 429, 'nach dem Neustart weiter gesperrt');
+    const on = await call('on');
+    assert.equal(on.status, 200, 'ein gültiger Link schaltet weiter');
+    assert.equal(on.text, TEXT.on);
+  });
+
+  it('höchstens 500 Absender werden gezählt - ein neuer darüber hinaus weder gezählt noch gesperrt', async () => {
+    // Hinter dem Tunnel: Absender ist die Adresse aus X-Forwarded-For.
+    await backend.configure({ trusted_proxies: ['127.0.0.1', '::1'], proxy_client_ip_header: 'X-Forwarded-For' });
+    const from = (i) => ({ 'x-forwarded-for': `10.0.${Math.floor(i / 250)}.${(i % 250) + 1}` });
+    for (let i = 0; i < 500; i++) {
+      const r = await request(link('on', 'gibtesnicht12'), { headers: from(i) });
+      assert.equal(r.status, 404, `Absender ${i + 1}`);
+    }
+    assert.equal(await countedFailures(), 500);
+    // Der 501. Absender: nie gezählt, nie gesperrt.
+    for (let i = 0; i < 21; i++) {
+      const r = await request(link('on', 'gibtesnicht12'), { headers: { 'x-forwarded-for': '192.0.2.77' } });
+      assert.equal(r.status, 404, `neuer Absender, Versuch ${i + 1}`);
+    }
+    assert.equal(await countedFailures(), 500, 'nichts dazugezählt');
+    // Ein schon gezählter Absender zählt weiter und wird gesperrt.
+    for (let i = 0; i < 19; i++) await request(link('on', 'gibtesnicht12'), { headers: from(0) });
+    assert.equal((await request(link('on', 'gibtesnicht12'), { headers: from(0) })).status, 429);
+  });
 });
 
 describe('Link-Vorschauen schalten nichts um', () => {

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  ADMIN, BACKEND_KIND, box, rawLogin, request, session, sleep, startBackend, waitFor,
+  ADMIN, BACKEND_KIND, STATUS_KEY, box, rawLogin, request, session, sleep, startBackend, waitFor,
 } from './harness.mjs';
 
 const FAILED = 'Login fehlgeschlagen.';
@@ -209,6 +209,43 @@ describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'n
         assert.equal(await backend.state.listVersion(), version);
       });
     }
+
+    // Meldungen an den Admin aus Anfragen der Box und des Kurzbefehls: Der
+    // Status-Key antwortet erst nach 4 s - die Antwort darf darauf nicht warten.
+    const slowAdmin = () => {
+      backend.bark.respond = (r) => (r.key === STATUS_KEY ? { status: 200, delayMs: 4000 } : null);
+    };
+    const notifyOn = async (type) => {
+      assert.equal((await admin.post({ action: 'notify_set', type, key: 'enabled', value: '1' })).ok, true);
+    };
+
+    it('Status-Push nach einem Absturz mit eingeschaltetem box_restart: "OK" in unter 1 s, die Meldung kommt danach', async () => {
+      await notifyOn('box_restart');
+      await b.status({ uptime_s: '5000' });
+      await backend.state.ageBoxStatus(100);
+      slowAdmin();
+      for (const [name, push] of [['neue Firmware', (f) => b.status(f)], ['alte Firmware', (f) => b.oldStatus(f)]]) {
+        const mark = backend.bark.mark();
+        const { ms, value } = await timed(() => push({ uptime_s: '20', reset_reason: 'panic' }));
+        assert.equal(value.text, 'OK\n', name);
+        assert.ok(ms < QUICK_MS, `${name}: Status-Push brauchte ${Math.round(ms)} ms`);
+        await waitFor(() => backend.bark.to(STATUS_KEY, mark).find((r) => r.fields.title === 'Alarm-Box neu gestartet'),
+          `${name}: Meldung "neu gestartet"`, 10000);
+        // Für die nächste Runde: wieder eine lange laufende Box.
+        await push({ uptime_s: '5000' });
+        await backend.state.ageBoxStatus(100);
+      }
+    });
+
+    it('Kurzbefehl-Link mit eingeschaltetem mute_changed: Antwort in unter 1 s, die Meldung kommt danach', async () => {
+      await notifyOn('mute_changed');
+      slowAdmin();
+      const mark = backend.bark.mark();
+      const { ms, value } = await timed(() => request(linkOf(anna, 'on')));
+      assert.equal(value.text, 'ok=1\nmuted=1\n');
+      assert.ok(ms < QUICK_MS, `Kurzbefehl-Link brauchte ${Math.round(ms)} ms`);
+      await waitFor(() => backend.bark.to(STATUS_KEY, mark).length > 0, 'Meldung an den Admin', 10000);
+    });
 
     it('während "Alarm an alle" an einen langsamen Empfänger antwortet keys_add in unter 1 s', async () => {
       const run = await alarmRunning();

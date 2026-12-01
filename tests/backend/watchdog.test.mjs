@@ -890,3 +890,53 @@ describe('Wie gemeldet wird (Einstellungen "Meldungen an mich")', () => {
     assert.equal(backend.bark.to('deputykey001', mark).length, 1);
   });
 });
+
+// ---- Dieselben Regeln mit der alten Firmware ---------------------------------
+// Die Box im Betrieb sendet bis zum Flashen den älteren Stand (ohne alarm_seq,
+// alarm_source, core, max_alloc_heap, alarm_gaveup).
+describe('Alte Firmware', () => {
+  it('Box offline und wieder da: einmal OFFLINE, einmal wieder ONLINE', async () => {
+    await b.oldStatus();
+    await ageStatus(700);
+    let mark = backend.bark.mark();
+    let out = await run();
+    assert.ok(parts(out).includes('NOTIFIED_OFFLINE'), out);
+    let sent = toAdmin(mark);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].fields.title, 'Alarm-Box OFFLINE');
+    assert.match(text(sent[0]), /^Kein Status vom ESP32 seit 12 min\. /);
+    assert.equal((await systemLog('box_offline')).length, 1);
+
+    await b.oldStatus();
+    mark = backend.bark.mark();
+    out = await run();
+    assert.ok(says(out, 'NOTIFIED_RECOVERED'), out);
+    sent = toAdmin(mark);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].fields.title, 'Alarm-Box wieder ONLINE');
+    assert.equal((await systemLog('box_recovered')).length, 1);
+  });
+
+  it('Auffälligkeiten an der Box: eine unauffällige Box ohne max_alloc_heap meldet nichts', async () => {
+    await notifySet('box_health', 'enabled', 1);
+    await b.oldStatus();
+    const mark = backend.bark.mark();
+    for (let i = 0; i < 3; i++) {
+      const out = await run();
+      assert.doesNotMatch(out, /HEALTH_/, `Lauf ${i + 1}: ${out}`);
+    }
+    assert.deepEqual(toAdmin(mark), []);
+  });
+
+  it('Auffälligkeiten an der Box: schwaches WLAN wird auch ohne max_alloc_heap gemeldet - ohne "Speicher zerstueckelt"', async () => {
+    await notifySet('box_health', 'enabled', 1);
+    await b.oldStatus({ rssi: '-85' });
+    const mark = backend.bark.mark();
+    assert.ok(parts(await run()).includes('HEALTH_ISSUES (1)'));
+    assert.ok(says(await run(), 'HEALTH_NOTIFIED'));
+    const [sent] = toAdmin(mark);
+    const body = text(sent);
+    assert.match(body, /^WLAN schwach \(-85 dBm\)\. /);
+    assert.doesNotMatch(body, /zerstueckelt/);
+  });
+});

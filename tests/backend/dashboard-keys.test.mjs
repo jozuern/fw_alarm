@@ -191,6 +191,66 @@ describe('Neue Kurzbefehl-Links (keys_new_mute_token)', () => {
   });
 });
 
+describe('Alte Link-Form key=<Bark-Key> nach dem Ersetzen', () => {
+  const keyLink = async (key, state) => {
+    const r = await request(`${backend.base}/api/mute.php?${new URLSearchParams({ key, state })}`);
+    return { status: r.status, text: r.text };
+  };
+
+  it('keys_replace_key entwertet den alten key=-Link; der neue Key und der Token-Link schalten', async () => {
+    const anna = await admin.addKey('Anna', ANNA_KEY);
+    assert.equal((await keyLink(ANNA_KEY, 'on')).status, 200, 'vor dem Ersetzen gilt der alte Key');
+    assert.equal((await keyLink(ANNA_KEY, 'off')).status, 200);
+    assert.equal((await admin.post({ action: 'keys_replace_key', id: anna.id, key: ANNA_KEY_NEW })).ok, true);
+    const v0 = await version();
+
+    const old = await keyLink(ANNA_KEY, 'on');
+    assert.equal(old.status, 404, `alter key=-Link: ${old.text}`);
+    assert.equal(old.text, 'ok=0\nerror=unbekannter Empfaenger\n');
+    assert.equal((await entry(anna.id)).muted, false, 'der alte Link hat nichts geschaltet');
+    assert.equal(await version(), v0);
+
+    const fresh = await keyLink(ANNA_KEY_NEW, 'on');
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.text, 'ok=1\nmuted=1\n');
+    assert.equal((await entry(anna.id)).muted, true);
+    const byToken = await mute(anna.mute_token, 'off');
+    assert.equal(byToken.status, 200, 'der Token-Link gilt weiter');
+    assert.equal((await entry(anna.id)).muted, false);
+  });
+});
+
+describe('Laut im Dashboard beendet "dauerhaft stumm"', () => {
+  it('keys_mute muted=0 löscht auch das Dauer-Flag - mit eigenem Eintrag im Verlauf', async () => {
+    const anna = await admin.addKey('Anna', ANNA_KEY);
+    assert.equal((await admin.post({ action: 'keys_set_mute_permanent', id: anna.id, permanent: '1' })).ok, true);
+    let k = await entry(anna.id);
+    assert.equal(k.muted, true);
+    assert.equal(k.mute_permanent, true);
+    const v0 = await version();
+
+    assert.equal((await admin.post({ action: 'keys_mute', id: anna.id, muted: '0' })).ok, true);
+    k = await entry(anna.id);
+    assert.equal(k.muted, false);
+    assert.equal(k.mute_permanent, false);
+    assert.ok(await version() > v0, 'laut ist eine Änderung für die Box');
+
+    const log = await admin.log('keys');
+    const ended = log.filter((e) => e.event === 'key_mute_permanent');
+    assert.equal(ended.length, 2, 'einmal gesetzt, einmal beendet');
+    assert.equal(ended[0].permanent, false);
+    assert.equal(ended[0].source, 'dashboard');
+    assert.equal(ended[0].label, 'Anna');
+    assert.equal(log.find((e) => e.event === 'key_unmuted').source, 'dashboard');
+
+    // Wieder stumm geschaltet ist es eine gewöhnliche Stummschaltung.
+    assert.equal((await admin.post({ action: 'keys_mute', id: anna.id, muted: '1' })).ok, true);
+    k = await entry(anna.id);
+    assert.equal(k.muted, true);
+    assert.equal(k.mute_permanent, false);
+  });
+});
+
 describe('Verlauf', () => {
   it('die Ereignisse stehen drin - ohne Telefonnummer, ohne Klartext-Key, ohne Token', async () => {
     const r1 = await admin.post({ action: 'keys_add', label: 'Telefon', key: PHONE_KEY, phone: '+49 171 99887' });

@@ -26,28 +26,29 @@ die Chrome-Szenarien (`tests/dashboard/e2e/run.mjs`, README unter `tests/dashboa
 
 | Datei | Was sie festhält |
 |---|---|
-| `box-status.test.mjs` | Status-Push: Token, gespeicherte Felder, Relaisalarm und Neustart im Verlauf, veraltete Pushs, fremde Boards |
-| `box-poll-ack.test.mjs` | Befehle: Klartext-Antwort, Auslieferung höchstens einmal, Quittung, Verfall, Nummern, Sicherungen des Demo-Alarms, Aufräumen im Poll |
+| `box-status.test.mjs` | Status-Push: Token, gespeicherte Felder, Relaisalarm und Neustart im Verlauf, veraltete Pushs, fremde Boards samt Zeitfenster des Hinweises (7 Tage, 24 Std) – jede Regel auch mit der alten Firmware |
+| `box-poll-ack.test.mjs` | Befehle: Klartext-Antwort, Token nur im Rumpf, Auslieferung höchstens einmal, Quittung, Verfall, Nummern, Sicherungen des Demo-Alarms (auch alte Firmware), Hinweis auf die Sperrzeit nach einem Demo-Alarm (nur alte Firmware), Aufräumen im Poll samt Meldung `mute_expired` erst nach dem Sichern |
 | `box-keys.test.mjs` | Empfängerliste für die Box: Format, Stumm, Demo, Grenzen der Liste, Versionen und ids |
 | `alive.test.mjs` | Lebenszeichen für den Außen-Wächter |
-| `mute-link.test.mjs` | Kurzbefehl-Link: Text und Browser-Seite, Vorschauen, Bremse, dauerhaft stumm |
-| `watchdog.test.mjs` | Wächter: Box offline/wieder da, Selbsttest, Erinnerungen, Außen-Wächter, wie Meldungen rausgehen |
-| `alarm-send.test.mjs` | Alarm, Entwarnung und Test-Push direkt an Bark: Felder, Empfänger, bestätigter Modus, Teilausfall, Nachsendung |
-| `session.test.mjs` | Anmeldung und Sitzung: Cookie, keine Sitzung für Unbekannte, `Sec-Fetch-Site`, Passwortwechsel, Abmelden, `classic.php`, Bremse gegen Durchprobieren, hinter einem Proxy |
+| `mute-link.test.mjs` | Kurzbefehl-Link: Text und Browser-Seite, Vorschauen, Bremse (übersteht einen Neustart, höchstens 500 gezählte Absender), dauerhaft stumm |
+| `watchdog.test.mjs` | Wächter: Box offline/wieder da, Selbsttest, Erinnerungen, Außen-Wächter, wie Meldungen rausgehen; Box offline und Auffälligkeiten auch mit der alten Firmware (ohne `max_alloc_heap`) |
+| `alarm-send.test.mjs` | Alarm, Entwarnung und Test-Push direkt an Bark: Felder, Empfänger, bestätigter Modus, Teilausfall (auch Umleitung und große Antwort von Bark), Nachsendung |
+| `session.test.mjs` | Anmeldung und Sitzung: Cookie, keine Sitzung für Unbekannte, `Sec-Fetch-Site`, Passwortwechsel, Abmelden, `classic.php`, Bremse gegen Durchprobieren (IPv4 einzeln, IPv6 je /64, übersteht einen Neustart, 1 s Pause je Fehlversuch), hinter einem Proxy, Anmeldung ohne Sichern, Sicherheits-Kopfzeilen an jeder Antwort |
 | `dashboard-access.test.mjs` | Zugangsregeln aller Dashboard-Aktionen (Anmeldung, Methode, CSRF als Kopfzeile oder Feld, Rolle), Felder der Status-Antwort |
-| `dashboard-keys.test.mjs` | Empfänger pflegen: umbenennen, Key ersetzen, Telefonnummer, neue Kurzbefehl-Links, Datenordner nicht beschreibbar |
+| `dashboard-keys.test.mjs` | Empfänger pflegen: umbenennen, Key ersetzen (entwertet den alten `key=`-Link), Telefonnummer, neue Kurzbefehl-Links, „laut“ beendet „dauerhaft stumm“, Datenordner nicht beschreibbar |
 | `dashboard-settings.test.mjs` | Einstellung „Automatisch wieder laut nach“: Stufen, Wert aus der Konfiguration, Verlauf |
 | `dashboard-notify.test.mjs` | Meldungen an den Admin: Liste, Einstellen, Probe-Meldung, Meldungen bei der Anmeldung |
-| `dashboard-log.test.mjs` | Verlauf im Dashboard: freigegebene Felder, Filter, Menge, rotierte Datei |
+| `dashboard-log.test.mjs` | Verlauf im Dashboard: freigegebene Felder, Filter, Menge, rotierte Datei, Rotation ab 5 MB |
 | `php-storage.test.mjs` | Nur PHP (unter einer anderen Fassung übersprungen): was allein an PHPs Ablage hängt (Sperren, kaputte Dateien, `.bak`, `health_check_url`, Wächter als eigener Prozess) und was die Go-Fassung bewusst anders regelt – die Fälle stehen unverändert so da wie in ihrer Herkunftsdatei |
 | `php-health.test.mjs` | Nur PHP: Selbsttest des Datenordners (`api/health.php`): Antwort, Störungen, über einen Proxy 404 |
 | `go-box.test.mjs` | Nur Go: Box-Protokoll, wo die Go-Fassung bewusst anders regelt – eine höhere Listen-Version der Box hebt die des Servers sofort darüber (nur die eingestellte Box) |
-| `go-storage.test.mjs` | Nur Go: die Gegenstücke zu `php-storage.test.mjs` – was gilt, wenn nichts gesichert werden kann (der Status-Push gilt im Speicher und wird mit 200 bestätigt; der Poll antwortet 200 `type=NONE` und liefert einen Befehl erst aus, wenn „ausgeliefert“ gesichert ist; der Alarm geht raus) und der Notbetrieb (Alarm an die Not-Kopie, ohne sie an die Not-Liste; eine im Demo-Modus gesicherte Not-Kopie zeigt der Status als Demo-Modus) |
+| `go-storage.test.mjs` | Nur Go: die Gegenstücke zu `php-storage.test.mjs` – was gilt, wenn nichts gesichert werden kann (der Status-Push gilt im Speicher und wird mit 200 bestätigt; der Poll antwortet 200 `type=NONE` und liefert einen Befehl erst aus, wenn „ausgeliefert“ gesichert ist; ein Poll ohne Neues schreibt keine Datei; der Alarm geht raus) und der Notbetrieb (Alarm an die Not-Kopie, ohne sie an die Not-Liste; eine im Demo-Modus gesicherte Not-Kopie zeigt der Status als Demo-Modus) |
+| `go-web.test.mjs` | Nur Go: nur die Adressen der Tabelle antworten (alles andere 404 ohne Rumpf und ohne Umleitung), mehrfache Schrägstriche ohne Umleitung, Rumpf über 64 kB: 413 (unter PHP antwortet hier `php -S`, nicht Nginx) |
 | `go-guard.test.mjs` | Nur Go: Probe-Sperre – Alarm, Entwarnung, Test-Push und Info „wieder laut“ nur an die freigegebenen Keys, eine abgelaufene hält nichts, eine mehr als 3 Stunden voraus wird nicht angenommen |
 | `go-session.test.mjs` | Nur Go: keine gespeicherte Sitzung für Unbekannte (`sessions.json` des Servers), welche Antwort welches Cookie setzt – Sitzung und Geräte-Ausweis `boss925_device` (Sitzung zuerst), Abmelden löscht nur die Sitzung |
-| `go-concurrency.test.mjs` | Nur Go: viele Anfragen zugleich – ein Befehl geht bei 20 gleichzeitigen Polls genau einmal hinaus, die Bremse der Anmeldung zählt gleichzeitige Versuche richtig, gleichzeitige Änderungen gehen nicht verloren (ids, Tokens, Version), und keine Antwort an Box, Kurzbefehl oder Dashboard wartet auf Bark |
+| `go-concurrency.test.mjs` | Nur Go: viele Anfragen zugleich – ein Befehl geht bei 20 gleichzeitigen Polls genau einmal hinaus, die Bremse der Anmeldung zählt gleichzeitige Versuche richtig, gleichzeitige Änderungen gehen nicht verloren (ids, Tokens, Version), und keine Antwort an Box, Kurzbefehl oder Dashboard wartet auf Bark (auch nicht auf Meldungen an den Admin wie `box_restart`, `mute_changed`) |
 | `go-restart.test.mjs` | Nur Go: Neustart und hartes Ende – ein Neustart verliert nichts, Anhalten wartet einen laufenden Alarm ab, nach einem harten Ende kein Befehl doppelt, kein Relaisalarm doppelt oder verloren, ein unterbrochener Alarm wird gemeldet und nie von selbst nachgesendet; zweites `serve` auf demselben Ordner; kaputte Zustandsdatei: Rückfall auf die Vorfassung mit Rücksprung der Nummern (+ 1000), beide kaputt: Notbetrieb |
-| `go-config.test.mjs` | Nur Go: kaputte `config.toml` im Betrieb – es gilt die letzte gültige Fassung, alle Sitzungen enden, Meldung an den Admin; ein Neustart nimmt die Kopie, die reparierte Datei gilt wieder; ein bloßer Hinweis beendet keine Sitzung |
+| `go-config.test.mjs` | Nur Go: kaputte `config.toml` im Betrieb – es gilt die letzte gültige Fassung, alle Sitzungen enden, Meldung an den Admin; ein Neustart nimmt die Kopie, die reparierte Datei gilt wieder; ein bloßer Hinweis beendet keine Sitzung; eine geänderte Fassung gilt erst nach 2 s Ruhe; `listen = "unix:…"` ohne `proxy_client_ip_header` ist fehlerhaft; die Kopie ist 0600 (nur Linux) |
 | `go-driver.test.mjs` | Nur Go: der Treiber selbst – Starten, Anhalten, hartes Beenden, zweiter Server auf demselben Ordner, Konfiguration und der Wächter, der nie ein fremdes `bark_host` schreibt, Neustarts ohne tote Verbindungen, jeder Helfer schreibt, was der Server annimmt, die Prüfung nach jedem Start, Sichern scheitern lassen |
 
 ## Regeln für neue Tests

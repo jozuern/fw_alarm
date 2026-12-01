@@ -5,9 +5,11 @@
 // Sitzung. Jeder Text kommt aus backend.configText() und behält seine
 // bark_host-Zeile (der Prüfstand lehnt alles andere ab). Nur Go.
 import assert from 'node:assert/strict';
+import { rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  ADMIN, BACKEND_KIND, OTHER_PASSWORD_HASH, READER, STATUS_KEY, rawLogin, session, settle, sleep, startBackend, waitFor,
+  ADMIN, BACKEND_KIND, OTHER_PASSWORD_HASH, READER, STATUS_KEY, box, rawLogin, session, settle, sleep, startBackend, waitFor,
 } from './harness.mjs';
 
 const FAILED = 'Login fehlgeschlagen.';
@@ -109,5 +111,44 @@ describe('Kaputte Konfiguration (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur
     }
     await settle();
     assert.deepEqual(toAdmin(mark), []);
+  });
+
+  it('eine geänderte Fassung gilt erst, wenn sie 2 s unverändert blieb', async () => {
+    const admin = await session(backend);
+    await box(backend).status();
+    await backend.state.ageBoxStatus(600);
+    assert.equal((await admin.get('status')).offline, true, 'Schwelle ab Werk: 180 s');
+    const start = performance.now();
+    const written = backend.writeRawConfig(backend.configText({ offline_after_seconds: 6000 }));
+    // Wann das Dashboard die neue Schwelle zum ersten Mal zeigt. Geschrieben
+    // wird die Datei erst nach dem Start dieser Uhr - die gemessene Zeit ist
+    // also höchstens länger als die Ruhe des Prüfers, nie kürzer.
+    const appliedAfter = await waitFor(async () => (!(await admin.get('status')).offline ? performance.now() - start : 0),
+      'neue Schwelle gilt', 10000);
+    assert.equal((await written).config_ok, '1');
+    assert.ok(appliedAfter >= 1900, `nach ${Math.round(appliedAfter)} ms übernommen`);
+  });
+
+  it('listen auf einem Unix-Socket ohne proxy_client_ip_header ist fehlerhaft, mit ist sie in Ordnung', async () => {
+    const probe = join(backend.root, 'unix-probe.toml');
+    const unix = (overrides) => backend.configText(overrides).replace(/^listen = .*$/m, 'listen = "unix:/run/fw-alarm/http.sock"');
+    try {
+      writeFileSync(probe, unix({}));
+      let r = await backend.cli(['check-config', '--config', probe]);
+      assert.equal(r.code, 1, r.stdout + r.stderr);
+      assert.match(r.stdout + r.stderr, /listen auf einem Unix-Socket braucht proxy_client_ip_header/);
+
+      writeFileSync(probe, unix({ proxy_client_ip_header: 'CF-Connecting-IP' }));
+      r = await backend.cli(['check-config', '--config', probe]);
+      assert.equal(r.code, 0, r.stdout + r.stderr);
+    } finally {
+      rmSync(probe, { force: true });
+    }
+  });
+
+  it('die Kopie config.last-good.toml darf nur der Server lesen (0600)', { skip: process.platform === 'win32' && 'Rechte-Bits gibt es unter Windows nicht' }, async () => {
+    await backend.writeRawConfig(backend.configText({ offline_after_seconds: 600 }));
+    const mode = statSync(backend.files.path('config.last-good.toml')).mode & 0o777;
+    assert.equal(mode.toString(8), '600');
   });
 });

@@ -79,7 +79,8 @@ export function freePort() {
 // nach Key-Präfix: fail -> 500, bad -> 400, slow -> 200 nach slowMs,
 // drop -> Verbindung kappen (Transportfehler), sonst 200. Ein Test kann mit
 // bark.respond = (anfrage) => ({status: 503}) alles überschreiben (null =
-// Standard).
+// Standard); dazu headers (Kopfzeilen der Antwort, z.B. location) und body
+// (Rumpf statt der kleinen JSON-Antwort).
 export async function startBarkMock() {
   const mock = { requests: [], slowMs: 1500, respond: null };
   const sockets = new Set();
@@ -121,7 +122,8 @@ export async function startBarkMock() {
       const status = plan.status ?? 200;
       const answer = () => {
         res.statusCode = status;
-        res.end(JSON.stringify({ code: status, message: status === 200 ? 'success' : 'mock' }));
+        for (const [name, value] of Object.entries(plan.headers ?? {})) res.setHeader(name, value);
+        res.end(plan.body ?? JSON.stringify({ code: status, message: status === 200 ? 'success' : 'mock' }));
       };
       if (plan.delayMs) setTimeout(answer, plan.delayMs); else answer();
     });

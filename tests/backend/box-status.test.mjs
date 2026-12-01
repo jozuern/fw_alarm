@@ -340,3 +340,175 @@ describe('Welche Box zählt (box_device_id)', () => {
     assert.match(hint, /AUSGEFALLEN/);
   });
 });
+
+// ---- Dieselben Regeln mit der alten Firmware ---------------------------------
+// Die Box im Betrieb sendet bis zum Flashen den älteren Stand (ohne alarm_seq,
+// alarm_source, core, max_alloc_heap, alarm_gaveup). Jede Regel oben, die an
+// einem Status-Push hängt, gilt für sie genauso.
+describe('Status-Push der alten Firmware (Schonfrist, Brücke)', () => {
+  it('während einer laufenden Alarm-Zustellung erst nach 10 min offline (alte Firmware)', async () => {
+    await b.oldStatus({ alarm_pending: '1' });
+    await ageStatus(400);
+    assert.equal((await admin.get('status')).offline, false);
+    await ageStatus(601);
+    assert.equal((await admin.get('status')).offline, true);
+  });
+
+  it('über die Brücke gekommen? Es zählt die Kopfzeile X-FW-Bridge, kein Feld (alte Firmware)', async () => {
+    await b.oldStatus({}, { 'X-FW-Bridge': '1' });
+    assert.equal((await backend.state.boxStatus()).via_bridge, '1');
+    await b.oldStatus({ via_bridge: '1' });
+    assert.equal((await backend.state.boxStatus()).via_bridge, '0');
+  });
+});
+
+describe('Veralteter Push (alte Firmware)', () => {
+  it('ein Push, der NACH einem jüngeren ankommt, wird bestätigt, aber nicht verarbeitet', async () => {
+    await b.oldStatus({ uptime_s: '5000', last_alarm: 'nie' });
+    await ageStatus(-30);
+    const late = await b.oldStatus({ uptime_s: '4000', rssi: '-99', last_alarm: 'ALT', reset_reason: 'panic' });
+    assert.equal(late.text, 'OK\n');
+    const stored = await backend.state.boxStatus();
+    assert.equal(stored.uptime_s, '5000');
+    assert.equal(stored.rssi, '-61');
+    assert.deepEqual(await relayAlarms(), []);
+    assert.deepEqual(await restarts(), []);
+  });
+});
+
+describe('Neustart der Box (alte Firmware)', () => {
+  it('nach einem Absturz (kleinere Laufzeit, reset_reason panic): Eintrag im Verlauf', async () => {
+    await b.oldStatus({ uptime_s: '5000' });
+    await ageStatus(100);
+    await b.oldStatus({ uptime_s: '20', reset_reason: 'panic' });
+    const found = await restarts();
+    assert.equal(found.length, 1);
+    assert.equal(found[0].reason, 'panic');
+  });
+
+  it('Watchdog und Spannungseinbruch zählen ebenfalls, ein normales Einschalten nicht', async () => {
+    await b.oldStatus({ uptime_s: '5000' });
+    for (const reason of ['task_wdt', 'int_wdt', 'wdt', 'brownout', 'poweron', 'software', 'external']) {
+      await ageStatus(100);
+      await b.oldStatus({ uptime_s: '5000' });
+      await ageStatus(100);
+      await b.oldStatus({ uptime_s: '20', reset_reason: reason });
+    }
+    assert.deepEqual((await restarts()).map((e) => e.reason).reverse(), ['task_wdt', 'int_wdt', 'wdt', 'brownout']);
+  });
+
+  it('Absturz-Schleife, bei der die Laufzeit nicht sinkt: erkannt am Startzeitpunkt', async () => {
+    await b.oldStatus({ uptime_s: '12' });
+    await ageStatus(100);
+    await b.oldStatus({ uptime_s: '13', reset_reason: 'task_wdt' });
+    assert.equal((await restarts()).length, 1);
+  });
+
+  it('eine seit Wochen laufende Box ist nach einer Uhr-Korrektur des Servers NICHT neu gestartet', async () => {
+    await b.oldStatus({ uptime_s: '5000' });
+    await ageStatus(100);
+    await b.oldStatus({ uptime_s: '5050', reset_reason: 'panic' });
+    assert.deepEqual(await restarts(), []);
+  });
+
+  it('ein anderes Board ist kein Neustart der Box', async () => {
+    await b.oldStatus({ uptime_s: '5000' });
+    await ageStatus(100);
+    await box(backend, { device_id: 'bastel-1' }).oldStatus({ uptime_s: '20', reset_reason: 'panic' });
+    assert.deepEqual(await restarts(), []);
+  });
+
+  it('die Meldung an den Admin gibt es nur, wenn sie eingeschaltet ist', async () => {
+    await b.oldStatus({ uptime_s: '5000' });
+    await ageStatus(100);
+    let mark = backend.bark.mark();
+    await b.oldStatus({ uptime_s: '20', reset_reason: 'panic' });
+    await settle();
+    assert.deepEqual(backend.bark.since(mark), [], 'ab Werk aus');
+
+    assert.equal((await admin.post({ action: 'notify_set', type: 'box_restart', key: 'enabled', value: '1' })).ok, true);
+    await b.oldStatus({ uptime_s: '5000' });
+    await ageStatus(100);
+    mark = backend.bark.mark();
+    const pushed = await b.oldStatus({ uptime_s: '20', reset_reason: 'panic' });
+    assert.equal(pushed.text, 'OK\n');
+    const [sent] = await waitFor(() => backend.bark.to(STATUS_KEY, mark), 'Meldung "neu gestartet"');
+    assert.equal(sent.fields.title, 'Alarm-Box neu gestartet');
+    assert.match(sent.fields.body, /einem ABSTURZ \(Panic\)/);
+  });
+});
+
+describe('Welche Box zählt (box_device_id, alte Firmware)', () => {
+  it('ein fremdes Board wird angenommen, ändert aber weder Status noch Verlauf', async () => {
+    await backend.configure({ box_device_id: 'fw-box-1' });
+    const foreign = box(backend, { device_id: 'bastel-1' });
+    await b.oldStatus({ rssi: '-61' });
+    await foreign.oldStatus({ rssi: '-99' });
+    const second = await foreign.oldStatus({ rssi: '-99', last_alarm: 'FREMD' });
+    assert.equal(second.status, 200);
+    assert.equal(second.text, 'OK\n');
+
+    const stored = await backend.state.boxStatus();
+    assert.equal(stored.device_id, 'fw-box-1');
+    assert.equal(stored.rssi, '-61');
+    assert.deepEqual(await relayAlarms(), []);
+    const hint = (await admin.get('status')).device_hint;
+    assert.match(hint, /fremdes Board/);
+    assert.match(hint, /bastel-1/);
+  });
+
+  it('verstummt die echte Box, bleibt sie trotz pushendem Bastel-Board offline', async () => {
+    await backend.configure({ box_device_id: 'fw-box-1' });
+    await b.oldStatus();
+    await ageStatus(600);
+    await box(backend, { device_id: 'bastel-1' }).oldStatus();
+    assert.equal((await admin.get('status')).offline, true);
+  });
+
+  it('ohne box_device_id: Hinweis, sobald sich mehrere Boards mit dem Token melden', async () => {
+    await b.oldStatus();
+    assert.equal((await admin.get('status')).device_hint, '');
+    await box(backend, { device_id: 'bastel-1' }).oldStatus();
+    assert.match((await admin.get('status')).device_hint, /Mehrere Boards melden sich/);
+  });
+
+  it('schweigt eins von mehreren Boards, warnt das Dashboard vor einem verdeckten Ausfall', async () => {
+    await b.oldStatus();
+    await box(backend, { device_id: 'bastel-1' }).oldStatus();
+    await backend.state.ageDevice('fw-box-1', 900);
+    const hint = (await admin.get('status')).device_hint;
+    assert.match(hint, /^ACHTUNG/);
+    assert.match(hint, /fw-box-1/);
+    assert.match(hint, /AUSGEFALLEN/);
+  });
+});
+
+describe('Hinweis auf mehrere Boards: die Zeitfenster', () => {
+  // Knapp innerhalb bzw. knapp außerhalb (eine Minute Luft: zwischen dem
+  // Zurückdrehen und dem Lesen vergeht Zeit).
+  const DAY = 86400;
+  const WEEK = 7 * DAY;
+
+  it('ohne box_device_id: ein Board, das sich vor knapp 7 Tagen zuletzt meldete, zählt noch - danach nicht mehr', async () => {
+    await b.status();
+    await box(backend, { device_id: 'bastel-1' }).status();
+    await backend.state.ageDevice('bastel-1', WEEK - 60);
+    const hint = (await admin.get('status')).device_hint;
+    assert.match(hint, /^ACHTUNG/, 'das schweigende Board ist noch im Fenster');
+    assert.match(hint, /bastel-1/);
+
+    await backend.state.ageDevice('bastel-1', WEEK + 60);
+    assert.equal((await admin.get('status')).device_hint, '', 'nach 7 Tagen fällt es aus dem Fenster');
+  });
+
+  it('mit box_device_id: ein fremdes Board wird 24 Std lang genannt, danach nicht mehr', async () => {
+    await backend.configure({ box_device_id: 'fw-box-1' });
+    await b.status();
+    await box(backend, { device_id: 'bastel-1' }).status();
+    await backend.state.ageDevice('bastel-1', DAY - 60);
+    assert.match((await admin.get('status')).device_hint, /fremdes Board.*bastel-1/);
+
+    await backend.state.ageDevice('bastel-1', DAY + 60);
+    assert.equal((await admin.get('status')).device_hint, '');
+  });
+});

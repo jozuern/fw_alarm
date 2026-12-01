@@ -44,7 +44,9 @@ try {
   console.error(`FEHLER: ${scenario}: ${e.stack || e}`);
   code = 1;
 } finally {
-  if (browser) await browser.close();
+  // Bleibt das Chrome-Profil liegen, nennt close() den Ordner - der Lauf gilt
+  // dann nicht als sauber.
+  if (browser && !(await browser.close())) code = 1;
   if (backend) await backend.stop();
 }
 process.exit(code);

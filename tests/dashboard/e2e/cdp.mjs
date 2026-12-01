@@ -128,14 +128,64 @@ class Browser {
     return page;
   }
 
+  // Beendet Chrome und löscht das Profil - immer, auch unter Windows: Erst
+  // geordnet über Browser.close (Chrome beendet dabei seine Kindprozesse -
+  // Renderer, GPU -, die sonst Dateien im Profil offen halten), dann auf das
+  // Ende des Prozesses warten (notfalls hart beenden) und das Profil mit
+  // Wiederholungen löschen (Windows gibt Dateien oft erst kurz danach frei).
+  // Liefert true, wenn das Profil fort ist; sonst nennt es den Ordner.
   async close() {
     for (const p of this.pages) {
       try { p.ws.close(); } catch { /* egal */ }
     }
-    this.proc.kill();
-    await sleep(300);
-    try { rmSync(this.profile, { recursive: true, force: true }); } catch { /* egal */ }
+    await endChrome(this.proc, this.port);
+    return removeProfile(this.profile);
   }
+}
+
+// Wahr, sobald der Prozess beendet ist (oder nach ms: falsch).
+function exitedWithin(proc, ms) {
+  if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { proc.off('exit', done); resolve(false); }, ms);
+    function done() { clearTimeout(timer); resolve(true); }
+    proc.once('exit', done);
+  });
+}
+
+// Chrome über den Browser-Zugang des DevTools-Protokolls schließen.
+async function askChromeToClose(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) });
+  const { webSocketDebuggerUrl } = await res.json();
+  const ws = new WebSocket(webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve);
+    ws.addEventListener('error', () => reject(new Error('WebSocket-Fehler')));
+    setTimeout(() => reject(new Error('keine Verbindung zum Browser')), 2000).unref();
+  });
+  // Eine Antwort kommt oft nicht mehr - Chrome schließt die Verbindung beim Beenden.
+  ws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+}
+
+async function endChrome(proc, port) {
+  try { await askChromeToClose(port); } catch { /* läuft nicht (mehr) oder antwortet nicht - dann hart */ }
+  if (await exitedWithin(proc, 5000)) return;
+  proc.kill();
+  if (await exitedWithin(proc, 5000)) return;
+  proc.kill('SIGKILL');
+  await exitedWithin(proc, 5000);
+}
+
+async function removeProfile(profile) {
+  for (let i = 0; i < 40; i++) {
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      return true;
+    } catch { /* unter Windows noch belegt - gleich noch einmal */ }
+    await sleep(250);
+  }
+  console.error(`Chrome-Profil nicht gelöscht (bitte von Hand entfernen): ${profile}`);
+  return false;
 }
 
 export async function launch({ port = 9333, headless = true } = {}) {
@@ -154,7 +204,8 @@ export async function launch({ port = 9333, headless = true } = {}) {
     } catch { /* noch nicht bereit */ }
     await sleep(100);
   }
-  proc.kill();
+  await endChrome(proc, port);
+  await removeProfile(profile);
   throw new Error('Chrome nicht erreichbar');
 }
 

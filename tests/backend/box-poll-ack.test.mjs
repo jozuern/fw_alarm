@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  MACHINE_TOKEN, box, postForm, request, session, startBackend, waitFor,
+  MACHINE_TOKEN, STATUS_KEY, box, postForm, request, session, settle, startBackend, waitFor,
 } from './harness.mjs';
 
 let backend;
@@ -480,5 +480,158 @@ describe('Der Poll räumt auf', () => {
     const version = (await admin.keys()).version;
     assert.equal((await b.poll()).kv.keys_version, String(version));
     assert.equal((await events('system')).includes('demo_repaired'), false);
+  });
+
+  it('mit eingeschalteter Meldung "mute_expired" erfährt es auch der Admin (ASCII, mit Namen)', async () => {
+    assert.equal((await admin.post({ action: 'notify_set', type: 'mute_expired', key: 'enabled', value: '1' })).ok, true);
+    const juergen = await muteAged('Jürgen', 'juergkey0001', 43300);
+    const mark = backend.bark.mark();
+    assert.equal((await b.poll()).status, 200);
+    const [sent] = await waitFor(() => backend.bark.to(STATUS_KEY, mark), 'Meldung an den Admin');
+    assert.equal(sent.fields.title, 'Stummschaltung abgelaufen');
+    assert.match(sent.fields.body, /Automatisch wieder laut geschaltet \(Zeitlimit erreicht\): Juergen\.$/);
+    assert.match(sent.fields.body, /^[\x20-\x7e]*$/, 'nur ASCII');
+    assert.equal((await entryOf(juergen.id)).muted, false);
+  });
+
+  it('ab Werk aus: keine Meldung an den Admin, nur die Info an den Betroffenen', async () => {
+    await muteAged('Anna', 'annakey00001', 43300);
+    const mark = backend.bark.mark();
+    await b.poll();
+    await waitFor(() => backend.bark.to('annakey00001', mark), 'Info "wieder LAUT"');
+    await settle();
+    assert.deepEqual(backend.bark.to(STATUS_KEY, mark), []);
+  });
+
+  it('lässt sich die Rückschaltung nicht sichern, geht keine Meldung hinaus - weder an den Admin noch an den Betroffenen', async () => {
+    assert.equal((await admin.post({ action: 'notify_set', type: 'mute_expired', key: 'enabled', value: '1' })).ok, true);
+    const anna = await muteAged('Anna', 'annakey00001', 43300);
+    const before = await backend.state.listVersion();
+    await backend.storage.fail('durable');
+    try {
+      const mark = backend.bark.mark();
+      const polled = await b.poll();
+      assert.equal(polled.status, 200);
+      assert.equal(polled.kv.type, 'NONE');
+      assert.equal(polled.kv.keys_version, String(before), 'keine neue Version ohne Sichern');
+      await settle();
+      assert.deepEqual(backend.bark.since(mark), [], 'nichts gemeldet, was nicht gesichert ist');
+      assert.equal((await backend.state.recipient(anna.id)).muted, true);
+    } finally {
+      await backend.storage.repair('durable');
+    }
+  });
+});
+
+// ---- Dieselben Regeln mit der alten Firmware ---------------------------------
+describe('Welche Box bekommt Befehle (box_device_id, alte Firmware)', () => {
+  it('ein fremdes Board mit dem Token schnappt der Box nichts weg', async () => {
+    await backend.configure({ box_device_id: 'fw-box-1' });
+    const foreign = box(backend, { device_id: 'bastel-1' });
+    await b.oldStatus();
+    await foreign.oldStatus();
+    await enqueue('TEST');
+    const polled = await foreign.poll();
+    assert.equal(polled.status, 200);
+    assert.equal(polled.kv.type, 'NONE');
+    assert.equal((await command()).state, 'pending');
+    assert.equal((await b.poll()).kv.type, 'TEST');
+  });
+});
+
+describe('Demo-Alarm über die Box (alte Firmware)', () => {
+  const old = (fields) => b.oldStatus(fields);
+
+  it('erst wenn die Box die Demo-Liste bestätigt hat (Version, genau 1 Empfänger, frisch)', async () => {
+    const { anna, version, confirm } = await demoReady(old);
+    const expect = { expect_demo: String(anna.id) };
+
+    await old({ keys_version: String(version - 1), keys_count: '1' });
+    let r = await enqueue('ALARM', expect);
+    assert.equal(r.ok, false, 'alte Version');
+    assert.match(r.message, /noch nicht übernommen oder ist offline/);
+    assert.equal((await admin.get('status')).demo_sync_ok, false);
+
+    await old({ keys_version: String(version), keys_count: '2' });
+    assert.equal((await enqueue('ALARM', expect)).ok, false, 'meldet zwei Empfänger');
+
+    await confirm();
+    await backend.state.ageBoxStatus(181);
+    assert.equal((await enqueue('ALARM', expect)).ok, false, 'Status veraltet');
+
+    await confirm();
+    assert.equal((await admin.get('status')).demo_sync_ok, true);
+    r = await enqueue('ALARM', expect);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal((await b.poll({ nonce: 'a1' })).text, `ok=1\nnonce=a1\nid=1\ntype=ALARM\nkeys_version=${version}\n`);
+  });
+
+  it('meldet die Box beim Abholen nicht mehr genau einen Empfänger: nicht ausliefern', async () => {
+    const { anna, version } = await demoReady(old);
+    assert.equal((await enqueue('ALARM', { expect_demo: String(anna.id) })).ok, true);
+    await old({ keys_version: String(version), keys_count: '2' });
+    assert.equal((await b.poll()).kv.type, 'NONE');
+    assert.equal((await command()).state, 'cancelled');
+  });
+});
+
+// Die alte Firmware setzt nach einem ausgeführten Demo-Alarm eine Sperrzeit
+// (COOLDOWN_MS, 300 s): Wer danach auf LIVE schaltet, muss wissen, dass ein
+// echter Relaisalarm bis dahin nicht erkannt wird. Die neue Firmware (erkannt
+// am mitgesendeten alarm_seq) setzt keine - dort kein Satz.
+describe('Sperrzeit nach einem Demo-Alarm (Hinweis beim Umschalten auf LIVE)', () => {
+  const WARNING = /ACHTUNG: Die Box hat gerade einen DEMO-ALARM ausgeführt und erkennt bis ca\. \d{2}:\d{2} Uhr keinen neuen Relaisalarm/;
+  // Demo-Alarm anlegen, abholen und quittieren lassen (push = alte oder neue Firmware).
+  async function executedDemoAlarm(push, result = 'executed') {
+    const { anna } = await demoReady(push);
+    assert.equal((await enqueue('ALARM', { expect_demo: String(anna.id) })).ok, true);
+    assert.equal((await b.poll()).kv.type, 'ALARM');
+    assert.equal((await b.ack({ id: 1, result })).text, 'OK\n');
+  }
+  const live = async () => {
+    const r = await admin.post({ action: 'demo_set', enabled: '0' });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return r.message;
+  };
+
+  it('alte Firmware: nach einem ausgeführten Demo-Alarm nennt die Antwort die Sperrzeit', async () => {
+    await executedDemoAlarm((fields) => b.oldStatus(fields));
+    assert.match(await live(), WARNING);
+  });
+
+  it('alte Firmware: schon ausgeliefert, aber noch nicht quittiert - ebenfalls der Satz', async () => {
+    const { anna } = await demoReady((fields) => b.oldStatus(fields));
+    assert.equal((await enqueue('ALARM', { expect_demo: String(anna.id) })).ok, true);
+    assert.equal((await b.poll()).kv.type, 'ALARM');
+    assert.match(await live(), WARNING);
+  });
+
+  it('alte Firmware: 300 s nach der Auslieferung kein Satz mehr', async () => {
+    await executedDemoAlarm((fields) => b.oldStatus(fields));
+    await backend.state.ageCommand('delivered', 301);
+    assert.doesNotMatch(await live(), /ACHTUNG/);
+  });
+
+  it('alte Firmware: übersprungen (skipped_busy) - keine Sperrzeit, kein Satz', async () => {
+    await executedDemoAlarm((fields) => b.oldStatus(fields), 'skipped_busy');
+    assert.doesNotMatch(await live(), /ACHTUNG/);
+  });
+
+  it('neue Firmware (sendet alarm_seq): kein Satz', async () => {
+    await executedDemoAlarm((fields) => b.status(fields));
+    assert.doesNotMatch(await live(), /ACHTUNG/);
+  });
+});
+
+describe('Token nur im Rumpf', () => {
+  it('Poll, Quittung und Listen-Abruf mit dem Token nur in der Adresse: 403 FORBIDDEN', async () => {
+    await enqueue('TEST');
+    for (const name of ['poll', 'ack', 'keys']) {
+      const r = await postForm(`${backend.base}/api/${name}.php?token=${MACHINE_TOKEN}`,
+        { device_id: 'fw-box-1', nonce: 'n1', id: 1, result: 'executed' });
+      assert.equal(r.status, 403, name);
+      assert.equal(r.text, 'FORBIDDEN', name);
+    }
+    assert.equal((await command()).state, 'pending', 'nichts ausgeliefert');
   });
 });
