@@ -45,6 +45,7 @@ type StartInfo struct {
 	Rewound                             bool
 	RewindSource                        model.RewindSource
 	RuntimeDiscarded, SessionsDiscarded bool
+	SessionsEnded                       bool      // Rücksprung aus einer Sicherung oder Übernahme: alle Sitzungen beendet
 	LockUnavailable                     bool      // Sperre ließ sich nicht anlegen (Ordner nicht beschreibbar)
 	HistoryUnreadable                   bool      // history.jsonl (oder history.1.jsonl) war beim Start nicht lesbar
 	LastLifebeat                        time.Time // null = unbekannt
@@ -98,6 +99,9 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 		// der noch nicht im Verlauf steht: Dieser Start meldet ihn.
 		info.Rewound, info.RewindSource = true, src
 	}
+	if info.Rewound && (info.RewindSource == model.RewindRestore || info.RewindSource == model.RewindImport) {
+		info.SessionsEnded = s.endSessions()
+	}
 	if !s.emergency && (info.Mode != StartFresh || s.saved.durable.Load()) {
 		// Die Not-Kopie einmal aus dem geltenden Zustand neu schreiben:
 		// Fehlt sie, ist sie kaputt oder hält sie nach einem Rückfall die
@@ -114,8 +118,25 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 	s.startWriters()
 	log.Info("Ablage geöffnet", "start", info.Mode.String(), "ruecksprung", info.Rewound,
 		"laufzeit_verworfen", info.RuntimeDiscarded, "sitzungen_verworfen", info.SessionsDiscarded,
+		"sitzungen_beendet", info.SessionsEnded,
 		"sperre_fehlt", info.LockUnavailable)
 	return s, info, nil
+}
+
+// endSessions beendet beim Start alle Sitzungen: Eine zurückgespielte
+// Sicherung (oder Übernahme) bringt sessions.json mit – samt Sitzungen, die
+// nach der Sicherung endeten (Abmelden, Ablauf); mit zurückgespielter
+// config.toml gälte für sie sogar ein inzwischen geändertes Passwort nicht
+// mehr. Jeder meldet sich einmal neu an. Gesichert wird über den Schreiber
+// der Sitzungen (Flush und Close versuchen es wieder). true = es gab welche.
+func (s *Store) endSessions() bool {
+	n := len(s.sessions.Load().Sessions)
+	if n == 0 {
+		return false
+	}
+	s.UpdateSessions(func(d *model.Sessions) { clear(d.Sessions) })
+	s.log.Warn("Stand zurückgespielt – alle Sitzungen beendet", "sitzungen", n)
+	return true
 }
 
 // docStatus: was beim Lesen einer Datei herauskam.

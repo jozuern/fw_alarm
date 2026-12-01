@@ -454,8 +454,12 @@ sudo bash ~/fw-server-go/check.sh local
 `state-bump` ist Pflicht: Sonst vergäbe der Server Listen-Versionen,
 Empfänger-ids und Befehlsnummern noch einmal, die die Box schon mit anderem
 Inhalt kennt. Der nächste Start meldet „Dashboard: Stand zurueckgesetzt“ –
-das ist hier erwartet. Danach im Dashboard Empfänger und Stumm-Zustände
-ansehen. `/var/lib/fw-alarm.alt-*` löschen, wenn alles stimmt.
+das ist hier erwartet. Dieser Start beendet auch alle Sitzungen (sonst
+kämen mit `sessions.json` die zurück, die nach der Sicherung abgemeldet
+wurden) – jeder meldet sich einmal neu an. Wurde auch `config.toml`
+zurückgespielt, gilt wieder das Passwort der Sicherung: ein seitdem
+geändertes Passwort danach erneut ändern. Danach im Dashboard Empfänger und
+Stumm-Zustände ansehen. `/var/lib/fw-alarm.alt-*` löschen, wenn alles stimmt.
 
 **Zurück über einen Wechsel des Dateiformats.** Hat ein neueres Programm
 `state.json` auf ein neues Schema gehoben, liegt die alte Fassung als

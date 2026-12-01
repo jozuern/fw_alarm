@@ -162,3 +162,40 @@ func TestStartNamesUnreadableHistory(t *testing.T) {
 		t.Errorf("lesbarer Verlauf: %+v", info)
 	}
 }
+
+// Eine zurückgespielte Sicherung bringt sessions.json mit – samt Sitzungen,
+// die nach der Sicherung endeten (Abmelden, Ablauf). Der Start nach
+// state-bump (Quelle restore) beendet deshalb alle Sitzungen: Jeder meldet
+// sich einmal neu an. Ein Rückfall auf die Vorfassung lässt sie stehen –
+// sessions.json ist dann die eigene, aktuelle.
+func TestRestoreEndsSessions(t *testing.T) {
+	ss := model.NewSessions()
+	ss.Sessions["ab12"] = session("admin")
+
+	f := storetest.New()
+	plant(t, f, "state.json", sample(12))
+	plant(t, f, "sessions.json", ss)
+	if _, err := store.Bump(dir, f, clockAt(), quiet()); err != nil {
+		t.Fatalf("Bump: %v", err)
+	}
+	s, info := open(t, f)
+	if !info.Rewound || info.RewindSource != model.RewindRestore || !info.SessionsEnded {
+		t.Errorf("Start: %+v", info)
+	}
+	if n := len(s.Sessions().Sessions); n != 0 {
+		t.Errorf("%d Sitzungen nach dem Zurückspielen", n)
+	}
+	flush(t, s)
+	if got := sessionsIn(f); got == nil || len(got.Sessions) != 0 {
+		t.Errorf("sessions.json nach dem Zurückspielen: %+v", got)
+	}
+
+	g := storetest.New()
+	g.Put(at("state.json"), garbage)
+	plant(t, g, "state.prev.json", sample(12))
+	plant(t, g, "sessions.json", ss)
+	s, info = open(t, g)
+	if info.RewindSource != model.RewindPrev || info.SessionsEnded || len(s.Sessions().Sessions) != 1 {
+		t.Errorf("Rückfall: %+v, %d Sitzungen", info, len(s.Sessions().Sessions))
+	}
+}
