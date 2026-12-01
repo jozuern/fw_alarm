@@ -28,7 +28,8 @@ test('die Unit hat genau die Werte aus dem Plan (Aufgabe 30)', () => {
     'Wants=network-online.target', 'StartLimitIntervalSec=0', '', '[Service]', 'Type=notify', 'NotifyAccess=main',
     'User=fwalarm', 'Group=fwalarm', 'Environment=GOMEMLIMIT=200MiB',
     'ExecStart=/usr/local/bin/fw-alarm serve --config /etc/fw-alarm/config.toml',
-    'ExecStopPost=/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm/config.toml',
+    // "-" (Aufgabe 31): Scheitert die Meldung, gilt der Dienst nicht als gescheitert.
+    'ExecStopPost=-/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm/config.toml',
     'Restart=always', 'RestartSec=1', 'RestartSteps=6', 'RestartMaxDelaySec=60', 'WatchdogSec=180',
     'TimeoutStopSec=60', 'StateDirectory=fw-alarm', 'StateDirectoryMode=0700', 'RuntimeDirectory=fw-alarm',
     'RuntimeDirectoryMode=0750', 'RuntimeDirectoryPreserve=yes', 'ConfigurationDirectory=fw-alarm',
@@ -66,16 +67,18 @@ test('--print-trial-unit: dieselbe Unit, eigene Ordner und Konfiguration, kein B
   const trial = r.out;
   for (const line of [
     'ExecStart=/usr/local/bin/fw-alarm serve --config /etc/fw-alarm-trial/config.toml',
-    'ExecStopPost=/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm-trial/config.toml',
+    'ExecStopPost=-/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm-trial/config.toml',
     'StateDirectory=fw-alarm-trial', 'RuntimeDirectory=fw-alarm-trial', 'ConfigurationDirectory=fw-alarm-trial',
     'IPAddressDeny=any', 'IPAddressAllow=localhost', PRE,
+    // Die Probe gibt nach 5 Starts in 10 min auf (verweigert ExecStartPre den Start).
+    'StartLimitIntervalSec=10min', 'StartLimitBurst=5',
   ]) {
     assert.ok(trial.split('\n').includes(line), `fehlt: ${line}\n${trial}`);
   }
-  assert.doesNotMatch(trial, /\/etc\/fw-alarm\/|=fw-alarm$|\[Install\]|WantedBy/m);
+  assert.doesNotMatch(trial, /\/etc\/fw-alarm\/|=fw-alarm$|\[Install\]|WantedBy|^StartLimitIntervalSec=0$/m);
   // Alles andere ist Zeile für Zeile die Unit des echten Dienstes.
-  const changed = /^(Description|ExecStart|ExecStopPost|StateDirectory|RuntimeDirectory|ConfigurationDirectory)=|^\[Install\]$|^WantedBy=/;
-  const added = new Set(['IPAddressDeny=any', 'IPAddressAllow=localhost', PRE]);
+  const changed = /^(Description|ExecStart|ExecStopPost|StateDirectory|RuntimeDirectory|ConfigurationDirectory|StartLimitIntervalSec)=|^\[Install\]$|^WantedBy=/;
+  const added = new Set(['IPAddressDeny=any', 'IPAddressAllow=localhost', 'StartLimitBurst=5', PRE]);
   assert.deepEqual(
     directives(trial).filter((l) => !changed.test(l) && !added.has(l)),
     directives(LIVE).filter((l) => !changed.test(l)),

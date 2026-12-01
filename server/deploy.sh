@@ -17,7 +17,7 @@
 # webassets.go (bettet die Oberfläche in die Go-Fassung ein, gehört nicht in
 # den Webroot).
 # Eingespielt wird nur, was auf origin/main liegt (erst pushen).
-# Läuft auf der VM schon die Go-Fassung (fw-alarm.service aktiv), verweigert
+# Läuft auf der VM schon die Go-Fassung (fw-alarm.service eingeschaltet oder aktiv), verweigert
 # es sich: Dann gilt server/go/deploy.sh.
 #
 # Ziel: Die Adresse der VM steht bewusst NICHT im (öffentlichen) Repo. Sie
@@ -58,11 +58,16 @@ if ! git merge-base --is-ancestor "$sha" origin/main; then
 fi
 
 # Nach dem Umschalten auf die Go-Fassung bedient fw-alarm.service das
-# Dashboard: Ein Einspielen hier ginge in einen toten Webroot.
-if [ "$(ssh_vm 'systemctl is-active fw-alarm' 2>/dev/null || true)" = active ]; then
-    echo "Abbruch: Auf der VM läuft die Go-Fassung (fw-alarm.service) - einspielen mit: bash server/go/deploy.sh <git-rev>" >&2
-    exit 1
-fi
+# Dashboard: Ein Einspielen hier ginge in einen toten Webroot. Eingeschaltet
+# zählt schon (und "activating": ein Dienst in seiner Neustart-Schleife meldet
+# nie "active").
+go_state="$(ssh_vm 'echo "go=$(systemctl is-enabled fw-alarm 2>/dev/null)/$(systemctl is-active fw-alarm 2>/dev/null)"' 2>/dev/null || true)"
+case "$go_state" in
+    go=enabled*/* | go=*/active | go=*/activating | go=*/reloading | go=*/deactivating)
+        echo "Abbruch: Auf der VM ist die Go-Fassung eingeschaltet oder läuft (fw-alarm.service: ${go_state#go=}) - einspielen mit: bash server/go/deploy.sh <git-rev>" >&2
+        exit 1
+        ;;
+esac
 
 # Was nicht auf den Server gehört (gleiche Liste wie die rsync-Ausnahmen unten).
 skip='^nas_dashboard/(config\.php|SETUP\.md|config\.example\.php|data/|webassets\.go)'

@@ -5,6 +5,11 @@ Synology-NAS, sondern auf einer kostenlosen Oracle-VM und ist unter
 **`https://alarm.tunero.dev/`** erreichbar. Dieser Ordner enthält alles, um
 die VM einzurichten, einen Stand einzuspielen und den Aufbau zu prüfen.
 
+Die PHP-Fassung wird durch EIN Go-Programm `fw-alarm` ersetzt. Bis zum
+Umschalten gilt alles bis „Sicherung und Rückweg“; das Umschalten selbst,
+den Rückweg und den Betrieb danach beschreibt der letzte Teil
+[„Go-Fassung“](#go-fassung) (Skripte unter `server/go/`).
+
 ```
 Box (ESP32) ──► NAS-Brücke (bis zum Flashen) ──┐
 Kurzbefehl-Links (alte Adresse) ──► NAS-Brücke ─┤
@@ -159,10 +164,10 @@ von Daten und `config.php` auf diesen PC (`server/backup.sh`, siehe
 Lauf endet dann mit einer Warnung und Rückgabe 3; danach
 `bash server/backup.sh` von Hand wiederholen.
 
-Läuft auf der VM schon die Go-Fassung (`fw-alarm.service` aktiv), verweigern
-sich `deploy.sh` und `backup.sh` – sie spielten in einen toten Webroot ein
-bzw. sicherten eingefrorene Daten. Dann gelten die Skripte unter
-`server/go/` (`deploy.sh`, `backup.sh`, `check.sh`).
+Ist auf der VM schon die Go-Fassung eingeschaltet oder läuft sie
+(`fw-alarm.service`), verweigern sich `deploy.sh` und `backup.sh` – sie
+spielten in einen toten Webroot ein bzw. sicherten eingefrorene Daten. Dann
+gelten die Skripte unter `server/go/` (Teil „Go-Fassung“ unten).
 
 `check.sh` prüft, ohne etwas auszulösen: Anmeldeseite, Sicherheits-Kopfzeilen,
 gesperrte Pfade (`config.php`, `lib/`, `cron/`, `data/`), Dateitypen, die
@@ -302,3 +307,334 @@ aus Git (`bf1a7c8`) samt einer `config.php` wieder einspielen, DSM-Aufgabe
 Aufräumen (11/2026) weder alte Daten noch eine `config.php`: Beides kommt aus
 einer Sicherung, und in der `config.php` von dort stehen die Pfade der VM
 (`data_dir`, `health_check_url`) – die müssen auf das NAS umgestellt werden.
+
+## Go-Fassung
+
+Ab dem Umschalten bedient **ein Programm** das Dashboard: `fw-alarm serve`
+als Dienst `fw-alarm.service` auf `127.0.0.1:8080` – an der Stelle von Nginx
+und PHP-FPM. Den Wächter (bisher `fw-alarm-cron.timer`) erledigt es selbst
+alle 15 min. Von außen ändert sich nichts: gleiche Adressen, gleiche
+Antworten an die Box, die Brücke und die Kurzbefehle. Der Tunnel bleibt, wie
+er ist.
+
+```
+Cloudflare ══Tunnel══► VM: fw-alarm 127.0.0.1:8080 (Benutzer fwalarm)
+                           Zustand /var/lib/fw-alarm, Konfiguration /etc/fw-alarm/config.toml
+```
+
+Die Skripte liegen unter `server/go/` und kommen in den **eigenen**
+Home-Ordner der VM (nie nach `/tmp`):
+
+```bash
+ssh -i ~/.ssh/oci_fw_alarm ubuntu@<IP> 'rm -rf ~/fw-server-go'
+scp -i ~/.ssh/oci_fw_alarm -r server/go ubuntu@<IP>:fw-server-go
+```
+
+### Dienste und Pfade
+
+| Pfad | Inhalt | Besitzer / Rechte |
+|---|---|---|
+| `/usr/local/bin/fw-alarm` | das Programm (`fw-alarm version` = Git-Stand) | root 0755 |
+| `/usr/local/bin/fw-alarm.prev` | das vorige Programm (vom letzten Einspielen) | root 0755 |
+| `/usr/local/lib/fw-alarm/deployed-rev` | eingespielter Stand und Zeitpunkt | root |
+| `/etc/fw-alarm/config.toml` | Konfiguration mit Geheimnissen (Passwort-Hashes, Token-Hashes, Bark-Keys) | root:fwalarm 0640 |
+| `/etc/fw-alarm/ballast` | nur da, wenn der Speicher-Ballast laufen soll (Oracles 20-%-Regel) | root |
+| `/var/lib/fw-alarm/` | `state.json` (Empfänger, Demo, Einstellungen, Befehle) und `state.prev.json` (Vorfassung), `runtime.json`, `sessions.json`, `history.jsonl` (Verlauf), `recipients.rescue.json` (Not-Kopie der Liste), `config.last-good.toml` | fwalarm 0700 |
+| `/run/fw-alarm/control.sock` | Steuer-Zugang (`health`, `check`, `flush`, `reload`, `stop`) | fwalarm 0600 |
+| `journalctl -u fw-alarm` | Journal und Zugriffsprotokoll (Pfad ohne Query, nie ein Token) | |
+| `/root/fw-cutover-*.log`, `/root/fw-rueckweg-*` | Protokolle von Umschalten und Rückweg | root 0600 |
+| `/root/fw-alarm-php-sicherung/` | letzte Sicherung der PHP-Daten, beim Umschalten angelegt | root 0700 |
+
+Dienste: `fw-alarm` (immer), `fw-alarm-ballast` (nur mit
+`/etc/fw-alarm/ballast`), `cloudflared`. Nginx, PHP-FPM und
+`fw-alarm-cron.timer` sind nach dem Umschalten aus, Nginx und PHP-FPM
+zusätzlich **maskiert** (die VM startet für Updates von selbst neu – PHP darf
+danach nie wieder auf alten Daten antworten); bis zum Aufräumen bleiben sie
+installiert.
+
+```bash
+systemctl status fw-alarm cloudflared
+sudo -u fwalarm fw-alarm health          # Zustand, siehe unten
+sudo -u fwalarm fw-alarm check           # einen Prüf-Lauf jetzt (Zeile wie beim PHP-Wächter)
+journalctl -u fw-alarm -n 50             # was zuletzt geschah
+sudo bash ~/fw-server-go/check.sh local  # alles prüfen (nur PASS = gut)
+```
+
+### Was `fw-alarm health` sagt
+
+Rückgabe 0 nur, wenn der Server gesund ist. Die Zeilen:
+
+| Zeile | Bedeutung |
+|---|---|
+| `running=1` | der Server antwortet (`running=0`: er läuft nicht – `systemctl status fw-alarm`) |
+| `version=<sha>` | laufender Git-Stand |
+| `state=normal` | `emergency` = **Notbetrieb**: Empfängerliste nicht lesbar, ein Alarm geht an die Not-Kopie bzw. die Not-Liste der Konfiguration – Sicherung zurückspielen |
+| `save_ok=1` | `0`: Speichern scheitert gerade (Platz, Rechte von `/var/lib/fw-alarm`) |
+| `config_ok=1` | `0`: `config.toml` ist fehlerhaft, es gilt die letzte gültige – `sudo fw-alarm check-config` |
+| `alarm_mode=live` / `demo` | an wen ein Alarm vom Dashboard JETZT ginge … |
+| `alarm_source=list` | … aus welcher Liste (`rescue` = Not-Kopie, `config` = Not-Liste aus `config.toml`) … |
+| `alarm_targets=<n>`, je `alarm_target=<Name> <Key gekürzt>` | … und an wen genau. Steht dahinter `(Probe-Sperre: wuerde NICHT gesendet)`, hielte die Probe-Sperre ihn zurück |
+| `send_guard=aus` | `aktiv bis HH:MM (n Keys)`: die Probe-Sperre gilt noch – nur diese Keys bekämen etwas |
+| `hint=…` | Hinweise (Rücksprung beim Start, Not-Liste kürzer als die Liste …) – lesen, nicht zwingend ein Fehler |
+
+### Konfiguration ändern
+
+```bash
+sudo fw-alarm edit-config        # öffnet eine Kopie (nano), prüft sie, ersetzt erst dann, lädt neu
+sudo fw-alarm check-config       # nennt den Fehler einer config.toml
+```
+
+**Nie** `config.toml` direkt mit einem Editor bearbeiten: `edit-config`
+prüft vorher und lässt den Server die neue Fassung sofort laden. Ist die
+Datei trotzdem einmal fehlerhaft, gilt die letzte gültige weiter (Meldung
+„Konfiguration fehlerhaft“). `state_dir`, `listen` und `control_socket`
+gelten erst nach `sudo systemctl restart fw-alarm`. Erklärungen zu jedem
+Wert stehen in der Datei selbst (Vorlage `server/go/config.example.toml`).
+
+**Neues Passwort** für das Dashboard (Pflicht, wenn ein angemeldetes Handy
+verloren ging – das meldet alle Sitzungen dieses Kontos ab):
+
+```bash
+fw-alarm hash-password           # Passwort zweimal eingeben; ausgegeben wird nur der Hash
+sudo fw-alarm edit-config        # den Hash bei dashboard_password_hash (bzw. dashboard_readonly_password_hash) eintragen
+```
+
+### Einspielen, Sichern, Prüfen (vom PC)
+
+```bash
+git push origin main
+bash server/go/deploy.sh HEAD
+bash server/go/check.sh public https://alarm.tunero.dev
+```
+
+`deploy.sh` baut das Programm auf dem PC aus genau diesem Git-Stand, holt
+vorher eine Sicherung (`server/go/backup.sh`), lässt das neue Programm
+`check-config` und `check-state` gegen die echten Dateien laufen, tauscht in
+einem Schritt, startet neu und fragt `fw-alarm health`. Ist der Server danach
+nicht gesund, legt es das vorige Programm von selbst zurück. Letzte Zeile:
+`deployed <sha>: fw-alarm sha256 <…> ok`. Zurück auf einen älteren Stand:
+`bash server/go/deploy.sh <älterer-commit>`.
+
+```bash
+bash server/go/backup.sh         # Sicherung nach ~/fw-alarm-backups/fw-alarm-go-<Zeit>.tgz
+```
+
+Das Archiv enthält `/var/lib/fw-alarm` und `/etc/fw-alarm/config.toml` –
+also **Geheimnisse**: nie ins Repo, in keinen Cloud-Ordner (das Skript
+verweigert beides). Die letzten 30 bleiben; die Sicherungen der PHP-Fassung
+(`fw-alarm-<Zeit>.tgz`) rührt es nicht an.
+
+### Sicherung zurückspielen
+
+Pflicht nach „Dashboard NOTBETRIEB“; sonst nur, wenn Daten verloren sind.
+Was seit der Sicherung geändert wurde, fehlt danach.
+
+```bash
+# vom PC: Archiv in einen eigenen Ordner auf der VM (nie /tmp)
+ssh -i ~/.ssh/oci_fw_alarm ubuntu@<IP> 'install -d -m 700 ~/fw-restore'
+scp -i ~/.ssh/oci_fw_alarm ~/fw-alarm-backups/fw-alarm-go-<Zeit>.tgz ubuntu@<IP>:fw-restore/
+
+# auf der VM
+sudo systemctl stop fw-alarm
+sudo install -d -m 700 ~/fw-restore/aus
+sudo tar -xzf ~/fw-restore/fw-alarm-go-<Zeit>.tgz -C ~/fw-restore/aus
+sudo mv /var/lib/fw-alarm /var/lib/fw-alarm.alt-$(date +%Y%m%d-%H%M)   # heutigen Stand beiseitelegen, nicht löschen
+sudo mv ~/fw-restore/aus/var/lib/fw-alarm /var/lib/fw-alarm
+sudo chown -R fwalarm:fwalarm /var/lib/fw-alarm && sudo chmod 700 /var/lib/fw-alarm
+# nur wenn auch die Konfiguration zurück soll:
+#   sudo install -o root -g fwalarm -m 0640 ~/fw-restore/aus/etc/fw-alarm/config.toml /etc/fw-alarm/config.toml
+sudo -u fwalarm fw-alarm check-state --list   # Empfänger der Sicherung
+sudo -u fwalarm fw-alarm state-bump           # Pflicht: Nummern +1000, offener Befehl abgebrochen
+sudo systemctl start fw-alarm
+sudo -u fwalarm fw-alarm health
+sudo rm -rf ~/fw-restore
+sudo bash ~/fw-server-go/check.sh local
+```
+
+`state-bump` ist Pflicht: Sonst vergäbe der Server Listen-Versionen,
+Empfänger-ids und Befehlsnummern noch einmal, die die Box schon mit anderem
+Inhalt kennt. Der nächste Start meldet „Dashboard: Stand zurueckgesetzt“ –
+das ist hier erwartet. Danach im Dashboard Empfänger und Stumm-Zustände
+ansehen. `/var/lib/fw-alarm.alt-*` löschen, wenn alles stimmt.
+
+**Zurück über einen Wechsel des Dateiformats.** Hat ein neueres Programm
+`state.json` auf ein neues Schema gehoben, liegt die alte Fassung als
+`state.schema-<n>.json` daneben. Das ältere Programm liest das neue Schema
+nicht (`deploy.sh <älterer-commit>` verweigert deshalb den Tausch). Dann:
+
+```bash
+sudo systemctl stop fw-alarm
+/usr/local/bin/fw-alarm.prev version          # ist das das ältere Programm (vom letzten Einspielen)?
+sudo -u fwalarm cp -p /var/lib/fw-alarm/state.json /var/lib/fw-alarm/state.json.neues-schema
+sudo -u fwalarm cp -p /var/lib/fw-alarm/state.schema-<n>.json /var/lib/fw-alarm/state.json
+sudo cp -p /usr/local/bin/fw-alarm.prev /usr/local/bin/fw-alarm
+sudo -u fwalarm fw-alarm check-state --list
+sudo -u fwalarm fw-alarm state-bump           # Pflicht, wie oben
+sudo systemctl start fw-alarm
+sudo -u fwalarm fw-alarm health
+# vom PC, damit "eingespielter Stand" wieder stimmt (check.sh, Fall version):
+bash server/go/deploy.sh <älterer-commit>
+```
+
+Was nach dem Formatwechsel geändert wurde, fehlt danach (wie bei jeder
+Sicherung).
+
+### Meldung → wo nachsehen
+
+| Meldung (Bark an den Status-Key) | Wo nachsehen |
+|---|---|
+| „Dashboard DEFEKT“ (Speichern scheitert, nennt den Schritt) | `journalctl -u fw-alarm -n 50`; Platz: `df -h /var/lib`; Rechte: `ls -ld /var/lib/fw-alarm` muss `fwalarm`, 0700 sein (sonst `sudo chown -R fwalarm:fwalarm /var/lib/fw-alarm`). Danach `sudo bash ~/fw-server-go/check.sh local` |
+| „Dashboard NOTBETRIEB“ | Empfängerliste nicht lesbar – Sicherung zurückspielen (oben). Bis dahin geht ein Alarm an die Not-Kopie bzw. die Not-Liste; die Box alarmiert mit ihrer eigenen Liste |
+| „Dashboard: Stand zurueckgesetzt“ | Nach einem Rückfall auf `state.prev.json`, einem Zurückspielen oder einer erneuten Übernahme: Empfänger und Stumm/Laut im Dashboard prüfen. Kam sie unerwartet: `journalctl -u fw-alarm` (die kaputte Datei liegt als `state.corrupt-<Zeit>.json` daneben) |
+| „Dashboard: Laufzeitdaten verworfen“ | `runtime.json` bzw. `sessions.json` war nicht lesbar (liegt als `*.corrupt-<Zeit>.json` daneben). Nur Platz und Rechte prüfen; alle melden sich neu an bzw. die Box gilt bis zu ihrem nächsten Status als nie gesehen |
+| „Dashboard: Konfiguration fehlerhaft“ | `sudo fw-alarm check-config` nennt den Fehler, `sudo fw-alarm edit-config` behebt ihn |
+| „Dashboard: Versand unterbrochen“ | Ein Alarm bzw. eine Entwarnung lief beim Neustart des Servers: im Dashboard unter Verlauf → Alarme prüfen und ggf. erneut senden – der Server sendet nicht von selbst nach |
+| „Dashboard-Dienst abgestuerzt“ | systemd startet ihn neu. `journalctl -u fw-alarm -n 50`; `sudo -u fwalarm fw-alarm health` |
+| „Alarm-Server NICHT ERREICHBAR“ (vom NAS) | Oracle-Konsole: läuft die Instanz? Dann `systemctl status fw-alarm cloudflared` |
+| „Alarm-Server-Waechter laeuft nicht“ (vom NAS) | Die Prüf-Läufe stecken im Programm: `sudo -u fwalarm fw-alarm health`, `journalctl -u fw-alarm -n 100` (der Text nennt bis zum Aufräumen noch den alten Wächter) |
+| „Aussen-Waechter meldet sich nicht“, „Alarm-Box OFFLINE“ | wie in der Tabelle unter „Betrieb“ oben |
+| `check.sh local`: `INFO send-guard aktiv bis HH:MM` | Die Probe-Sperre vom Umschalten gilt noch – am Abend des Umschaltens erwartet, danach nicht: `sudo fw-alarm edit-config`, `send_guard_keys = []` und `send_guard_until = ""` |
+
+### Umschalten (ein Abend, ca. 30 min, mit dem Nutzer)
+
+**Voraussetzungen (alle Pflicht):** Probe auf der VM bestanden (Abschnitt
+„Probe“ unten); GitHub für den Stand grün; kein Flashen der Box in den 3
+Tagen davor oder danach; nicht zu Arbeitsbeginn oder Feierabend (dann laufen
+die meisten Kurzbefehle); der Nutzer ist da. Einmal vorher, auf der VM:
+`sudo bash ~/fw-server-go/setup.sh` (Units da, nichts eingeschaltet).
+
+Die Schritte – genau in dieser Reihenfolge:
+
+1. **PC:** `bash server/backup.sh` (Sicherung der PHP-Fassung) → ok.
+   `bash server/go/deploy.sh --install-only HEAD` → letzte Zeile
+   `installed <sha>: …`.
+2. **VM:** `sudo bash ~/fw-server-go/cutover.sh preflight` → `Ergebnis:
+   Umschalten möglich.` Es prüft: letzte Zeile des PHP-Wächters `WEB_OK`
+   (ohne `STATE_WRITE_FAILED`, höchstens 60 min alt), Demo-Modus aus, kein
+   Alarm läuft, kein Befehl offen, niemand „Evtl. stumm“, `bark_key_status`
+   gesetzt. Die Zeile **`Offline-Schwelle: …` notieren** – so lange darf der
+   Halt der Brücke nach dem Start von `fw-alarm` höchstens dauern. Steht
+   irgendwo `VERBIETET`: heute nicht.
+3. **VM:** `sudo bash ~/fw-server-go/cutover.sh stop-timer` (der alte
+   Wächter darf nicht mitten im Umschalten laufen).
+4. **NAS:** Brücke in den Halt setzen – `bridge_hold.php` anlegen
+   (`nas_bridge/README.md`, „Wartung“). Ab jetzt erreicht die Box den
+   Server nicht; sie alarmiert weiter selbst über Bark.
+5. **VM:** `sudo bash ~/fw-server-go/cutover.sh switch` – von hier bis zu
+   seiner letzten Zeile **kein Dashboard und kein Alarm von Hand** (erwartet
+   3–5 min). Es hält Nginx und PHP-FPM an, schaltet sie ab und maskiert sie,
+   prüft noch einmal (jetzt auf Daten, die sich nicht mehr ändern), legt eine
+   letzte Sicherung der alten Daten nach
+   `/root/fw-alarm-php-sicherung/fw-alarm-<Zeit>.tgz`, übernimmt die Daten
+   **mit Probe-Sperre für 90 min** (der neue Server kann dann an niemanden
+   außer den Status-Key des Admins senden), prüft, startet `fw-alarm` und
+   fragt `fw-alarm health`. Letzte Zeilen bei Erfolg: `Umgeschaltet: …`.
+   - Scheitert etwas **vor** dem Start (Rückgabe 1), laufen Nginx und
+     PHP-FPM von selbst wieder: dann Brücken-Halt aufheben, Timer wieder an
+     (`sudo systemctl enable --now fw-alarm-cron.timer`), heute nicht weiter.
+   - Endet es mit `ACHTUNG` (Rückgabe 3): `journalctl -u fw-alarm -n 50`;
+     lässt es sich nicht gleich beheben: Rückweg (unten).
+   - Bricht die SSH-Verbindung ab, läuft es trotzdem zu Ende; die ganze
+     Ausgabe steht in `/root/fw-cutover-switch-<Zeit>.log`.
+6. **NAS, sofort danach:** Halt aufheben (`bridge_hold.php` löschen), die
+   im Halt notierten Stumm/Laut-Aufrufe nachholen (`nas_bridge/README.md`).
+7. **Prüfen:** `sudo bash ~/fw-server-go/check.sh local` (VM) und
+   `bash server/go/check.sh public https://alarm.tunero.dev` (PC) → nur
+   `PASS` (und `INFO send-guard aktiv bis …`). Im Journal von `cloudflared`
+   nachsehen, ob in der Lücke ein Aufruf von `api/mute.php` scheiterte
+   (`journalctl -u cloudflared --since "-30 min" | grep mute`), und nachfassen.
+8. **Nur harmlose Prüfungen** (alles unter der Probe-Sperre): Box online
+   (`journalctl -u fw-alarm | grep 'POST /api/status.php'` mit `200`),
+   TEST-Befehl kommt an, der eigene Kurzbefehl-Link an und aus,
+   `sudo -u fwalarm fw-alarm check` zeigt eine `WEB_OK`-Zeile; alle melden
+   sich neu an.
+9. **Der eine echte Versand – gemeinsam:** Demo-Modus auf den Nutzer selbst,
+   warten, bis das Band bestätigt, dass die Box die Demo-Liste hat. Dann
+   `sudo -u fwalarm fw-alarm health` – genau `alarm_mode=demo`,
+   `alarm_targets=1` und EINE `alarm_target=`-Zeile mit dem Namen des
+   Nutzers OHNE `(Probe-Sperre: …)`. (Trägt sie den Vermerk, ist sein Key
+   nicht der Status-Key: ihn – nur ihn – mit `sudo fw-alarm edit-config` in
+   `send_guard_keys` ergänzen.) Alles andere: heute kein Versand. Dann ein
+   Alarm und eine Entwarnung; beide kommen beim Nutzer an. Zurück auf LIVE;
+   `health` zeigt `alarm_mode=live` und alle Empfänger MIT Vermerk.
+10. **Probe-Sperre aufheben** – bewusst, als Letztes:
+    `sudo fw-alarm edit-config`, `send_guard_keys = []` und
+    `send_guard_until = ""`; `health` zeigt `send_guard=aus`. (Vergessen,
+    endet sie 90 min nach dem Umschalten von selbst.)
+11. **Nur wenn etwas nicht zu beheben ist – nur an diesem Abend:** Rückweg
+    (unten).
+12. **Danach (Pflicht):** die letzte Sicherung der alten Daten auf den PC
+    holen (`server/backup.sh` verweigert sich nach dem Umschalten):
+
+    ```bash
+    ssh -i ~/.ssh/oci_fw_alarm ubuntu@<IP> 'sudo ls /root/fw-alarm-php-sicherung'
+    ssh -i ~/.ssh/oci_fw_alarm ubuntu@<IP> 'sudo cat /root/fw-alarm-php-sicherung/fw-alarm-<Zeit>.tgz' > ~/fw-alarm-backups/fw-alarm-<Zeit>.tgz
+    chmod 600 ~/fw-alarm-backups/fw-alarm-<Zeit>.tgz
+    tar -tzf ~/fw-alarm-backups/fw-alarm-<Zeit>.tgz | grep -c '^data/'   # lesbar und mit Daten?
+    ```
+
+    Sie hat dasselbe Format wie die Sicherungen von `server/backup.sh`
+    (zurückspielen wie unter „Zurückspielen“ der PHP-Fassung). Dann
+    `CLAUDE.md` („Wo was läuft“, Deploy = `server/go/deploy.sh`) und dieses
+    README nachziehen.
+
+Ein **zweites Umschalten** (nach einem Rückweg): dieselben Schritte, in
+Schritt 5 `cutover.sh switch --force` (die Go-Daten vom ersten Versuch
+werden Vorfassung, die Nummern springen um 1000).
+
+### Rückweg – nur am Abend des Umschaltens
+
+Danach wird nach vorn repariert: Je länger Go läuft, desto mehr fehlt in den
+alten Daten, und desto mehr Geister-Meldungen brächte der Rückweg (das
+Skript verweigert sich 12 h nach dem Umschalten; `--force` nur in echter
+Not).
+
+```bash
+sudo bash ~/fw-server-go/rollback.sh
+```
+
+Es hebt die Empfängerliste der Go-Fassung auf
+(`/root/fw-rueckweg-liste-<Zeit>.txt`, auch auf dem Bildschirm), schaltet
+`fw-alarm` (und den Ballast) ab, wartet, bis Port 8080 frei ist, gibt Nginx
+und PHP-FPM frei und startet sie. Dann wartet es **bis zu 5 min** auf einen
+Status-Push der Box und einen Aufruf des Außen-Wächters im
+Zugriffsprotokoll von Nginx – **erst dann** schaltet es den alten
+Wächter-Timer wieder ein (sein erster Lauf meldete sonst aus alten
+Zeitstempeln „Box OFFLINE“). Fehlt eins (Rückgabe 4), bleibt der Timer aus
+und das Skript sagt, was fehlt; später von Hand:
+
+```bash
+sudo grep -E '"POST /api/(status|alive)\.php" 200 ' /var/log/nginx/fw-alarm.access.log | tail -n 4
+sudo systemctl enable --now fw-alarm-cron.timer      # erst wenn beide Zeilen da sind
+```
+
+Danach von Hand (Pflicht): Empfänger und Stumm-Zustände im Dashboard mit
+der aufgehobenen Liste vergleichen (`sudo cat /root/fw-rueckweg-liste-*.txt`)
+und nachziehen – wer nach dem Umschalten laut geschaltet hat, wäre in den
+alten Daten wieder stumm. Ist die Brücke noch im Halt: aufheben. Einspielen
+und Sichern gehen wieder mit `server/deploy.sh` und `server/backup.sh`.
+
+### Probe vor dem Umschalten (auf der VM, ohne den Betrieb)
+
+Die Probe läuft als eigener Dienst `fw-alarm-trial` auf `127.0.0.1:8082`
+mit einer Kopie der echten Daten, in der **jeder Bark-Key ersetzt** ist; sie
+erreicht nur Adressen der VM selbst und startet nur mit dem geschlossenen
+Bark-Port – senden kann sie nichts.
+
+```bash
+sudo bash ~/fw-server-go/setup.sh --trial
+# vom PC: bash server/go/deploy.sh --install-only HEAD
+sudo systemd-run --wait -p IPAddressDeny=any -p IPAddressAllow=localhost curl -m 5 -sS https://api.day.app/   # MUSS scheitern
+sudo bash ~/fw-server-go/cutover.sh stage /var/lib/fw-alarm-trial
+```
+
+`stage` liest die PHP-Daten nur, schreibt den Zustand nach
+`/var/lib/fw-alarm-trial` und die Konfiguration nach
+`/etc/fw-alarm-trial/config.toml` (`bark_host = "http://127.0.0.1:9"`,
+`listen = "127.0.0.1:8082"`). Es zeigt `Bark-Keys ersetzt: <n>, verblieben:
+0` und als letzte Zeile die Bestätigung des geschlossenen Ports. Dann
+`sudo systemctl start fw-alarm-trial` und
+`sudo -u fwalarm fw-alarm health --config /etc/fw-alarm-trial/config.toml`.
+Am Ende alles wieder weg: `sudo systemctl stop fw-alarm-trial`,
+`sudo rm -rf /var/lib/fw-alarm-trial /etc/fw-alarm-trial /run/fw-alarm-trial /etc/systemd/system/fw-alarm-trial.service`,
+`sudo systemctl daemon-reload`.

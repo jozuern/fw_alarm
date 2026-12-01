@@ -133,6 +133,25 @@ test('ein Zielordner im Repo wird abgelehnt, bevor die VM angesprochen wird', ()
   assert.equal(existsSync(t.sshLog), false);
 });
 
+test('ein Zielordner in einem Cloud-Ordner wird abgelehnt, bevor die VM angesprochen wird', () => {
+  for (const cloud of ['OneDrive', 'OneDrive - Firma', 'Dropbox', 'iCloudDrive', 'Google Drive', 'GoogleDrive', 'onedrive']) {
+    const t = setup();
+    const target = join(bench.tmp, `wolke-${cloud.replace(/\W/g, '')}`, cloud, 'fw-alarm-backups');
+    const r = backup(t, { FW_BACKUP_DIR: fwd(target) });
+    assert.equal(r.code, 2, cloud + r.out + r.err);
+    assert.match(r.err, /Cloud/);
+    assert.equal(existsSync(target), false);
+    assert.equal(existsSync(t.sshLog), false);
+  }
+});
+
+test('die Sicherung entsteht unter umask 077 – auch die halbe Datei liest niemand sonst', () => {
+  const t = setup();
+  const r = backup(t);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(readFileSync(`${t.sshLog}.umask`, 'utf8').trim(), '0077');
+});
+
 test('über der Grenze gehen die ältesten eigenen Sicherungen – PHP-Sicherungen und fremde Dateien bleiben', () => {
   const t = setup();
   mkdirSync(t.dest, { recursive: true });

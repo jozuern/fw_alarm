@@ -5,7 +5,7 @@
 # Aufruf vom PC (Git Bash), im Repo:
 #     bash server/backup.sh
 # server/deploy.sh ruft es vor jedem Einspielen selbst auf.
-# Läuft auf der VM schon die Go-Fassung (fw-alarm.service aktiv), verweigert
+# Läuft auf der VM schon die Go-Fassung (fw-alarm.service eingeschaltet oder aktiv), verweigert
 # es sich: Dann gilt server/go/backup.sh.
 #
 # Gesichert werden /srv/fw-alarm/data (Empfängerliste samt Bark-Keys und
@@ -69,11 +69,15 @@ fail() {
 
 # Nach dem Umschalten auf die Go-Fassung bedient fw-alarm.service das
 # Dashboard: Die Daten hier wären eingefroren, die echten liegen in
-# /var/lib/fw-alarm.
-if [ "$(ssh_vm 'systemctl is-active fw-alarm' 2>/dev/null || true)" = active ]; then
-    echo "Abbruch: Auf der VM läuft die Go-Fassung (fw-alarm.service) - sichern mit: bash server/go/backup.sh" >&2
-    exit 1
-fi
+# /var/lib/fw-alarm. Eingeschaltet zählt schon (und "activating": ein Dienst in
+# seiner Neustart-Schleife meldet nie "active").
+go_state="$(ssh_vm 'echo "go=$(systemctl is-enabled fw-alarm 2>/dev/null)/$(systemctl is-active fw-alarm 2>/dev/null)"' 2>/dev/null || true)"
+case "$go_state" in
+    go=enabled*/* | go=*/active | go=*/activating | go=*/reloading | go=*/deactivating)
+        echo "Abbruch: Auf der VM ist die Go-Fassung eingeschaltet oder läuft (fw-alarm.service: ${go_state#go=}) - sichern mit: bash server/go/backup.sh" >&2
+        exit 1
+        ;;
+esac
 
 mkdir -p "$dest"
 chmod 700 "$dest" 2>/dev/null || true

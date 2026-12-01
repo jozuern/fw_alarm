@@ -50,6 +50,8 @@ case "$cmd" in
         fi
         exit $rc ;;
     "sudo tar "*)
+        # Die Maske, unter der das Skript auf dem PC die .part-Datei anlegt.
+        umask > "$FAKE_SSH_LOG.umask"
         if [ -n "${'$'}{FAKE_CUT:-}" ]; then eval "$real" | head -c "$FAKE_CUT"; exit 0; fi ;;
 esac
 eval "$real"

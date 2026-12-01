@@ -41,7 +41,8 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
   Webroot, altes Programm als `fw-alarm.prev`, Rückweg bei ungesundem
   `fw-alarm health`; vorher nur `deploy.sh --install-only`); die alten
   `server/deploy.sh`/`backup.sh` verweigern sich, sobald `fw-alarm.service`
-  läuft.
+  eingeschaltet ist oder läuft. Umschalten und Rückweg (`server/go/cutover.sh`,
+  `rollback.sh`) samt Betrieb danach: `server/README.md`, Teil „Go-Fassung“.
 - **Sicherung**: Empfängerliste (Bark-Keys, Kurzbefehl-Tokens), Verlauf und
   `config.php` gibt es nur auf der VM. `server/backup.sh` holt sie als ein
   Archiv auf den PC (`~/fw-alarm-backups`, die letzten 30); `deploy.sh` ruft

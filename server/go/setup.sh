@@ -71,6 +71,13 @@ make_trial_unit() {
         [ "$in_install" = 0 ] || continue
         case "$line" in
             Description=*) line="Description=FW-Alarm Dashboard - PROBE ohne Versand (fw-alarm serve)" ;;
+            # Die Probe gibt nach 5 Starts in 10 min auf (der echte Dienst
+            # nie): Verweigert ExecStartPre den Start, versuchte systemd es
+            # sonst endlos weiter.
+            StartLimitIntervalSec=*)
+                echo "StartLimitIntervalSec=10min"
+                line="StartLimitBurst=5"
+                ;;
             StateDirectory=fw-alarm) line="StateDirectory=fw-alarm-trial" ;;
             RuntimeDirectory=fw-alarm) line="RuntimeDirectory=fw-alarm-trial" ;;
             ConfigurationDirectory=fw-alarm) line="ConfigurationDirectory=fw-alarm-trial" ;;
@@ -94,15 +101,16 @@ check_trial_unit() {
     local u=$1 need
     for need in "$trial_pre" "IPAddressDeny=any" "IPAddressAllow=localhost" \
         "ExecStart=/usr/local/bin/fw-alarm serve --config /etc/fw-alarm-trial/config.toml" \
-        "ExecStopPost=/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm-trial/config.toml" \
-        "StateDirectory=fw-alarm-trial" "RuntimeDirectory=fw-alarm-trial" "ConfigurationDirectory=fw-alarm-trial"; do
+        "ExecStopPost=-/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm-trial/config.toml" \
+        "StateDirectory=fw-alarm-trial" "RuntimeDirectory=fw-alarm-trial" "ConfigurationDirectory=fw-alarm-trial" \
+        "StartLimitIntervalSec=10min" "StartLimitBurst=5"; do
         if ! grep -qxF -- "$need" <<<"$u"; then
             echo "FEHLER: Probe-Unit unvollständig, es fehlt: $need" >&2
             return 1
         fi
     done
-    if grep -qE '/etc/fw-alarm/|=fw-alarm$|^\[Install\]|^WantedBy=' <<<"$u"; then
-        echo "FEHLER: Probe-Unit verweist noch auf den echten Dienst." >&2
+    if grep -qE '/etc/fw-alarm/|=fw-alarm$|^\[Install\]|^WantedBy=|^StartLimitIntervalSec=0$' <<<"$u"; then
+        echo "FEHLER: Probe-Unit verweist noch auf den echten Dienst oder startet endlos neu." >&2
         return 1
     fi
 }

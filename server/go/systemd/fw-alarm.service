@@ -17,7 +17,9 @@ User=fwalarm
 Group=fwalarm
 Environment=GOMEMLIMIT=200MiB
 ExecStart=/usr/local/bin/fw-alarm serve --config /etc/fw-alarm/config.toml
-ExecStopPost=/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm/config.toml
+# "-": Scheitert die Meldung (Bark nicht erreichbar), zählt das nicht als
+# Fehlschlag des Dienstes.
+ExecStopPost=-/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm/config.toml
 Restart=always
 RestartSec=1
 RestartSteps=6

@@ -104,8 +104,22 @@ test('Nginx oder PHP-FPM aktiv oder eingeschaltet: FAIL old-services', () => {
     const r = check({ FAKE_UNITS: units });
     assert.match(r.line('old-services'), /^FAIL old-services: /, units);
   }
-  // abgeschaltet statt maskiert genügt
-  assert.equal(check({ FAKE_UNITS: 'fw-alarm=active,enabled nginx=inactive,disabled php8.3-fpm=inactive,disabled' }).line('old-services'), 'PASS old-services');
+  // Nur abgeschaltet statt maskiert genügt nicht: Das Umschalten maskiert.
+  assert.match(check({ FAKE_UNITS: 'fw-alarm=active,enabled nginx=inactive,disabled php8.3-fpm=inactive,masked' }).line('old-services'),
+    /^FAIL old-services: .*nginx=disabled/);
+  // Nach dem Aufräumen gibt es die Units nicht mehr – auch gut.
+  assert.equal(check({ FAKE_UNITS: 'fw-alarm=active,enabled' }).line('old-services'), 'PASS old-services');
+});
+
+test('der Wächter-Timer der PHP-Fassung läuft noch oder ist eingeschaltet: FAIL old-services', () => {
+  const base = 'fw-alarm=active,enabled nginx=inactive,masked php8.3-fpm=inactive,masked';
+  for (const timer of ['active,enabled', 'inactive,enabled', 'active,disabled']) {
+    assert.match(check({ FAKE_UNITS: `${base} fw-alarm-cron.timer=${timer}` }).line('old-services'),
+      /^FAIL old-services: .*fw-alarm-cron\.timer=/, timer);
+  }
+  for (const timer of ['inactive,disabled', 'inactive,masked']) {
+    assert.equal(check({ FAKE_UNITS: `${base} fw-alarm-cron.timer=${timer}` }).line('old-services'), 'PASS old-services', timer);
+  }
 });
 
 test('hält ein anderer Prozess den Port, oder lauscht noch etwas auf 8080: FAIL port', () => {

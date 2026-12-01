@@ -30,8 +30,9 @@ writeFileSync(join(bin, 'ssh'), [
   'printf \'%s\\n\' "$cmd" >> "$FAKE_SSH_LOG"',
   'vm=$(cygpath -u "$FAKE_VM" 2>/dev/null || printf \'%s\' "$FAKE_VM")',
   'case "$cmd" in',
-  // Läuft schon die Go-Fassung (FAKE_GO_ACTIVE=active)? Sonst wie heute.
-  '  "systemctl is-active fw-alarm") s=${FAKE_GO_ACTIVE:-inactive}; echo "$s"; [ "$s" = active ] ;;',
+  // Ist die Go-Fassung eingeschaltet oder läuft sie (FAKE_GO_ENABLED,
+  // FAKE_GO_ACTIVE)? Sonst wie heute.
+  '  \'echo "go=$(systemctl is-enabled fw-alarm 2>/dev/null)/$(systemctl is-active fw-alarm 2>/dev/null)"\') echo "go=${FAKE_GO_ENABLED:-disabled}/${FAKE_GO_ACTIVE:-inactive}" ;;',
   '  "mktemp -d /tmp/fw-deploy."*) echo /tmp/fw-deploy.AbCdEfGhIj ;;',
   '  "tar -x -C "*) mkdir -p "$vm/stage" && tar -x -C "$vm/stage" ;;',
   '  "sudo rsync "*) rm -rf "$vm/deployed" && cp -r "$vm/stage/nas_dashboard" "$vm/deployed"',
@@ -79,7 +80,7 @@ function run(script, args, t, env = {}, cwd = undefined) {
       ...process.env, PATH: bin + delimiter + process.env.PATH,
       FW_DEPLOY_HOST: 'ubuntu@vm.test', FW_DEPLOY_KEY: fwd(join(tmp, 'kein-schluessel')),
       FW_BACKUP_DIR: fwd(t.dest), FW_BACKUP_KEEP: '',
-      FAKE_VM: fwd(t.vm), FAKE_SSH_LOG: fwd(t.sshLog), FAKE_SUDO_EXIT: '', FAKE_CUT: '', FAKE_GO_ACTIVE: '',
+      FAKE_VM: fwd(t.vm), FAKE_SSH_LOG: fwd(t.sshLog), FAKE_SUDO_EXIT: '', FAKE_CUT: '', FAKE_GO_ACTIVE: '', FAKE_GO_ENABLED: '',
       ...env,
     },
   });
@@ -276,21 +277,37 @@ test('scheitert die Sicherung, wird trotzdem eingespielt – der Lauf endet aber
 // --- nach dem Umschalten auf die Go-Fassung ----------------------------------
 // Läuft fw-alarm.service, spielten die alten Skripte in einen toten Webroot
 // ein bzw. sicherten eingefrorene Daten: Sie verweigern sich und nennen
-// server/go/.
-test('backup.sh verweigert sich, sobald fw-alarm.service läuft', () => {
+// server/go/. Eingeschaltet genügt schon – ein Dienst in seiner
+// Neustart-Schleife meldet "activating", nie "active".
+const GO_STATE = 'echo "go=$(systemctl is-enabled fw-alarm 2>/dev/null)/$(systemctl is-active fw-alarm 2>/dev/null)"';
+const GO_ON = [
+  { FAKE_GO_ACTIVE: 'active' },
+  { FAKE_GO_ENABLED: 'enabled' },
+  { FAKE_GO_ACTIVE: 'activating' },
+  { FAKE_GO_ENABLED: 'enabled', FAKE_GO_ACTIVE: 'failed' },
+];
+test('backup.sh verweigert sich, sobald fw-alarm.service eingeschaltet ist oder läuft', () => {
+  for (const env of GO_ON) {
+    const t = makeVm();
+    const r = backup(t, env);
+    assert.equal(r.code, 1, JSON.stringify(env) + r.out + r.err);
+    assert.match(r.err, /server\/go\/backup\.sh/);
+    assert.deepEqual(filesIn(t.dest), []);
+    assert.deepEqual(readFileSync(t.sshLog, 'utf8').split('\n').filter(Boolean), [GO_STATE]);
+  }
+  // Abgeschaltet und angehalten (vor dem Umschalten, nach dem Rückweg): wie immer.
   const t = makeVm();
-  const r = backup(t, { FAKE_GO_ACTIVE: 'active' });
-  assert.equal(r.code, 1, r.out + r.err);
-  assert.match(r.err, /server\/go\/backup\.sh/);
-  assert.deepEqual(filesIn(t.dest), []);
-  assert.deepEqual(readFileSync(t.sshLog, 'utf8').split('\n').filter(Boolean), ['systemctl is-active fw-alarm']);
+  const r = backup(t, { FAKE_GO_ENABLED: 'disabled', FAKE_GO_ACTIVE: 'inactive' });
+  assert.equal(r.code, 0, r.out + r.err);
 });
 
-test('deploy.sh verweigert sich, sobald fw-alarm.service läuft – vor Sicherung und Einspielen', () => {
-  const t = makeRepo();
-  const r = run('server/deploy.sh', ['HEAD'], t, { FAKE_GO_ACTIVE: 'active' }, t.work);
-  assert.equal(r.code, 1, r.out + r.err);
-  assert.match(r.err, /server\/go\/deploy\.sh/);
-  assert.deepEqual(readFileSync(t.sshLog, 'utf8').split('\n').filter(Boolean), ['systemctl is-active fw-alarm']);
-  assert.deepEqual(filesIn(t.dest), []);
+test('deploy.sh verweigert sich, sobald fw-alarm.service eingeschaltet ist oder läuft – vor Sicherung und Einspielen', () => {
+  for (const env of GO_ON) {
+    const t = makeRepo();
+    const r = run('server/deploy.sh', ['HEAD'], t, env, t.work);
+    assert.equal(r.code, 1, JSON.stringify(env) + r.out + r.err);
+    assert.match(r.err, /server\/go\/deploy\.sh/);
+    assert.deepEqual(readFileSync(t.sshLog, 'utf8').split('\n').filter(Boolean), [GO_STATE]);
+    assert.deepEqual(filesIn(t.dest), []);
+  }
 });

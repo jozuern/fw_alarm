@@ -33,6 +33,9 @@
 #     Sicherung: <Datei> (N Dateien) - M Sicherungen im Ordner
 # Rückgabe: 0 = gesichert; 1 = gescheitert; 2 = falsch aufgerufen.
 set -euo pipefail
+# Alles, was dieses Skript anlegt (auch die halbe .part-Datei), liest nur der
+# eigene Benutzer.
+umask 077
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 repo="$(cd "$(git -C "$here" rev-parse --show-toplevel)" && pwd -P)"
@@ -69,6 +72,11 @@ case "$dest/" in
         exit 2
         ;;
 esac
+# … und in keinem Ordner, den ein Cloud-Dienst abgleicht.
+if grep -qiE 'onedrive|dropbox|icloud|google[ _-]?drive' <<<"$dest"; then
+    echo "Abbruch: Der Zielordner $dest liegt in einem Cloud-Ordner. Sicherungen enthalten Geheimnisse und gehören nicht dorthin (FW_BACKUP_DIR ändern)." >&2
+    exit 2
+fi
 
 bin=/usr/local/bin/fw-alarm
 conf=/etc/fw-alarm/config.toml
