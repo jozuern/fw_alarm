@@ -62,7 +62,9 @@ trap '' HUP PIPE
 umask 077
 stamp="$(date +%Y%m%d-%H%M%S)"
 log="$root_home/fw-rueckweg-$stamp.log"
-exec > >(tee -a -- "$log") 2>&1
+# tee ignoriert Strg+C (gleiche Prozessgruppe) – sonst endete mit ihm die
+# Ausgabe mitten im Rückweg.
+exec > >(trap '' INT TERM; exec tee -a -- "$log") 2>&1
 say "Protokoll: $log"
 
 unit_active() { systemctl is-active "$1" 2>/dev/null; }
@@ -109,6 +111,13 @@ systemctl disable --now fw-alarm-ballast || say "Hinweis: fw-alarm-ballast war n
 case "$(unit_active fw-alarm)" in
     active | activating | reloading | deactivating)
         say "Abbruch: fw-alarm läuft noch ($(unit_active fw-alarm)) – Nginx und PHP-FPM bleiben aus, die Go-Fassung antwortet weiter."
+        # Abgeschaltet, aber laufend hieße: Nach einem Neustart der VM liefe
+        # gar kein Server mehr. Also wieder einschalten – genau einer.
+        if systemctl enable fw-alarm; then
+            say "fw-alarm ist wieder eingeschaltet (startet auch nach einem Neustart der VM)."
+        else
+            say "ACHTUNG: fw-alarm ließ sich nicht wieder einschalten – nach einem Neustart liefe kein Server: sudo systemctl enable fw-alarm"
+        fi
         say "Nachsehen: systemctl status fw-alarm; dann rollback.sh noch einmal."
         exit 1
         ;;

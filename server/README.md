@@ -507,7 +507,18 @@ Die Schritte – genau in dieser Reihenfolge:
 
 1. **PC:** `bash server/backup.sh` (Sicherung der PHP-Fassung) → ok.
    `bash server/go/deploy.sh --install-only HEAD` → letzte Zeile
-   `installed <sha>: …`.
+   `installed <sha>: …`. Die Skripte frisch auf die VM (sonst liefe ein
+   älteres `cutover.sh` aus der Probe):
+
+   ```bash
+   ssh -i ~/.ssh/oci_fw_alarm ubuntu@<IP> 'rm -rf ~/fw-server-go'
+   scp -i ~/.ssh/oci_fw_alarm -r server/go ubuntu@<IP>:fw-server-go
+   ```
+
+   Auf der VM die folgenden Schritte **in `tmux`** ausführen (bricht die
+   SSH-Verbindung ab, läuft alles weiter und ist wieder da):
+   `tmux new -s umschalten`; nach einem Abbruch neu verbinden und
+   `tmux attach -t umschalten` (fehlt `tmux`: `sudo apt-get install tmux`).
 2. **VM:** `sudo bash ~/fw-server-go/cutover.sh preflight` → `Ergebnis:
    Umschalten möglich.` Es prüft: letzte Zeile des PHP-Wächters `WEB_OK`
    (ohne `STATE_WRITE_FAILED`, höchstens 60 min alt), Demo-Modus aus, kein
@@ -534,8 +545,8 @@ Die Schritte – genau in dieser Reihenfolge:
      (`sudo systemctl enable --now fw-alarm-cron.timer`), heute nicht weiter.
    - Endet es mit `ACHTUNG` (Rückgabe 3): `journalctl -u fw-alarm -n 50`;
      lässt es sich nicht gleich beheben: Rückweg (unten).
-   - Bricht die SSH-Verbindung ab, läuft es trotzdem zu Ende; die ganze
-     Ausgabe steht in `/root/fw-cutover-switch-<Zeit>.log`.
+   - Bricht die SSH-Verbindung ab, läuft es trotzdem zu Ende (in `tmux`
+     ohnehin); die ganze Ausgabe steht in `/root/fw-cutover-switch-<Zeit>.log`.
 6. **NAS, sofort danach:** Halt aufheben (`bridge_hold.php` löschen), die
    im Halt notierten Stumm/Laut-Aufrufe nachholen (`nas_bridge/README.md`).
 7. **Prüfen:** `sudo bash ~/fw-server-go/check.sh local` (VM) und
@@ -590,6 +601,7 @@ Skript verweigert sich 12 h nach dem Umschalten; `--force` nur in echter
 Not).
 
 ```bash
+tmux new -s rueckweg             # nach einem Verbindungsabbruch: tmux attach -t rueckweg
 sudo bash ~/fw-server-go/rollback.sh
 ```
 
@@ -601,7 +613,9 @@ Status-Push der Box und einen Aufruf des Außen-Wächters im
 Zugriffsprotokoll von Nginx – **erst dann** schaltet es den alten
 Wächter-Timer wieder ein (sein erster Lauf meldete sonst aus alten
 Zeitstempeln „Box OFFLINE“). Fehlt eins (Rückgabe 4), bleibt der Timer aus
-und das Skript sagt, was fehlt; später von Hand:
+und das Skript sagt, was fehlt. Hält `fw-alarm` nicht an (Rückgabe 1),
+schaltet das Skript es wieder ein – nach einem Neustart der VM läuft dann
+genau ein Server, die Go-Fassung. Den Timer später von Hand:
 
 ```bash
 sudo grep -E '"POST /api/(status|alive)\.php" 200 ' /var/log/nginx/fw-alarm.access.log | tail -n 4
@@ -629,12 +643,27 @@ sudo bash ~/fw-server-go/cutover.sh stage /var/lib/fw-alarm-trial
 ```
 
 `stage` liest die PHP-Daten nur, schreibt den Zustand nach
-`/var/lib/fw-alarm-trial` und die Konfiguration nach
-`/etc/fw-alarm-trial/config.toml` (`bark_host = "http://127.0.0.1:9"`,
-`listen = "127.0.0.1:8082"`). Es zeigt `Bark-Keys ersetzt: <n>, verblieben:
-0` und als letzte Zeile die Bestätigung des geschlossenen Ports. Dann
-`sudo systemctl start fw-alarm-trial` und
+`/var/lib/fw-alarm-trial` (nur genau dieser Ordner wird angenommen – er
+gehört der Probe-Unit; ein Verweis dort wird abgelehnt) und die
+Konfiguration nach `/etc/fw-alarm-trial/config.toml`
+(`bark_host = "http://127.0.0.1:9"`, `listen = "127.0.0.1:8082"`). Es zeigt
+`Bark-Keys ersetzt: <n>, verblieben: 0` und als letzte Zeile die
+Bestätigung des geschlossenen Ports. Ein **zweites `stage`** braucht einen
+leeren Ordner: vorher `sudo systemctl stop fw-alarm-trial` und
+`sudo rm -rf /var/lib/fw-alarm-trial`.
+
+Dann die Empfänger der Probe mit denen im Dashboard vergleichen (gleiche
+Namen, ids und Stumm-Zustände; die Keys sind ersetzt):
+
+```bash
+sudo -u fwalarm fw-alarm check-state --list --config /etc/fw-alarm-trial/config.toml
+```
+
+Dann `sudo systemctl start fw-alarm-trial` und
 `sudo -u fwalarm fw-alarm health --config /etc/fw-alarm-trial/config.toml`.
+Bei der Probe zusätzlich bestätigen: Ein Abbruch der SSH-Verbindung mitten
+in einem Skript (ohne `tmux`) hält es nicht an, und die Ausgabe steht danach
+vollständig im Protokoll unter `/root`.
 Am Ende alles wieder weg: `sudo systemctl stop fw-alarm-trial`,
 `sudo rm -rf /var/lib/fw-alarm-trial /etc/fw-alarm-trial /run/fw-alarm-trial /etc/systemd/system/fw-alarm-trial.service`,
 `sudo systemctl daemon-reload`.

@@ -32,11 +32,12 @@
 #             Nginx und PHP-FPM wieder freigeben und starten, Rückgabe 1.
 #             Danach nicht mehr – dann ist der Rückweg rollback.sh.
 #             --force nur für ein zweites Umschalten (nach rollback.sh).
-# stage       Übernahme für die Probe in <ordner>: fasst keinen Dienst an,
+# stage       Übernahme für die Probe in /var/lib/fw-alarm-trial (nur dieser
+#             Ordner, kein Verweis – er gehört der Probe-Unit): fasst keinen Dienst an,
 #             IMMER --scrub-keys (in der Probe gibt es keinen echten
 #             Bark-Key); schreibt /etc/fw-alarm-trial/config.toml mit
 #             bark_host = "http://127.0.0.1:9" (geschlossener Port), listen
-#             127.0.0.1:8082, eigenem Steuer-Socket und state_dir = <ordner>
+#             127.0.0.1:8082, eigenem Steuer-Socket und state_dir = /var/lib/fw-alarm-trial
 #             und prüft als Letztes, dass bark_host genau dieser Port ist.
 #
 # config.php wird als JSON in einen eigenen Ordner von fwalarm ausgegeben
@@ -65,6 +66,7 @@ ballast_flag=/etc/fw-alarm/ballast
 switch_marker=/etc/fw-alarm/switched-at
 unit_file=/etc/systemd/system/fw-alarm.service
 trial_conf=/etc/fw-alarm-trial/config.toml
+trial_dir=/var/lib/fw-alarm-trial
 root_home=/root
 health_tries=30
 port_tries=10
@@ -81,7 +83,7 @@ port=8080
 checker_max_age=3600
 
 usage() {
-    echo "Aufruf: sudo bash cutover.sh preflight | stop-timer | switch [--force] | stage <ordner>" >&2
+    echo "Aufruf: sudo bash cutover.sh preflight | stop-timer | switch [--force] | stage /var/lib/fw-alarm-trial" >&2
     exit 2
 }
 
@@ -100,7 +102,9 @@ start_log() {
     umask 077
     local log
     log="$root_home/fw-cutover-$1-$(date +%Y%m%d-%H%M%S).log"
-    exec > >(tee -a -- "$log") 2>&1
+    # tee ignoriert Strg+C (gleiche Prozessgruppe) – sonst endete mit ihm die
+    # Ausgabe, während die Wiederherstellung noch läuft.
+    exec > >(trap '' INT TERM; exec tee -a -- "$log") 2>&1
     say "Protokoll: $log"
 }
 
@@ -460,24 +464,17 @@ cmd_switch() {
 cmd_stage() {
     local dir=$1 out rc
 
-    case "$dir" in
-        /*) ;;
-        *) echo "stage: <ordner> muss ein absoluter Pfad sein (z. B. /var/lib/fw-alarm-trial)." >&2; exit 2 ;;
-    esac
-    if ! [[ $dir =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ $dir == *..* ]] || [ "$dir" = / ]; then
-        echo "stage: unbrauchbarer Ordnername: $dir" >&2
+    # Nur genau der Ordner der Probe-Unit (StateDirectory=fw-alarm-trial):
+    # install -d stellte jeden anderen vorhandenen Ordner (/etc/fw-alarm,
+    # /etc …) auf fwalarm 0700 um.
+    if [ "$dir" != "$trial_dir" ]; then
+        echo "stage: nur $trial_dir ist erlaubt (der Ordner der Probe-Unit), nicht: $dir" >&2
         exit 2
     fi
-    dir="${dir%/}"
-    case "$dir/" in
-        /tmp/* | /var/tmp/* | /dev/shm/*)
-            echo "stage: $dir liegt in einem Ordner für alle Benutzer – nie dort." >&2; exit 2 ;;
-        "$state_dir"/* | "$php_root"/* | "$work"/*)
-            echo "stage: $dir ist (oder liegt in) einem Ordner des Betriebs – die Probe bekommt einen eigenen (z. B. /var/lib/fw-alarm-trial)." >&2; exit 2 ;;
-    esac
-    case "$state_dir/" in
-        "$dir"/*) echo "stage: $dir enthält den Datenordner des Betriebs – nie." >&2; exit 2 ;;
-    esac
+    if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
+        echo "stage: $dir ist ein Verweis oder kein Ordner – nichts geändert. Entfernen: sudo rm $dir" >&2
+        exit 2
+    fi
     [ -x "$bin" ] || { say "FEHLER: $bin fehlt – vom PC: bash server/go/deploy.sh --install-only HEAD"; exit 1; }
     [ -d "${trial_conf%/*}" ] || { say "FEHLER: ${trial_conf%/*} fehlt – erst: sudo bash ~/fw-server-go/setup.sh --trial"; exit 1; }
 

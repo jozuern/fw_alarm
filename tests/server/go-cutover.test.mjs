@@ -11,7 +11,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -85,7 +85,7 @@ put(bin, 'systemctl', [
   '    fi',
   '    read -r a e < <(get "${units[0]}"); echo "$a"; [ "$a" = active ]; exit ;;',
   '  is-enabled) read -r a e < <(get "${units[0]}"); echo "$e"; [ "$e" = enabled ]; exit ;;',
-  '  disable) for u in "${units[@]}"; do if fails "disable-$u"; then rc=1; continue; fi; read -r a e < <(get "$u"); [ "$e" = masked ] || e=disabled; [ "$now" = 1 ] && a=inactive; set_ "$u" "$a" "$e"; done ;;',
+  '  disable) for u in "${units[@]}"; do if fails "disable-$u"; then rc=1; continue; fi; read -r a e < <(get "$u"); [ "$e" = masked ] || e=disabled; [ "$now" = 1 ] && ! fails "stop-$u" && a=inactive; set_ "$u" "$a" "$e"; done ;;',
   '  mask) for u in "${units[@]}"; do if fails "mask-$u"; then rc=1; continue; fi; read -r a e < <(get "$u"); set_ "$u" "$a" masked; done ;;',
   '  unmask) for u in "${units[@]}"; do read -r a e < <(get "$u"); [ "$e" = masked ] && e=disabled; set_ "$u" "$a" "$e"; done ;;',
   '  enable)',
@@ -238,6 +238,7 @@ function cutoverVars(vm, fast = true) {
     switch_marker: ['/etc/fw-alarm/switched-at', p('etc/fw-alarm/switched-at')],
     unit_file: ['/etc/systemd/system/fw-alarm.service', p('etc/systemd/system/fw-alarm.service')],
     trial_conf: ['/etc/fw-alarm-trial/config.toml', p('etc/fw-alarm-trial/config.toml')],
+    trial_dir: ['/var/lib/fw-alarm-trial', p('var/lib/fw-alarm-trial')],
     root_home: ['/root', p('root')],
     health_tries: ['30', fast ? '3' : '30'],
     port_tries: ['10', fast ? '2' : '10'],
@@ -512,14 +513,39 @@ test('stage: verbleibt ein echter Key, gibt es keine Konfiguration der Probe', (
   assert.equal(vm.has('var/lib/fw-alarm-cutover'), false);
 });
 
-test('stage: verweigert relative Pfade, /tmp und die Ordner des Betriebs', () => {
+test('stage: nur genau /var/lib/fw-alarm-trial – alles andere verweigert, bevor ein Ordner angelegt oder umgestellt wird', () => {
   const vm = makeVm();
+  const trial = `${vm.P}/var/lib/fw-alarm-trial`;
   for (const dir of ['fw-alarm-trial', '/tmp/fw-alarm-trial', '/var/tmp/x', `${vm.P}/var/lib/fw-alarm`,
-    `${vm.P}/var/lib/fw-alarm/probe`, `${vm.P}/srv/fw-alarm/data`, `${vm.P}/var/lib`, `${vm.P}/var/lib/../lib/x`, '/']) {
+    `${vm.P}/var/lib/fw-alarm/probe`, `${vm.P}/srv/fw-alarm/data`, `${vm.P}/var/lib`, `${vm.P}/var/lib/../lib/x`, '/',
+    // install -d stellte einen vorhandenen Ordner auf fwalarm 0700 um.
+    '/etc/fw-alarm', '/etc', '/etc/fw-alarm-trial', '/usr', '/home', '/run',
+    `${vm.P}/etc/fw-alarm`, `${vm.P}/etc`, `${vm.P}/etc/fw-alarm-trial`,
+    `${trial}2`, `${trial}/probe`, `${trial}/`, '/var/lib/fw-alarm-trial-x']) {
     const r = cutover(vm, ['stage', dir]);
     assert.equal(r.code, 2, `${dir}\n${r.out}`);
   }
-  assert.equal(at(vm.calls(), /import-php|php export/), -1);
+  assert.equal(at(vm.calls(), /import-php|php export|^root install /), -1, vm.calls().join('\n'));
+});
+
+test('stage: ist /var/lib/fw-alarm-trial ein Verweis, verweigert es', (t) => {
+  const vm = makeVm();
+  mkdirSync(join(vm.W, 'woanders'));
+  try {
+    symlinkSync(join(vm.W, 'woanders'), join(vm.W, 'var/lib/fw-alarm-trial'), 'junction');
+  } catch (e) {
+    t.skip(`kein Verweis anlegbar: ${e.code}`);
+    return;
+  }
+  const seen = spawnSync('bash', ['-c', '[ -L "$1" ]', '_', `${vm.P}/var/lib/fw-alarm-trial`]);
+  if (seen.status !== 0) {
+    t.skip('bash sieht den Verweis hier nicht als Verweis (Windows-Junction)');
+    return;
+  }
+  const r = cutover(vm, ['stage', `${vm.P}/var/lib/fw-alarm-trial`]);
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /Verweis/);
+  assert.equal(at(r.calls, /import-php|php export|^root install /), -1, r.calls.join('\n'));
 });
 
 test('stage: ohne /etc/fw-alarm-trial (setup.sh --trial) bricht es ab', () => {
@@ -674,6 +700,17 @@ test('rollback: fehlt Box oder Außen-Wächter, bleibt der Timer aus – mit Ans
     // Höchstens 5 min (60 × 5 s; im Test 6 Runden).
     assert.equal(vm.read('sleeps').trim(), '6');
   }
+});
+
+test('rollback: hält fw-alarm nicht an, wird es wieder eingeschaltet – nach einem Neustart genau ein Server', () => {
+  const vm = rollbackVm();
+  const r = rollback(vm, [], { FAKE_FAIL: 'stop-fw-alarm' });
+  assert.equal(r.code, 1, r.out);
+  assert.equal(vm.unit('fw-alarm'), 'active enabled');
+  assert.ok(at(r.calls, /^root systemctl enable fw-alarm$/) > at(r.calls, /^root systemctl disable --now fw-alarm$/), r.calls.join('\n'));
+  assert.match(r.out, /wieder eingeschaltet/);
+  assert.equal(at(r.calls, /systemctl (unmask|enable --now)/), -1);
+  assert.equal(vm.unit('nginx'), 'inactive masked');
 });
 
 test('rollback: lauscht noch jemand auf 8080, startet Nginx nicht (ACHTUNG, 3)', () => {
