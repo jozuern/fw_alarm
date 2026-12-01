@@ -508,7 +508,9 @@ func TestNoteBoxCommandID(t *testing.T) {
 		{"quittiert, die Box meldet dessen Nummer: nichts", ptr(acked(created1(), "executed")), 2, 1, false, 1, 2,
 			[]RecentType{{1, CommandTest}}},
 		{"unplausibel groß (ab 2^31) zählt nicht", ptr(created1()), 2, 1 << 31, false, 1, 2, []RecentType{{1, CommandTest}}},
-		{"die größte plausible Nummer zählt", nil, 1, 1<<31 - 1, true, 0, 1 << 31, nil},
+		{"2^31 − 1 zählt nicht (die nächste läse die Box nicht mehr)", ptr(created1()), 2, 1<<31 - 1, false, 1, 2, []RecentType{{1, CommandTest}}},
+		{"über 2^30 zählt nicht", nil, 1, 1<<30 + 1, false, 0, 1, nil},
+		{"die größte plausible Nummer (2^30) zählt", nil, 1, 1 << 30, true, 0, 1<<30 + 1, nil},
 	}
 	for _, tc := range cases {
 		s := NewState()

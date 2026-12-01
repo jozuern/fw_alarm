@@ -386,7 +386,7 @@ func TestStatusNeverTouchesDurable(t *testing.T) {
 }
 
 // Die Listen-Version nach einem Push (Spec §6.3): Meldet die EINGESTELLTE
-// Box (ohne box_device_id: jede) eine höhere, plausible Version (unter 2^31)
+// Box (ohne box_device_id: jede) eine höhere, plausible Version (bis 2^30)
 // als der Server, setzt eine Änderung nach der Antwort die des Servers auf
 // diese + 1 – die Box holt die Liste dann neu. Meldet sie dieselbe Version
 // wieder (alle 60 s), wird nichts mehr gesichert.
@@ -404,8 +404,9 @@ func TestVersionLiftOnlyExpectedBoardAndPlausible(t *testing.T) {
 		{"dieselbe Version noch einmal: kein Sichern", fwNew, []string{"keys_version", "41"}, "", 42, 0},
 		{"die Box hat aufgeholt", fwNew, []string{"keys_version", "42"}, "", 42, 0},
 		{"alte Firmware ebenso", fwOld, []string{"keys_version", "50"}, "", 51, 1},
-		{"größte plausible", fwNew, []string{"keys_version", "2147483647"}, "", 2147483648, 1},
-		{"ab 2^31 unplausibel", fwNew, []string{"keys_version", "4294967296"}, "", 2147483648, 0},
+		{"größte plausible", fwNew, []string{"keys_version", "1073741824"}, "", 1073741825, 1},
+		{"2^31 − 1 unplausibel (+1 läse die Box nicht mehr)", fwNew, []string{"keys_version", "2147483647"}, "", 1073741825, 0},
+		{"ab 2^31 unplausibel", fwNew, []string{"keys_version", "4294967296"}, "", 1073741825, 0},
 	}
 	b := newBench(t)
 	b.update(func(d *model.State) { d.KeysVersion = 5 })

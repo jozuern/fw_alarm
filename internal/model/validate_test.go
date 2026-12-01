@@ -52,6 +52,9 @@ func TestInvalidListCannotBeSaved(t *testing.T) {
 		{"Verlaufseintrag mit uid als Zahl", func(s *State) { s.Outbox[0]["uid"] = json.Number("17") }, "uid"},
 		{"Befehlsnummer gleich next_id", func(s *State) { s.Commands.Current.ID = s.Commands.NextID }, "Befehl"},
 		{"Befehlsnummer über next_id", func(s *State) { s.Commands.NextID = 2 }, "Befehl"},
+		// Was die Box liest, muss in ihre 32-Bit-Zahl passen (2^31 − 1).
+		{"Listen-Version über 2^31 − 1", func(s *State) { s.KeysVersion = 1 << 31 }, "keys_version"},
+		{"nächste Befehlsnummer über 2^31 − 1", func(s *State) { s.Commands.NextID = 1 << 31 }, "commands.next_id"},
 		{"Befehls-Typen nicht nach id geordnet", func(s *State) {
 			s.Commands.RecentTypes = []RecentType{{ID: 7, Type: "TEST"}, {ID: 6, Type: "ALARM"}}
 		}, "aufsteigend"},

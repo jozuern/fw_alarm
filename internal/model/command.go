@@ -42,11 +42,6 @@ const (
 	DemoGuardReason = "Demo-Stand seit dem Anlegen geändert - nicht ausgeliefert."
 )
 
-// maxBoxCommandID: größte Befehlsnummer der Box, die zählt (2^31 − 1). Die
-// Firmware liest Nummern als long (32 Bit); was darüber liegt, ist Unsinn und
-// höbe die Nummern des Servers über das, was die Box noch lesen kann.
-const maxBoxCommandID = 1<<31 - 1
-
 // AckKind sagt, was eine Quittung der Box bewirkt hat (PHP api/ack.php).
 type AckKind int
 
@@ -185,10 +180,10 @@ func (s *State) ExpirePending(now time.Time, ttl int) bool {
 // und next_id wieder klein ist). next_id steigt über last; ein wartender
 // Befehl, dessen Nummer die Box schon kennt, bekommt eine neue (in
 // recent_types gemerkt; kein Verlaufseintrag, wie PHP). last ≤ 0 oder über
-// 2^31 − 1 (unplausibel – die Firmware kann so große Nummern nicht lesen)
+// MaxPlausibleBoxNumber (unplausibel – die Firmware zählt klein hoch)
 // zählt nicht. true = etwas geändert.
 func (s *State) NoteBoxCommandID(last int) bool {
-	if last <= 0 || last > maxBoxCommandID {
+	if last <= 0 || last > MaxPlausibleBoxNumber {
 		return false
 	}
 	changed := false

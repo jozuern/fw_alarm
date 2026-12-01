@@ -50,8 +50,9 @@ type Env struct {
 }
 
 // maxNumber: höher darf keine übernommene Nummer sein – die Box liest
-// Nummern als 32-Bit-Zahl, und der Rücksprung legt noch 1000 darauf.
-const maxNumber = 1 << 30
+// Nummern als 32-Bit-Zahl, und der Rücksprung legt noch 1000 darauf (wie
+// model.MaxPlausibleBoxNumber für die Nummern, die die Box meldet).
+const maxNumber = model.MaxPlausibleBoxNumber
 
 // imported ist alles Gelesene, bereit zum Schreiben.
 type imported struct {

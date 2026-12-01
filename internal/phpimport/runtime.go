@@ -80,9 +80,9 @@ func readCommands(dir string) (model.Commands, []string) {
 	return c, notes
 }
 
-// maxBoxCommandID: größte Befehlsnummer, die die Box lesen kann (wie in
+// maxBoxCommandID: größte Befehlsnummer der Box, die zählt (wie in
 // internal/model).
-const maxBoxCommandID = 1<<31 - 1
+const maxBoxCommandID = model.MaxPlausibleBoxNumber
 
 // readSettings übernimmt app_settings.json: mute_max_seconds nur als ganze
 // Zahl (PHP: is_int), sonst gilt die Konfiguration (0).
@@ -402,8 +402,8 @@ func maxCommandID(files ...historyFile) int {
 			if e.Str("event") == model.EvLateAck {
 				id = e.Int("id")
 			}
-			// Über 2^31 − 1 liest die Box keine Nummer – so etwas ist Unsinn
-			// und höbe die Nummern über das, was sie noch lesen kann.
+			// Über maxBoxCommandID ist eine Nummer Unsinn und höbe die
+			// Nummern über das, was die Box noch lesen kann.
 			if id <= maxBoxCommandID {
 				m = max(m, id)
 			}

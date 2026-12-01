@@ -52,6 +52,12 @@ func (s *State) Validate() error {
 			return fmt.Errorf("Verlaufseintrag %d der outbox ohne uid", i+1)
 		}
 	}
+	if s.KeysVersion > FirmwareMaxNumber {
+		return fmt.Errorf("keys_version %d über %d – die Box könnte sie nicht lesen", s.KeysVersion, FirmwareMaxNumber)
+	}
+	if s.Commands.NextID > FirmwareMaxNumber {
+		return fmt.Errorf("commands.next_id %d über %d – die Box könnte die Nummer nicht lesen", s.Commands.NextID, FirmwareMaxNumber)
+	}
 	if c := s.Commands.Current; c != nil && c.ID >= s.Commands.NextID {
 		return fmt.Errorf("Befehl %d: Nummer nicht kleiner als commands.next_id (%d)", c.ID, s.Commands.NextID)
 	}
