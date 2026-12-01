@@ -183,7 +183,7 @@ Dashboard bliebe bis dahin blockiert.`,
 	{`==== Alarm direkt vom Server an Bark ======================================
 „Alarm an alle“ sendet OHNE Umweg über die Box – er muss ja gerade dann
 funktionieren, wenn die Kette über die Box klemmt. Alle Empfänger bekommen
-ihn gleichzeitig, je bis zu bark_max_tries Versuche (Untergrenze 1).
+ihn gleichzeitig, je bis zu bark_max_tries Versuche (1 bis 5).
 bark_host: nur Schema und Rechner, z.B. "https://api.day.app" – ohne Pfad
 (sonst ginge jede Nachricht an das Gerät, das der Pfad nennt), ohne Abfrage
 und ohne Zugangsdaten.

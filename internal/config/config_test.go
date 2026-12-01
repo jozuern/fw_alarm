@@ -970,3 +970,36 @@ func TestCheckIntervalClamped(t *testing.T) {
 		}
 	}
 }
+
+// bark_max_tries hat eine Obergrenze: Mehr Runden hielten "Alarm an alle"
+// über die Schreibfrist der Antwort (150 s) hinaus – das Dashboard sähe
+// "Antwort unklar", ein Neustart einen unterbrochenen Versand. Es gelten
+// 1 bis 5 Runden (je höchstens 10 s), darüber mit Hinweis.
+func TestBarkTriesBounded(t *testing.T) {
+	if MaxBarkTries != 5 {
+		t.Fatalf("Obergrenze %d", MaxBarkTries)
+	}
+	const hint = "bark_max_tries = 99 ist zu groß – es gelten 5 Versuche (sonst liefe „Alarm an alle“ über die Frist der Antwort)"
+	for value, want := range map[string]struct {
+		tries int
+		hint  string
+	}{
+		"99": {5, hint},
+		"5":  {5, ""},
+		"3":  {3, ""},
+		"0":  {1, ""},
+		"-2": {1, ""},
+	} {
+		c := mustParse(t, tomlFile(map[string]string{"bark_max_tries": value}))
+		if c.BarkTries() != want.tries {
+			t.Errorf("%s: %d Versuche, erwartet %d", value, c.BarkTries(), want.tries)
+		}
+		w := c.Warnings()
+		if want.hint != "" && (len(w) != 1 || w[0] != want.hint) || want.hint == "" && len(w) != 0 {
+			t.Errorf("%s: Hinweise %q", value, w)
+		}
+	}
+	if (&Config{BarkMaxTries: 1000}).BarkTries() != 5 {
+		t.Error("von Hand gebauter Stand nicht begrenzt")
+	}
+}

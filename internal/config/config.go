@@ -87,7 +87,7 @@ type Config struct {
 	BarkAlarmSound  string   `toml:"bark_alarm_sound"`
 	BarkAlarmVolume int      `toml:"bark_alarm_volume"`
 	BarkAlarmCall   bool     `toml:"bark_alarm_call"`
-	BarkMaxTries    int      `toml:"bark_max_tries"` // nie unter 1
+	BarkMaxTries    int      `toml:"bark_max_tries"` // nie unter 1; wirksam: BarkTries (höchstens MaxBarkTries)
 
 	// Entwarnung.
 	BarkFalseAlarmSound  string `toml:"bark_false_alarm_sound"`
@@ -266,6 +266,16 @@ func (c *Config) LoginLockoutWindow() int { return clampLockout(c.LoginLockoutWi
 
 func clampLockout(s int) int { return min(MaxLockoutWindowSeconds, max(60, s)) }
 
+// MaxBarkTries: höchstens so viele Runden sendet "Alarm an alle" an einen
+// Key (je bis zu 10 s, dazwischen eine halbe Sekunde) – 5 Runden bleiben
+// sicher unter der Schreibfrist der Antwort (150 s). PHP kannte nur die
+// Untergrenze 1.
+const MaxBarkTries = 5
+
+// BarkTries: wirksame Zahl der Runden aus bark_max_tries – mindestens 1
+// (wie PHP), höchstens MaxBarkTries, auch für einen von Hand gebauten Stand.
+func (c *Config) BarkTries() int { return min(MaxBarkTries, max(1, c.BarkMaxTries)) }
+
 // CheckInterval ist der Abstand der selbsttätigen vollen Prüf-Läufe: 0 =
 // keine (check_interval_seconds ≤ 0), sonst höchstens ein Jahr – ein
 // größerer Wert liefe bei der Umrechnung in eine Dauer über, würde negativ,
@@ -337,6 +347,10 @@ func (c *Config) Warnings() []string {
 	}
 	if c.lockoutClamped {
 		w = append(w, fmt.Sprintf("login_lockout_window_seconds ist größer als ein Jahr – es gilt %d (ein Jahr)", MaxLockoutWindowSeconds))
+	}
+	if c.BarkMaxTries > MaxBarkTries {
+		w = append(w, fmt.Sprintf("bark_max_tries = %d ist zu groß – es gelten %d Versuche (sonst liefe „Alarm an alle“ über die Frist der Antwort)",
+			c.BarkMaxTries, MaxBarkTries))
 	}
 	if len(c.TrustedProxies) > 0 {
 		if _, ok := c.ClientIPHeader(); !ok {

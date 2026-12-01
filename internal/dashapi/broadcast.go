@@ -210,7 +210,7 @@ func runBroadcast(x *Ctx, kind broadcastKind) {
 	}
 	var sent []bark.Result
 	if len(jobs) > 0 {
-		sent = c.Bark.PostMany(context.WithoutCancel(x.R.Context()), jobs, max(1, cfg.BarkMaxTries))
+		sent = c.Bark.PostMany(context.WithoutCancel(x.R.Context()), jobs, cfg.BarkTries())
 	}
 
 	ectx, cancel := web.Budget(web.BudgetUI)
