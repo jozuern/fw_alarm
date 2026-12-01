@@ -52,6 +52,25 @@ var (
 	ErrInvalid = errors.New("Änderung verletzt eine Regel, nichts gesichert")
 )
 
+// invalidError ist ein ErrInvalid samt der verletzten Regel (Text aus
+// model.State.Validate: Positionen und ids, nie Keys oder Tokens).
+type invalidError struct{ rule error }
+
+func (e *invalidError) Error() string        { return ErrInvalid.Error() + ": " + e.rule.Error() }
+func (e *invalidError) Is(target error) bool { return target == ErrInvalid }
+func (e *invalidError) Unwrap() error        { return e.rule }
+
+// InvalidRule liefert den Text der verletzten Regel, wenn err (auch
+// verpackt) ein ErrInvalid aus einer Änderung ist – für die Antwort an den
+// Admin; false sonst.
+func InvalidRule(err error) (string, bool) {
+	var ie *invalidError
+	if errors.As(err, &ie) {
+		return ie.rule.Error(), true
+	}
+	return "", false
+}
+
 // Store hält den Zustand im Speicher und sichert ihn. Die Schnappschüsse
 // hinter State, Runtime und Sessions sind unveränderlich (Abmachung, Spec
 // §6.2): Wer ändern will, arbeitet auf einer Kopie (Update, UpdateRuntime,

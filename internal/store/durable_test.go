@@ -395,3 +395,30 @@ func TestWriterSurvivesPanic(t *testing.T) {
 		t.Errorf("SaveHealth danach: %+v", h)
 	}
 }
+
+// Verletzt eine Änderung eine Regel (ein Fehler im Programm – die Aktionen
+// prüfen vorher), steht die Regel im Journal und kommt über InvalidRule an
+// die Antwort: ohne Keys oder Tokens, nur Positionen und ids.
+func TestInvalidChangeIsLogged(t *testing.T) {
+	f := storetest.New()
+	s, j := openLogged(t, f)
+	update(t, s, addRecipient("Anna", nil))
+	err := s.Update(bounded(t), func(d *model.State) error {
+		d.Recipients = append(d.Recipients, d.Recipients[0])
+		d.Recipients[1].ID = d.AllocateID()
+		return nil
+	})
+	if !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("Fehler: %v", err)
+	}
+	rule, ok := store.InvalidRule(fmt.Errorf("verpackt: %w", err))
+	if !ok || rule != "Empfänger 2 (id 2): Bark-Key doppelt" {
+		t.Errorf("InvalidRule: %q %v", rule, ok)
+	}
+	if _, ok := store.InvalidRule(store.ErrStorage); ok {
+		t.Error("InvalidRule für ErrStorage")
+	}
+	if j.count("Bark-Key doppelt") != 1 || j.count("testkey-anna") != 0 {
+		t.Errorf("Journal: %s", j.buf.String())
+	}
+}

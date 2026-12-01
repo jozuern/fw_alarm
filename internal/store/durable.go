@@ -128,7 +128,10 @@ func (s *Store) change(ctx context.Context, fn func(d *model.State) error, mode 
 		}
 	}
 	if err := d.Validate(); err != nil {
-		return false, fmt.Errorf("%w: %w", ErrInvalid, err)
+		// Die Aktionen prüfen vorher – eine verletzte Regel ist ein Fehler im
+		// Programm: ins Journal (der Text nennt nur Positionen und ids).
+		s.log.Error("Änderung verletzt eine Regel – nichts gesichert (Fehler im Programm)", "regel", err.Error())
+		return false, &invalidError{rule: err}
 	}
 
 	done := make(chan error, 1)
