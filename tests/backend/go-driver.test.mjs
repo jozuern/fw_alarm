@@ -715,9 +715,11 @@ describe('Treiber für den Go-Server', { skip: BACKEND_KIND !== 'go' && 'nur Go'
     it('ein Neuanfang auf einem nicht leeren Datenordner fällt auf (state.json verschwunden)', async () => {
       await backend.stopServer();
       backend.files.remove('state.json');
-      // Das Lebenszeichen beim Beenden hinterlässt runtime.json – eine Spur
-      // früherer Nutzung, der Server ginge in den Notbetrieb statt neu anzufangen.
+      // Das Lebenszeichen beim Beenden hinterlässt runtime.json, jeder Start
+      // die Not-Kopie – Spuren früherer Nutzung, der Server ginge in den
+      // Notbetrieb statt neu anzufangen.
       backend.files.remove('runtime.json');
+      backend.files.remove('recipients.rescue.json');
       await assert.rejects(backend.startServer(), /nicht gesund.*start=neu auf einem nicht leeren Datenordner/s);
     });
 
