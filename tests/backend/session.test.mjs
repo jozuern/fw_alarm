@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  ADMIN, OTHER_PASSWORD_HASH, READER, postForm, rawLogin, request, session, startBackend,
+  ADMIN, MACHINE_TOKEN, OTHER_PASSWORD_HASH, READER, postForm, rawLogin, request, session, sha256, startBackend,
 } from './harness.mjs';
 
 let backend;
@@ -372,7 +372,10 @@ describe('Bremse: was sie zählt und wie lange sie hält', () => {
     assert.equal((await rawLogin(backend, ADMIN.user, ADMIN.password)).status, 302);
     const ok = performance.now() - start;
     assert.ok(failed >= 950, `Fehlversuch nach ${Math.round(failed)} ms beantwortet`);
-    assert.ok(ok < 900, `Anmeldung brauchte ${Math.round(ok)} ms`);
+    // Beide prüfen den Passwort-Hash (auf einem langsamen Rechner dauert das
+    // spürbar); nur der Fehlversuch wartet zusätzlich 1 s. Gemessen gegen
+    // ihn statt gegen eine feste Grenze.
+    assert.ok(ok < failed - 500, `Anmeldung brauchte ${Math.round(ok)} ms, der Fehlversuch ${Math.round(failed)} ms`);
   });
 });
 
@@ -440,5 +443,25 @@ describe('Sicherheits-Kopfzeilen an jeder Antwort', () => {
       'classic.php': await request(`${base}/classic.php`),
     };
     for (const [what, res] of Object.entries(tries)) check(`${what} (HTTP ${res.status})`, res);
+  });
+
+  // Auch eine 404, die die App selbst gibt (api/alive.php ohne eigenes Token
+  // bzw. mit dem Hash des Box-Tokens: "nichts verraten"), trägt alle
+  // Kopfzeilen samt no-store. Nur Adressen, die die App beantwortet - eine
+  // 404 des Webservers für eine unbekannte Datei kommt unter PHP nicht von
+  // ihr.
+  it('eine 404 der App (alive.php nicht eingerichtet) trägt alle Kopfzeilen', async () => {
+    const url = `${backend.base}/api/alive.php`;
+    for (const hash of ['', sha256(MACHINE_TOKEN)]) {
+      await backend.configure({ watcher_token_sha256: hash });
+      const tries = {
+        'GET': await request(url),
+        'POST': await postForm(url, { token: 'falsch', nonce: 'n1' }),
+      };
+      for (const [what, res] of Object.entries(tries)) {
+        assert.equal(res.status, 404, `${what} mit ${hash ? 'Box-Hash' : 'leerem Token'}`);
+        check(`alive.php ${what} (404, ${hash ? 'Box-Hash' : 'leeres Token'})`, res);
+      }
+    }
   });
 });
