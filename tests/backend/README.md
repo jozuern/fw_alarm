@@ -3,16 +3,22 @@
 Diese Tests prüfen die Server-Seite von außen: was die Box, der Außen-Wächter,
 ein Kurzbefehl und das Dashboard über HTTP sehen, was bei Bark ankommt und was
 der Server gespeichert hat. Sie kennen keine PHP-Funktion und keine Datei beim
-Namen – dieselben Tests muss auch die Go-Fassung bestehen, die gerade
-entsteht (Treiber `harness-go.mjs`, siehe unten). Wer eine Regel der
-Server-Seite ändert oder ergänzt, schreibt den Test dazu hier.
+Namen – dieselben Tests besteht auch die Go-Fassung (gebaut, bis zum
+Umschalten nicht in Betrieb; Treiber `harness-go.mjs`, siehe unten). Wer
+eine Regel der Server-Seite ändert oder ergänzt, schreibt den Test dazu hier
+– gemeinsam für beide Fassungen und, wo die Box beteiligt ist, für alte und
+neue Firmware.
 
 ```bash
 node --test "tests/backend/*.test.mjs"            # alles gegen PHP (ca. 1 min)
 node --test "tests/backend/box-poll-ack.test.mjs" # eine Datei
 bash tools/test-go.sh                             # alles gegen Go (ca. 2 min)
 bash tools/test-go.sh tests/backend/session.test.mjs   # gegen Go: genau diese Datei
+node tests/backend/parity.mjs                     # Gleichlauf PHP und Go auf der Fixture (ca. 3 min)
 ```
+
+GitHub lässt bei jedem Push `bash tools/test-go.sh` laufen (Job
+„server-tests“); gegen PHP laufen sie bisher nur auf dem PC.
 
 Voraussetzung: Node 24 und `php` (8.3) im Pfad, für Go zusätzlich Go (das
 Skript findet die Installation pro Benutzer selbst). Kein Chrome, kein npm,
@@ -33,7 +39,7 @@ die Chrome-Szenarien (`tests/dashboard/e2e/run.mjs`, README unter `tests/dashboa
 | `mute-link.test.mjs` | Kurzbefehl-Link: Text und Browser-Seite, Vorschauen, Bremse (übersteht einen Neustart, höchstens 500 gezählte Absender), dauerhaft stumm |
 | `watchdog.test.mjs` | Wächter: Box offline/wieder da, Selbsttest, Erinnerungen, Außen-Wächter, wie Meldungen rausgehen; Box offline und Auffälligkeiten auch mit der alten Firmware (ohne `max_alloc_heap`) |
 | `alarm-send.test.mjs` | Alarm, Entwarnung und Test-Push direkt an Bark: Felder, Empfänger, bestätigter Modus, Teilausfall (auch Umleitung und große Antwort von Bark), Nachsendung |
-| `session.test.mjs` | Anmeldung und Sitzung: Cookie, keine Sitzung für Unbekannte, `Sec-Fetch-Site`, Passwortwechsel, Abmelden, `classic.php`, Bremse gegen Durchprobieren (IPv4 einzeln, IPv6 je /64, übersteht einen Neustart, 1 s Pause je Fehlversuch), hinter einem Proxy, Anmeldung ohne Sichern, Sicherheits-Kopfzeilen an jeder Antwort |
+| `session.test.mjs` | Anmeldung und Sitzung: Cookie, keine Sitzung für Unbekannte, `Sec-Fetch-Site`, Passwortwechsel, Abmelden, `classic.php`, Bremse gegen Durchprobieren (IPv4 einzeln, IPv6 je /64, übersteht einen Neustart, 1 s Pause je Fehlversuch), hinter einem Proxy, Anmeldung ohne Sichern, Sicherheits-Kopfzeilen an jeder Antwort (auch an einer 404 der App) |
 | `dashboard-access.test.mjs` | Zugangsregeln aller Dashboard-Aktionen (Anmeldung, Methode, CSRF als Kopfzeile oder Feld, Rolle), Felder der Status-Antwort |
 | `dashboard-keys.test.mjs` | Empfänger pflegen: umbenennen, Key ersetzen (entwertet den alten `key=`-Link), Telefonnummer, neue Kurzbefehl-Links, „laut“ beendet „dauerhaft stumm“, Datenordner nicht beschreibbar |
 | `dashboard-settings.test.mjs` | Einstellung „Automatisch wieder laut nach“: Stufen, Wert aus der Konfiguration, Verlauf |
@@ -42,14 +48,25 @@ die Chrome-Szenarien (`tests/dashboard/e2e/run.mjs`, README unter `tests/dashboa
 | `php-storage.test.mjs` | Nur PHP (unter einer anderen Fassung übersprungen): was allein an PHPs Ablage hängt (Sperren, kaputte Dateien, `.bak`, `health_check_url`, Wächter als eigener Prozess) und was die Go-Fassung bewusst anders regelt – die Fälle stehen unverändert so da wie in ihrer Herkunftsdatei |
 | `php-health.test.mjs` | Nur PHP: Selbsttest des Datenordners (`api/health.php`): Antwort, Störungen, über einen Proxy 404 |
 | `go-box.test.mjs` | Nur Go: Box-Protokoll, wo die Go-Fassung bewusst anders regelt – eine höhere Listen-Version der Box hebt die des Servers sofort darüber (nur die eingestellte Box) |
-| `go-storage.test.mjs` | Nur Go: die Gegenstücke zu `php-storage.test.mjs` – was gilt, wenn nichts gesichert werden kann (der Status-Push gilt im Speicher und wird mit 200 bestätigt; der Poll antwortet 200 `type=NONE` und liefert einen Befehl erst aus, wenn „ausgeliefert“ gesichert ist; ein Poll ohne Neues schreibt keine Datei; der Alarm geht raus) und der Notbetrieb (Alarm an die Not-Kopie, ohne sie an die Not-Liste; eine im Demo-Modus gesicherte Not-Kopie zeigt der Status als Demo-Modus) |
+| `go-storage.test.mjs` | Nur Go: die Gegenstücke zu `php-storage.test.mjs` – was gilt, wenn nichts gesichert werden kann (der Status-Push gilt im Speicher und wird mit 200 bestätigt; der Poll antwortet 200 `type=NONE` und liefert einen Befehl erst aus, wenn „ausgeliefert“ gesichert ist; ein Poll ohne Neues schreibt keine Datei; der Alarm geht raus) und der Notbetrieb (Alarm an die Not-Kopie, ohne sie an die Not-Liste; eine im Demo-Modus gesicherte Not-Kopie zeigt der Status als Demo-Modus; eine von Hand verdorbene Not-Kopie: die gültigen, einmaligen, ersten 10; eine verlorene Not-Kopie schreibt der nächste Start neu) |
 | `go-web.test.mjs` | Nur Go: nur die Adressen der Tabelle antworten (alles andere 404 ohne Rumpf und ohne Umleitung), mehrfache Schrägstriche ohne Umleitung, Rumpf über 64 kB: 413 (unter PHP antwortet hier `php -S`, nicht Nginx) |
 | `go-guard.test.mjs` | Nur Go: Probe-Sperre – Alarm, Entwarnung, Test-Push und Info „wieder laut“ nur an die freigegebenen Keys, eine abgelaufene hält nichts, eine mehr als 3 Stunden voraus wird nicht angenommen |
 | `go-session.test.mjs` | Nur Go: keine gespeicherte Sitzung für Unbekannte (`sessions.json` des Servers), welche Antwort welches Cookie setzt – Sitzung und Geräte-Ausweis `boss925_device` (Sitzung zuerst), Abmelden löscht nur die Sitzung |
 | `go-concurrency.test.mjs` | Nur Go: viele Anfragen zugleich – ein Befehl geht bei 20 gleichzeitigen Polls genau einmal hinaus, die Bremse der Anmeldung zählt gleichzeitige Versuche richtig, gleichzeitige Änderungen gehen nicht verloren (ids, Tokens, Version), und keine Antwort an Box, Kurzbefehl oder Dashboard wartet auf Bark (auch nicht auf Meldungen an den Admin wie `box_restart`, `mute_changed`) |
 | `go-restart.test.mjs` | Nur Go: Neustart und hartes Ende – ein Neustart verliert nichts, Anhalten wartet einen laufenden Alarm ab, nach einem harten Ende kein Befehl doppelt, kein Relaisalarm doppelt oder verloren, ein unterbrochener Alarm wird gemeldet und nie von selbst nachgesendet; zweites `serve` auf demselben Ordner; kaputte Zustandsdatei: Rückfall auf die Vorfassung mit Rücksprung der Nummern (+ 1000), beide kaputt: Notbetrieb |
-| `go-config.test.mjs` | Nur Go: kaputte `config.toml` im Betrieb – es gilt die letzte gültige Fassung, alle Sitzungen enden, Meldung an den Admin; ein Neustart nimmt die Kopie, die reparierte Datei gilt wieder; ein bloßer Hinweis beendet keine Sitzung; eine geänderte Fassung gilt erst nach 2 s Ruhe; `listen = "unix:…"` ohne `proxy_client_ip_header` ist fehlerhaft; die Kopie ist 0600 (nur Linux) |
+| `go-config.test.mjs` | Nur Go: kaputte `config.toml` im Betrieb – es gilt die letzte gültige Fassung, alle Sitzungen enden, Meldung an den Admin; ein Neustart nimmt die Kopie, die reparierte Datei gilt wieder; ein bloßer Hinweis beendet keine Sitzung; eine geänderte Fassung gilt erst nach 2 s Ruhe; `listen = "unix:…"` ohne oder mit vertipptem `proxy_client_ip_header` ist fehlerhaft; die Kopie ist 0600 (nur Linux) |
+| `go-watch.test.mjs` | Nur Go: der Prüf-Lauf im Server, wo er bewusst anders regelt – „Dashboard DEFEKT“ ab dem zweiten vollen Lauf (Speicher-Selbsttest statt `api/health.php`), ein unbrauchbarer Status-Key ist ein Fehlschlag, nach gescheitertem Versand frühestens 15 min später, keine Geister-Meldung nach einer Auszeit des Servers, verworfene Laufzeitdaten: genau eine Meldung |
+| `parity.test.mjs` | Der Gleichlauf selbst (ohne Server, ein Fall nur mit `FW_GO_BIN`): Ausgabe ohne Token, Telefonnummer, Namen und Benutzer der Daten (auch in der ASCII-Form der Bark-Texte, erst ersetzen, dann kürzen), Zeiten nur mit Grenzen, jeder Bark-Key der Kopie ersetzt, `FW_PARITY_DUMP` mit `--data` abgelehnt |
 | `go-driver.test.mjs` | Nur Go: der Treiber selbst – Starten, Anhalten, hartes Beenden, zweiter Server auf demselben Ordner, Konfiguration und der Wächter, der nie ein fremdes `bark_host` schreibt, Neustarts ohne tote Verbindungen, jeder Helfer schreibt, was der Server annimmt, die Prüfung nach jedem Start, Sichern scheitern lassen |
+
+Dazu, ohne eigene Fälle: `harness.mjs` (Prüfstand, Bark-Attrappe, Helfer
+der Tests, gemeinsame Prüfung der Eingaben), `harness-php.mjs` und
+`harness-go.mjs` (die Treiber), `serve.mjs` (ein Dashboard von Hand),
+`parity.mjs` (Gleichlauf, unten) und `fixtures/php-data/` (künstlicher
+Datenordner der PHP-Fassung samt `config.json` für Übernahme und Gleichlauf,
+erzeugt von `make.php` darin). Mit PHP verschwinden beim Aufräumen
+(Aufgabe 37): `php-*.test.mjs`, `harness-php.mjs`, `parity.mjs`,
+`parity.test.mjs` und die Fixture.
 
 ## Regeln für neue Tests
 
@@ -80,9 +97,26 @@ die Chrome-Szenarien (`tests/dashboard/e2e/run.mjs`, README unter `tests/dashboa
   fassen als einzige ihren Datenordner roh an (`backend.files`, dazu
   `hardKill()`, `writeRawConfig()`, `health()`, `cli()`). Eine
   solche Datei hängt alles an EIN `describe` mit
-  `{ skip: BACKEND_KIND !== 'php' && 'nur PHP' }` (bzw. `'go'`). (Die
-  Chrome-Szenarien unter `tests/dashboard/e2e/` nutzen `backend.data` noch,
-  bis sie umgestellt sind.)
+  `{ skip: BACKEND_KIND !== 'php' && 'nur PHP' }` (bzw. `'go'`). Auch die
+  Chrome-Szenarien unter `tests/dashboard/e2e/` kommen ohne `backend.data`
+  aus.
+- **Bark-Attrappe steuern:** `backend.bark` merkt sich jede Anfrage
+  (`mark()`, `since(mark)`, `to(key, mark)`); die Antwort folgt dem Anfang
+  des Keys (`fail…` 500, `bad…` 400, `slow…` nach `slowMs`, `drop…`
+  Verbindung gekappt) oder `bark.respond = (anfrage) => ({ status, delayMs,
+  drop, headers, body })` – `headers` (z.B. `location` für eine Umleitung)
+  und `body` (Rumpf statt der kleinen JSON-Antwort) gibt es seit
+  Aufgabe 32.
+- **Neustart in einem gemeinsamen Fall:** `backend.stopServer()` und
+  `backend.startServer()` kennen beide Treiber (z.B. „die Sperre übersteht
+  einen Neustart des Servers“); was nur Go kann (`hardKill()`,
+  `startServer({ expectUnhealthy: true })` …), gehört nach `go-*.test.mjs`.
+- **„Während“ wirklich während:** Wer prüft, was geschieht, solange ein Alarm
+  läuft, wartet auf die Anfrage des langsamen Empfängers bei der Attrappe
+  und merkt das Ende in einem Merker (`go-concurrency.test.mjs`,
+  `alarmRunning()` liefert `{ result, settled }`) – eine async-Funktion, die
+  das Promise des Alarms zurückgibt, ließe `await` bis zu dessen Ende
+  warten, und der Fall prüfte nichts.
 - **Abweichung nach Plan:** Wird ein gemeinsamer Fall unter Go rot, weil der
   Entwurf (`docs/superpowers/specs/2026-11-17-go-server-neubau-design.md`,
   §7) die Regel ändert, wird er NICHT verbogen: Er zieht unverändert und als
@@ -108,7 +142,11 @@ die Chrome-Szenarien (`tests/dashboard/e2e/run.mjs`, README unter `tests/dashboa
 - Unter PHP übersprungen (`backend.kind === 'php'`, Hinweis in der Ausgabe):
   „länger als 12 Std ohne Anfrage“ (`session.test.mjs`, die Sitzungen von PHP
   liegen außerhalb des Prüfstands) und „die Antwort auf die Anmeldung wartet
-  nicht auf Bark“ (`dashboard-notify.test.mjs`, siehe oben).
+  nicht auf Bark“ (`dashboard-notify.test.mjs`, siehe oben); ohne
+  `FW_GO_BIN` außerdem „die Zusammenfassung der Übernahme nennt danach
+  keinen Namen und kein Token“ (`parity.test.mjs`, braucht `fw-alarm`). Unter
+  Go übersprungen nur unter Windows: „die Kopie config.last-good.toml darf nur
+  der Server lesen (0600)“ (`go-config.test.mjs`, Rechte-Bits).
 
 ## Eine andere Server-Fassung prüfen
 
@@ -196,6 +234,27 @@ einen erfundenen Key trug. Die Kopie und die Ordner beider Server werden
 danach gelöscht, bei Strg+C erst nach dem Beenden der Server; bleibt doch
 einer liegen, nennt ihn das Skript und endet mit 1 (`FW_KEEP=1` lässt sie
 liegen – bei echten Daten dann selbst löschen).
+
+**Echte Daten – nur am PC, nur so** (zuletzt am 01.12.2026: keine
+Abweichung außerhalb von `ALLOWED`): das neueste Archiv aus
+`~/fw-alarm-backups` in einen frischen Ordner mit Rechten 0700 außerhalb des
+Repos und jedes Cloud-Ordners auspacken, `config.json` aus seiner
+`config.php` mit `php -r` schreiben, die Ausgabe von `parity.mjs --data …
+--config-json …` in eine Datei in diesem Ordner umleiten und davon NUR die
+Zähl- und Urteilszeilen lesen:
+
+```bash
+grep -E '^(Bark-Keys ersetzt: |php: |go: |Ergebnis: |ABWEICHUNG – |  [a-z][a-z0-9_.-]*$|  in [0-9]+ Anfrage|FEHLER: |Gleichlauf abgebrochen|Gleichlauf nicht gestartet)' "$W/parity.txt"
+grep -E '^  \| (Empfänger:|Listen-Version:|Nächste|Befehle:|Demo-Modus:|Zustand lesbar:)' "$W/parity.txt"
+```
+
+Nie die Wert-Zeilen einer Abweichung (`    PHP: …`/`    Go:  …`): Tokens,
+Telefonnummern, Namen und Benutzer sind darin zwar ersetzt, andere Felder
+(Freitext, Adresse der Box, Pfade) aber nicht – die liest nur der Nutzer
+selbst. Erwartet: `Bark-Keys ersetzt: <n>, verblieben: 0`, beide Fassungen
+senden an ihre eigene Attrappe, alle Bark-Anfragen mit erfundenem Key,
+`Ergebnis: keine Abweichung außerhalb von ALLOWED.`. Danach den Ordner
+löschen und nachsehen, dass er fort ist; nichts davon kommt ins Repo.
 
 **Go:** `bash tools/test-go.sh [dateien…]` baut `bin/fw-alarm` (ohne CGO, mit
 `vendor/`) und lässt die Dateien mit `FW_BACKEND=go` laufen; ohne Angabe alle

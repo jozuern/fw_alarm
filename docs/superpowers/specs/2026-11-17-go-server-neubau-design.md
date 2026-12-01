@@ -2,7 +2,10 @@
 
 Stand: 17.11.2026 – vom Nutzer freigegeben, nach einer unabhängigen
 Durchsicht überarbeitet (§16); die Durchsicht des Plans hat einzelne Punkte
-nachgeschärft (§17). Ersetzt den ersten Entwurf vom 16.11. (getreue
+nachgeschärft (§17). Nachgezogen am 01.12.2026 auf den gebauten Stand
+(Aufgaben 1–32 des Plans): Wo der Bau anders entschied, steht es an Ort und
+Stelle mit dem Grund, §18 listet alles. Offen sind Sicherheits-Durchsicht,
+Probe auf der VM, Umschalten und Aufräumen (§12.4–6). Ersetzt den ersten Entwurf vom 16.11. (getreue
 Übertragung der PHP-Fassung auf demselben Datenordner; er steht samt seinem
 Plan in der Git-Historie). Plan dazu:
 `docs/superpowers/plans/2026-11-17-go-server-neubau.md`. Betrifft nur die
@@ -178,10 +181,10 @@ Go-Modul im Repo-Wurzelordner (Modulname `fwalarm`), ein Programm
 | `fw-alarm check-config` | prüft die Konfiguration, nennt Fehler ohne Geheimnisse |
 | `fw-alarm edit-config` | ändert die Konfiguration sicher: Kopie im Editor, Prüfung, Ersetzen in einem Schritt, `reload` (§6.8) |
 | `fw-alarm check-state` | prüft, ob DIESES Programm den Zustand im Datenordner lesen kann. Verlangt eine lesbare `state.json` – der Rückfall auf die Vorfassung zählt nicht (vor jedem Einspielen, §13). Mit `--list`: die Empfänger zum Vergleichen (id, Name, Key maskiert, stumm/dauerhaft), ohne Keys und Tokens |
-| `fw-alarm state-bump` | nur bei gestopptem Server: wendet die Rücksprung-Regel an (§6.3) – nach jedem Zurückspielen einer Sicherung |
+| `fw-alarm state-bump` | nur bei gestopptem Server: wendet die Rücksprung-Regel an (§6.3) – nach jedem Zurückspielen einer Sicherung. Läuft nur als Besitzer des Datenordners (`sudo -u fwalarm …`, siehe unten) |
 | `fw-alarm hash-password` | fragt ein Passwort ab (ohne Echo) und gibt den Hash für die Konfiguration aus |
 | `fw-alarm report-failure` | von systemd nach einem Absturz gestartet: eine Bark-Meldung an den Admin (§6.7) |
-| `fw-alarm import-php` | einmalige Übernahme der PHP-Daten (§9); wird beim Aufräumen entfernt |
+| `fw-alarm import-php` | einmalige Übernahme der PHP-Daten (§9), mit `--preflight` nur die Prüfung vor dem Umschalten; wird beim Aufräumen entfernt |
 | `fw-alarm version` | Git-Stand des Baus |
 
 **Ein Programm pro Datenordner:** `serve`, `state-bump` und `import-php`
@@ -189,6 +192,12 @@ halten eine Sperre auf `server.lock` im Datenordner (vom Betriebssystem
 gehalten, endet mit dem Prozess). Ein zweiter Start bricht mit einer klaren
 Meldung ab – der Aufbau unten setzt voraus, dass genau ein Prozess schreibt.
 (Das ist die einzige Sperrdatei; sie regelt nichts zwischen Anfragen.)
+Dieselben drei laufen nur als **Besitzer des Datenordners** (Durchsicht
+von Aufgabe 26): Als root gestartet (`sudo fw-alarm state-bump`) gehörten
+`state.json` und `server.lock` danach root, der Dienst (`fwalarm`) könnte
+sie beim nächsten Start nicht lesen und hielte den Stand für kaputt. Sie
+lehnen ab und nennen den richtigen Aufruf (`sudo -u fwalarm …`) – kein
+stilles `chown`.
 
 ### 6.2 Zustand im Arbeitsspeicher, ein Schreiber
 
@@ -299,7 +308,7 @@ Benutzer `fwalarm`, Rechte 0700):
 |---|---|
 | `state.json` | die „festen“ Daten, ein Dokument mit Schema-Nummer |
 | `state.prev.json` | der Stand vor dem letzten Sichern |
-| `recipients.rescue.json` | Not-Kopie für den Alarm: Keys, Namen, Stumm-Zustand, Demo-Empfänger – und (Durchsicht von Aufgabe 15) die gespeicherten Einstellungen der Meldungen an den Admin, damit im Notbetrieb gerade die Meldung „Dashboard NOTBETRIEB“ so dringlich ankommt, wie der Admin sie eingestellt hat, abgeschaltete Arten abgeschaltet bleiben und der Stellvertreter erreicht wird (ohne die Kopie gälten die Standards: alles leise). Nach jeder Änderung an Liste, Demo-Modus oder den Einstellungen der Meldungen neu geschrieben (ein Fehlschlag hält nichts auf); gelesen NUR im Notbetrieb |
+| `recipients.rescue.json` | Not-Kopie für den Alarm: Keys, Namen, Stumm-Zustand, Demo-Empfänger – und (Durchsicht von Aufgabe 15) die gespeicherten Einstellungen der Meldungen an den Admin, damit im Notbetrieb gerade die Meldung „Dashboard NOTBETRIEB“ so dringlich ankommt, wie der Admin sie eingestellt hat, abgeschaltete Arten abgeschaltet bleiben und der Stellvertreter erreicht wird (ohne die Kopie gälten die Standards: alles leise) – und (Durchsicht des Ganzen) die im Dashboard eingestellte Höchstdauer der Stummschaltung (`settings.mute_max_seconds`), damit eine überfällige Stummschaltung im Notbetrieb genau so als laut zählt wie sonst. Nach jeder Änderung an Liste, Demo-Modus, Meldungs-Einstellungen oder Höchstdauer neu geschrieben (ein Fehlschlag hält nichts auf), dazu **bei jedem Start außerhalb des Notbetriebs** einmal aus dem geltenden Zustand (Durchsicht des Ganzen: sonst fiele eine fehlende oder kaputte Kopie – oder nach einem Rückfall eine, die noch die neuere, verlorene Liste hält – erst im Notbetrieb auf; scheitert das, nennt es `fw-alarm health`, das nächste Sichern holt es nach; nicht nach einem Neuanfang, dessen leerer Zustand nicht gesichert werden konnte – die Kopie wäre dann eine Spur, und der nächste Start hielte den Ordner für benutzt); gelesen NUR im Notbetrieb |
 | `runtime.json` | die „flüchtigen“ Daten |
 | `sessions.json` | Sitzungen, Schlüssel = SHA-256 der Sitzungs-ID |
 | `history.jsonl` | der Verlauf, eine JSON-Zeile pro Ereignis, Felder wie heute (`event`, `log_at` …) plus `uid`; ab 5 MB nach `history.1.jsonl` |
@@ -348,6 +357,19 @@ Benutzer `fwalarm`, Rechte 0700):
   höher ist als die des Servers, hebt der Server seine Version nach der
   Antwort darüber an – wodurch der Rückstand auch entstand, die Box holt die
   Liste dann neu.
+- **Nummern bleiben lesbar für die Box** (Durchsicht des Ganzen; PHP kannte
+  keine Grenze): Die Firmware liest Listen-Version und Befehlsnummer als
+  32-Bit-Zahl (höchstens 2^31−1). Was die Box meldet – `keys_version` im
+  Status, die letzte Befehlsnummer beim Poll –, zählt deshalb nur bis 2^30;
+  darüber gilt es als Unsinn und wird übergangen (die Übernahme, §9, nimmt
+  dieselbe Grenze). So bleibt bis 2^31−1 Platz für eigene Erhöhungen und
+  Rücksprünge (+1000). Einen Zustand mit `keys_version` oder
+  `commands.next_id` über 2^31−1 sichert der Server nicht.
+- **Eine Änderung, die eine Regel des Zustands verletzt** (doppelter Key,
+  id außerhalb des Zählers … – das kann nur ein Fehler im Programm sein),
+  gilt nicht; die verletzte Regel steht im Journal (nur Positionen und ids,
+  nie Key oder Token), die Antwort sagt es eigens (§7, Fehler beim
+  Speichern).
 - **Notbetrieb** ist ein Zustand, kein einzelnes Ereignis. Der Server
   **startet trotzdem**:
   - Alarm und Entwarnung gehen an die Not-Kopie `recipients.rescue.json`.
@@ -418,11 +440,17 @@ Zwei Takte:
 
 - **Voller Lauf** 60 s nach dem Start, danach alle 15 min
   (`check_interval_seconds`, Standard 900), und bei `fw-alarm check`:
-  dieselben Abschnitte und Regeln wie heute `cron/check_offline.php` –
-  Speicher-Selbsttest → Box offline/wieder da → Außen-Wächter verstummt →
+  dieselben Abschnitte und Regeln in derselben Reihenfolge wie heute
+  `cron/check_offline.php` – Speicher-Selbsttest → Box offline/wieder da →
   Erinnerungen (Demo, Stumme täglich, dauerhaft Stumme wöchentlich) →
-  Box-Gesundheit → Wochenbericht; dazu überfällige Stummschaltungen
-  zurückschalten, verfallene Befehle abräumen, abgelaufene Sitzungen löschen.
+  Box-Gesundheit → Wochenbericht → Außen-Wächter verstummt (zuletzt, wie
+  dort Abschnitt 7; die aus PHP mitgeschnittenen Zeilen verlangen diese
+  Reihenfolge – die frühere Aufzählung hier war ungenau); danach die
+  Meldungen über Störungen des Servers selbst (§7), überfällige
+  Stummschaltungen zurückschalten, verfallene Befehle abräumen, abgelaufene
+  Sitzungen löschen. Im Notbetrieb entfallen Erinnerungen und Wochenbericht
+  (sie läsen eine Liste, die es nicht gibt; „Dashboard NOTBETRIEB“ deckt sie
+  ab).
   Die drei Ausfall-Abläufe bleiben getrennt (eigene Merker), wie `CLAUDE.md`
   es verlangt. Regeln, die Läufe ZÄHLEN („ab 2 Fehlschlägen in Folge“ bei
   „Dashboard DEFEKT“ und bei der Box-Gesundheit), zählen volle Läufe – wie
@@ -451,7 +479,8 @@ Weiter gilt:
   der Außen-Wächter noch nie gesehen, geht sie sofort hinaus, und in jedem
   Fall 3 min nach der Schwelle (dann mit dem neutralen Text).
 - Die Zeile eines vollen Laufs (`WEB_OK | OK | …`, dieselben Wörter wie
-  heute) geht ins Journal und an `fw-alarm check`.
+  heute; neu nur `OFFLINE_WAIT …`, solange die erste „Box OFFLINE“ wie oben
+  auf den Außen-Wächter wartet) geht ins Journal und an `fw-alarm check`.
 - `cron_age_s` in `alive.php` = Alter des letzten abgeschlossenen vollen
   Laufs. Hängt er, meldet es der Außen-Wächter wie heute. Solange nach einem
   Start noch keiner fertig ist, gilt der letzte Lauf aus `runtime.json`;
@@ -468,7 +497,10 @@ Weiter gilt:
   niemand erreichen. Fehlt das Lebenszeichen (erste Inbetriebnahme,
   verlorene `runtime.json`, frisch übernommene Daten), zählt die Stille
   ebenfalls ab dem Start. Dieser Zeitpunkt wird gemerkt und gilt auch nach
-  einem weiteren Neustart kurz darauf.
+  einem weiteren Neustart kurz darauf. Das gilt für die Schwelle; der Text
+  „seit N min“ und der Verlaufseintrag nennen das wirkliche Alter des
+  letzten Status (wie PHP – sonst hieße es nach einer Auszeit „seit 12 min“
+  bei einem Status von vor Stunden).
 - Überfällige Stummschaltungen rechnet die Leseseite weiter sofort als laut
   (eine Definition); zurückgeschaltet wird im vollen Lauf UND wie heute vor
   den Antworten von Poll, `api/keys.php`, Kurzbefehl-Link und `keys_list`
@@ -494,18 +526,28 @@ Ohne eigenen Wächter-Prozess braucht es andere Netze:
    nie wie ein Hänger aussieht. Nur wenn sie antwortet, meldet es sich bei
    systemd; bleibt das 3 min aus, beendet systemd den hängenden Prozess und
    startet neu (`WatchdogSec=180`, `TimeoutStopSec=60`).
-3. **Meldung nach Absturz:** `ExecStopPost` startet `fw-alarm
-   report-failure`. Endete der Dienst nicht sauber, geht EINE Bark-Meldung
+3. **Meldung nach Absturz:** `ExecStopPost=-…` startet `fw-alarm
+   report-failure` (das `-`: scheitert die Meldung, zählt das nicht als
+   Fehlschlag des Dienstes – Durchsicht von Aufgabe 30). Endete der Dienst
+   nicht sauber, geht EINE Bark-Meldung
    an den Status-Empfänger („Dashboard-Dienst abgestuerzt, systemd startet
    ihn neu“), höchstens eine pro 30 min. Der Merker dafür liegt in
    `/run/fw-alarm` (bleibt über Neustarts des Dienstes erhalten und hängt
    nicht am Datenordner – sonst käme bei kaputtem Datenordner bei jedem
-   Neustart eine Meldung). Ein Versuch, höchstens 5 s – der Neustart wartet
-   darauf. Liest die Konfiguration (notfalls `config.last-good.toml`),
-   braucht den Server nicht.
+   Neustart eine Meldung); lässt er sich dort nicht schreiben, im
+   Datenordner (nur als dessen Besitzer). Gesetzt wird er erst, wenn Bark
+   angenommen hat. Gibt es an keinem der beiden Orte einen schreibbaren
+   Merker, geht **keine** Meldung hinaus – unter `Restart=always` brächte
+   sonst jeder Absturz einer Schleife eine; das Journal und der
+   Außen-Wächter decken diesen Fall. Ein Versuch, höchstens 5 s – der
+   Neustart wartet darauf. Liest die Konfiguration (notfalls
+   `config.last-good.toml`), braucht den Server nicht.
 4. **Unterbrochener Versand:** Findet der Server beim Start im Verlauf ein
    „Alarm gestartet“ der letzten 15 min ohne Ergebnis, schreibt er den
-   Eintrag `send_interrupted` und warnt den Admin (§7). Er sendet **nie von
+   Eintrag `send_interrupted` und warnt den Admin (§7) – je Versand eine
+   Meldung; Eintrag und Vormerkung werden erst gesichert (kurz gewartet),
+   dann geht die Meldung hinaus, und der Eintrag nennt den Versand
+   (`started_uid`), damit ein weiterer Neustart ihn nicht noch einmal meldet. Er sendet **nie von
    selbst nach** – ob noch einmal alarmiert wird, entscheidet ein Mensch.
 5. **Außen-Wächter auf dem NAS** – unverändert: nicht erreichbar oder
    Prüf-Lauf zu alt.
@@ -524,7 +566,11 @@ Probe-Sperre (§10) oder einen `bark_host` mit Abfrage, Fragment oder
 Zugangsdaten hat. Fehlerhaft ist sie auch, wenn `listen` ein Unix-Socket ist
 und `proxy_client_ip_header` fehlt oder unbrauchbar ist – dort gilt jede
 Anfrage als vom Tunnel, ohne Absender-Adresse teilten sich alle Besucher
-eine Login-Bremse, und ein Fremder könnte die Anmeldung sperren (im
+eine Login-Bremse, und ein Fremder könnte die Anmeldung sperren. Brauchbar
+ist dort nur eine der Kopfzeilen, die ein Proxy wirklich setzt:
+`CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP`, `True-Client-IP`
+(Durchsicht des Ganzen – ein vertippter Name fehlte in jeder Anfrage und
+führte genau dorthin; PHP nahm jeden Namen) (im
 laufenden Server zählt dafür das `listen` vom Start; nennt die neue Fassung
 selbst keinen Unix-Socket, sagt der Fehler, dass die Datei an sich in Ordnung
 ist und nach einem Neustart gilt). Alles andere
@@ -533,7 +579,11 @@ Pfad oder ohne `http(s)://` …) sind Hinweise:
 `check-config` nennt sie, der Server arbeitet mit der Datei. Ein Hinweis ist
 auch ein gesetztes `trusted_proxies` ohne brauchbares
 `proxy_client_ip_header` (alle Besucher über den Proxy zählen dann als ein
-Absender – dieselbe Lücke hatte PHP). Fehlt ein
+Absender – dieselbe Lücke hatte PHP) oder mit einem anderen Namen als den
+vier oben. Ebenso `bark_max_tries` über 5: Es gelten 5 Runden je Key
+(Durchsicht des Ganzen; PHP kannte nur die Untergrenze 1 – mit je bis zu
+10 s und mehr Runden liefe „Alarm an alle“ über die Schreibfrist der
+Antwort von 150 s). Fehlt ein
 Schlüssel, gilt der Wert,
 den der PHP-Code heute dafür nimmt (das `?? …`), nicht der Wert der alten
 Vorlage – das Verhalten soll sich beim Umschalten nicht ändern.
@@ -571,7 +621,12 @@ aussehen, als hätte es geklappt):
 Der sichere Weg, die Datei zu ändern, ist `sudo fw-alarm edit-config`: Kopie
 anlegen, im Editor öffnen, prüfen (bei einem Fehler: noch einmal bearbeiten
 oder verwerfen), in einem Schritt ersetzen (Besitzer und Rechte bleiben),
-`reload`.
+`reload`. Die Kopie trägt Geheimnisse (Durchsicht von Aufgabe 26): Sie liegt
+mit 0600 neben der Datei und verschwindet in jedem Ausgang – auch bei
+Strg+C, SIGTERM und SIGHUP, samt den Nebendateien des Editors (`.save` von
+nano, `.swp` von vim); Reste eines abgebrochenen Laufs, älter als 1 h,
+räumt der nächste weg. Hat sich `config.toml` inzwischen geändert (zweite
+Sitzung), ersetzt es nicht.
 
 Passwörter: Neue Hashes erzeugt `fw-alarm hash-password` als **Argon2id**
 (19 MiB, 2 Durchläufe, 1 Faden – der Mindestwert der OWASP-Empfehlung, passend
@@ -636,6 +691,14 @@ VM (§11.7) bestätigt sie mit dem Fall „30 falsche Anmeldungen zugleich“.
 | `logview` | Tabelle der Verlaufs-Ereignisse, Filter, Ausgabe pro Rolle |
 | `phpimport` | die einmalige Übernahme (§9), wird danach gelöscht |
 
+Gebaut wurde dieser Schnitt, dazu: `clock` (Uhr, im Test gestellt), `bg`
+(Arbeit nebenher, fängt Laufzeitfehler ab, beim Beenden abgewartet),
+`textde` (Zeitstempel und Dauern der Texte), `core` (was jeder Handler
+braucht), `mutes` (Rückschaltung überfälliger Stummschaltungen samt
+Meldungen) und `app` (Verdrahtung von `serve`, alle anderen Unterbefehle,
+systemd-Watchdog und Selbst-Probe, Zugriffsprotokoll, geordnetes Beenden –
+der Watchdog liegt damit nicht in `watch`).
+
 Abhängigkeiten: Standardbibliothek; `golang.org/x/crypto` (Argon2id, bcrypt)
 samt dem davon benötigten `golang.org/x/sys`; `golang.org/x/term` (Passwort
 ohne Echo lesen); `github.com/BurntSushi/toml` (ohne eigene Abhängigkeiten).
@@ -654,14 +717,14 @@ Alles, was hier NICHT steht, gilt unverändert.
 |---|---|
 | Dateien `<name>.php` mit Guard-Zeile, `data_path()`, `fix_owner()` | entfällt (Dateien liegen außerhalb jedes Webroots, es gibt keinen) |
 | `mutate_alarm_keys()`, `backup_then_write()`, `.bak`-Rückfall | ein Dokument, unteilbar gesichert und vor dem Umbenennen zurückgelesen; `state.prev.json` als Rückfall mit Rücksprung-Regel, sonst Notbetrieb (§6.3) |
-| Versionen/ids über Hochwassermarken in einer eigenen Datei, auch die von der Box gemeldete Version | **bleibt als Regel**, liegt in `state.json`. Springt der Stand zurück (Rückfall, Sicherung, Schema-Rückweg), greift die Rücksprung-Regel (§6.3); eine von der Box gemeldete höhere Version hebt die des Servers sofort an, nicht erst bei der nächsten Änderung |
+| Versionen/ids über Hochwassermarken in einer eigenen Datei, auch die von der Box gemeldete Version | **bleibt als Regel**, liegt in `state.json`. Springt der Stand zurück (Rückfall, Sicherung, Schema-Rückweg), greift die Rücksprung-Regel (§6.3); eine von der Box gemeldete höhere Version hebt die des Servers sofort an, nicht erst bei der nächsten Änderung. Was die Box meldet (Version, Befehlsnummer), zählt nur bis 2^30; einen Zustand über 2^31−1 sichert der Server nicht (§6.3 – PHP kannte keine Grenze, die Firmware liest 32 Bit) |
 | Eine von Hand verdorbene Liste: die gültigen, einmaligen, ersten 10 Einträge werden alarmiert | Eine Liste mit ungültigen Einträgen lässt sich nicht speichern. Eine von Hand verdorbene `state.json` ist „nicht lesbar“ → Rückfall bzw. Notbetrieb; dort gilt die Not-Kopie, nachsichtig je Eintrag gelesen („lieber die gültigen als keiner“) |
 | Not-Liste `bark_keys_alarm` als einziges Netz, wenn die Liste samt Sicherung unlesbar ist | davor liegt die Not-Kopie `recipients.rescue.json`, die der Server selbst aktuell hält; die Übernahme (§9) trägt die heutige Liste zusätzlich in die Not-Liste der Konfiguration ein |
 | `demo_set`: Schreibreihenfolge, Zurückrollen, `code=inconsistent`, `repair_broken_demo_mode()`, Lesereihenfolge in `api/keys.php`, Ereignis `demo_repaired` | entfällt – Demo-Modus und Listen-Version ändern sich in einem Schritt; der Fall kann nicht mehr entstehen. `demo_repaired` bleibt in der Tabelle der Verlaufs-Ereignisse, damit alte Einträge weiter angezeigt werden |
 | Sperren und ihre Reihenfolge, `with_lock()`/`with_lock_soft()`, „nie unter gehaltener `keys`-Sperre“ | entfällt (ein Schreiber); es bleibt: kein Bark-Versand innerhalb einer Änderung |
 | Status-Push: HTTP 500, wenn der Datenordner klemmt | Status-Push gilt im Speicher und wird mit 200 bestätigt |
 | Poll bei klemmendem Datenordner: je nach Ursache 500 oder `type=NONE` | immer 200 `type=NONE` mit `keys_version`; ein Befehl wird nur ausgeliefert, wenn „ausgeliefert“ innerhalb der Frist gesichert ist (§6.2) |
-| Fehler beim Speichern: ein Satz („Datenordner nicht beschreibbar …“) | zwei Sätze unter demselben `code: storage`: der bekannte, wenn das Sichern scheitert; „Fehler: Speichern dauert zu lange – bitte den angezeigten Stand prüfen.“, wenn die Frist abläuft (die Änderung kann dann noch wirksam werden) |
+| Fehler beim Speichern: ein Satz („Datenordner nicht beschreibbar …“) | zwei Sätze unter demselben `code: storage`: der bekannte, wenn das Sichern scheitert; „Fehler: Speichern dauert zu lange – bitte den angezeigten Stand prüfen.“, wenn die Frist abläuft (die Änderung kann dann noch wirksam werden). Dazu (Durchsicht des Ganzen – vorher hieß ein Fehler im Programm fälschlich „nicht beschreibbar“ und stand nirgends): verletzt eine Änderung eine Regel des Zustands, Status 500, `code: invalid`, „Fehler: Änderung abgelehnt (<Regel>) – nichts gespeichert. Fehler im Programm: journalctl -u fw-alarm ansehen.“ – die Regel nennt nur Positionen und ids und steht nur in der JSON-Antwort für Angemeldete; als Text (auch am Kurzbefehl-Link) derselbe Satz ohne sie |
 | `api/health.php`, `health_check_url`, Schritte `lock/write/read/delete/perm`, `inplace_data_files()`, `blocks_pushes` | Speicher-Selbsttest im vollen Prüf-Lauf (schreiben, zurücklesen, löschen im Datenordner; dazu das Ergebnis des letzten Sicherns). „Dashboard DEFEKT“ ab 2 vollen Läufen in Folge, Erinnerung alle 24 h, einmal „wieder OK“ – Ereignisse `nas_web_failed`/`nas_web_recovered` bleiben. Der Text (ASCII) sagt: was scheitert (Schritt), was weiterläuft (Alarm, Status der Box, Anmeldung), was nicht (Änderungen werden nicht gespeichert, Befehle an die Box nicht ausgeliefert), wo nachsehen (`journalctl -u fw-alarm`, Platz und Rechte von `/var/lib/fw-alarm`) |
 | Hinweis der Meldungsart `nas_web` in den Einstellungen: „(Login und Status der Box scheitern dann)“ | nennt, was wirklich ausfällt: „(Änderungen werden dann nicht gespeichert, Befehle an die Box nicht ausgeliefert)“ |
 | „Box OFFLINE“ gibt dem Server die Schuld, wenn `blocks_pushes` | dieser Zweig entfällt (Pushs kommen auch bei kaputter Platte an); der Zweig „NAS zu Hause“ (`via_bridge`) bleibt, die erste Meldung wartet höchstens 3 min, bis er sich beurteilen lässt (§6.5) |
@@ -674,10 +737,12 @@ Alles, was hier NICHT steht, gilt unverändert.
 | PHP-Sitzungen (`gc_maxlifetime`, `use_strict_mode`) | eigene Ablage; alle Regeln der Sitzung bleiben |
 | Tippfehler in `config.php`: jede Anfrage scheitert sofort (unübersehbar) | letzte gute Fassung gilt weiter, alle Sitzungen enden, der Admin wird gewarnt; beim Start notfalls die Kopie `config.last-good.toml` (§6.8) |
 | Verlauf (`log_view`): Ein Eintrag, dessen Ereignis nicht (mehr) in der Tabelle steht, zählt bei `filter=all`/`system` mit und fällt erst danach weg – die Antwort kann kürzer sein als verlangt, „Ältere laden“ verschwindet | solche Einträge fallen VOR dem Abzählen weg, wie die für die Rolle verborgenen (das, was PHP selbst als Absicht nennt); wie PHP Zahlen und Text der freigegebenen Felder umwandelt, bleibt (alte Einträge tragen Zahlen als Text) |
-| Vertraute Proxys: nur über die Adresse (`trusted_proxies`) | zusätzlich: Verbindungen über den Unix-Socket des Servers gelten als vom Tunnel (§10) |
+| Vertraute Proxys: nur über die Adresse (`trusted_proxies`) | zusätzlich: Verbindungen über den Unix-Socket des Servers gelten als vom Tunnel (§10); `proxy_client_ip_header` muss dann `CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP` oder `True-Client-IP` sein (§6.8) |
 | Texte mit „config.php“, „PHP-cURL“, `systemctl status nginx php8.3-fpm` | nennen `config.toml` bzw. `systemctl status fw-alarm` |
 | `classic.php`, `assets/classic/` | ist erledigt (17.11.2026): `classic.php` leitet nur noch um |
 | Merker eines Ausfalls mit Beginn 0 (in sich widersprüchlicher Stand): PHP rechnet die Minuten seit 1970 | die Minuten zählen ab dem bekannten Beginn, mindestens 1 (Gleichlauf: `merker-beginn-null`) |
+| `bark_max_tries` ohne Obergrenze | höchstens 5 Runden je Key, darüber ein Hinweis von `check-config` und `health` (§6.8) |
+| Sitzungen hängen nur an den Zugangsdaten | zusätzlich: ein Start aus einer zurückgespielten Sicherung (`state-bump`) oder einer erneuten Übernahme beendet alle Sitzungen (§8) |
 
 **Neue Meldungen an den Admin.** Der Go-Server kennt Lagen, die es in PHP
 nicht gab. Sie laufen über dieselbe Stelle wie alle Admin-Meldungen und
@@ -721,8 +786,18 @@ Konfiguration fehlerhaft, enden alle Sitzungen (§6.8) – auch bei einem
 START mit fehlerhafter Datei (der Server läuft dann mit der Kopie; solange
 die Datei kaputt bleibt, meldet jeder Neustart alle einmal ab, anmelden
 geht sofort wieder mit dem letzten gültigen Passwort). Jede neue gültige
-Fassung räumt Sitzungen ab, deren Zugangsdaten nicht mehr passen. Ein
-leerer `dashboard_user` ist kein Konto (PHP meldete ihn an und warf ihn bei
+Fassung räumt Sitzungen ab, deren Zugangsdaten nicht mehr passen. **Ein
+Start aus einer zurückgespielten Sicherung** (`state-bump`, §13) **oder einer
+erneuten Übernahme** (`import-php --force`) beendet alle Sitzungen
+(Durchsicht des Ganzen): Sonst kämen mit `sessions.json` Sitzungen zurück,
+die nach der Sicherung endeten (Abmelden, Ablauf) – mit zurückgespielter
+`config.toml` sogar solche, die ein Passwortwechsel beendet hatte. Ein
+Rückfall auf `state.prev.json` lässt sie stehen (`sessions.json` ist dann
+die eigene). Ein Generationszähler hätte dasselbe mit mehr Format erreicht.
+Bewusst in Kauf genommen: Lässt sich die geleerte `sessions.json` bei genau
+diesem Start nicht sichern und startet der Server danach neu, kommen die
+zurückgespielten Sitzungen wieder.
+Ein leerer `dashboard_user` ist kein Konto (PHP meldete ihn an und warf ihn bei
 der nächsten Anfrage wieder hinaus). Wie viele Passwortprüfungen zugleich
 laufen und wie gewartet wird, regelt §6.8.
 
@@ -731,8 +806,19 @@ laufen und wie gewartet wird, regelt §6.8.
 `fw-alarm import-php --data <alter Datenordner> --config-json <Datei>
 --out-state <neuer Ordner> --out-config <config.toml>`. Die `config.php`
 wird vorher auf der VM mit PHP nach JSON ausgegeben (PHP ist dann noch da) –
-in einen Ordner im Home-Verzeichnis (0700), nie nach `/tmp`, und danach
-gelöscht.
+in einen eigenen Ordner des Benutzers `fwalarm` (`/var/lib/fw-alarm-cutover`,
+0700), nie nach `/tmp`, und in jedem Ausgang gelöscht. (Geplant war der
+Home-Ordner von root; die Übernahme läuft aber als `fwalarm` – ihm gehört
+der neue Datenordner, §6.1 – und darf `/root` nicht lesen. `config.php`
+darf `fwalarm` ohnehin lesen; die Kopie gibt niemandem mehr als vorher.)
+Sie läuft nur als Besitzer des neuen Ordners und unter dessen
+`server.lock`; schlägt eine erstmalige Übernahme mittendrin fehl, entfernt
+sie, was sie geschrieben hat. Weitere Schalter: `--preflight` (liest nur und
+nennt, was ein Umschalten verbietet – §12.5 –, dazu die Offline-Schwelle),
+`--send-guard-minutes <1–180>` (die geschriebene `config.toml` trägt die
+Probe-Sperre auf den Key aus `bark_key_status`, §10), `--scrub-keys` (für die
+Probe: jeder Bark-Key in allem Geschriebenen durch einen erfundenen ersetzt,
+am Ende bewiesen: `Bark-Keys ersetzt: <n>, verblieben: 0`).
 
 - Nur hier wird nachsichtig gelesen (`[]` statt Objekt, `1`/`"1"`/`true`,
   Zahlen als Zeichenketten) – im Paket `phpimport`, das nach dem Umschalten
@@ -741,7 +827,9 @@ gelöscht.
   Empfänger, sein Key, sein Kurzbefehl-Token, sein Stumm-Zustand oder der
   Demo-Empfänger nicht eins zu eins übernehmen, bricht sie ab, ohne etwas zu
   schreiben, und nennt den Eintrag (ohne Key und Token). Weglassen geht nur
-  mit einem ausdrücklichen Schalter je Fall (`--drop-recipient <id>`).
+  mit einem ausdrücklichen Schalter je Fall (`--drop-recipient <id>`; steht
+  eine id an mehreren Stellen, nur `--drop-recipient @<Stelle>` – sonst
+  fielen beide weg).
 - Übernommen wird, was Verhalten trägt:
   - Empfänger mit `id`, Key, Name, Telefon, Stumm-Zustand samt Zeitpunkt,
     Lautstärke, „dauerhaft“, **Kurzbefehl-Token**;
@@ -769,12 +857,27 @@ gelöscht.
   alte Not-Liste in `config.php` ist seit Monaten nicht gepflegt und kürzer
   als die Liste). Die Not-Kopie `recipients.rescue.json` legt sie ebenfalls
   an.
+- **In der neuen `config.toml`** ist `state_dir` der Ordner, den die
+  Übernahme befüllt hat (`--out-state`, absolut – so kann die Konfiguration
+  einer Probe nie auf den echten Ordner zeigen); `listen` und
+  `control_socket` bekommen ihre Standards, `data_dir` und
+  `health_check_url` entfallen, jeder andere unbekannte Schlüssel hält sie
+  an (außer `--drop-config-key <name>`). Fehlt `bark_false_alarm_volume`,
+  schreibt sie die übernommene Alarm-Lautstärke (wie PHP mit `??
+  bark_alarm_volume`). Ein Passwort-Hash über den Obergrenzen (§6.8)
+  verbietet in `--preflight` das Umschalten und wird nie umgeschrieben. Eine liegengebliebene Zwischendatei einer
+  früheren Übernahme (`config.toml.import-*.tmp`, sie hält die echte
+  Konfiguration) beseitigt sie nicht stillschweigend – sie hält an und nennt
+  sie.
 - Schreibt nie in den alten Ordner. Weigert sich, einen vorhandenen neuen
-  Zustand zu überschreiben (außer `--force`; dann gilt die Rücksprung-Regel).
+  Zustand zu überschreiben (außer `--force`; dann gilt die Rücksprung-Regel,
+  und `sessions.json` entfällt, §8).
   Am Ende liest sie ihr eigenes Ergebnis mit dem strengen Leser
   (`check-state`) und gibt eine Zusammenfassung aus (Anzahlen; was
   angepasst wurde und warum) – ohne Keys und Tokens.
-- Ist die alte Liste samt `.bak` unlesbar, bricht die Übernahme ab.
+- Ist die alte Liste samt `.bak` unlesbar – oder fehlt sie ohne `.bak` –,
+  bricht die Übernahme ab. Die Versionen und ids der `.bak` zählen beim
+  Größten mit.
 - Ist `demo_mode.json` kaputt oder fehlt sie trotz `.bak`, übernimmt sie
   LIVE (die Box könnte noch die Demo-Liste halten; die erhöhte Version lässt
   sie neu abholen) – mit Hinweis in der Zusammenfassung.
@@ -813,7 +916,10 @@ Regeln, jede für sich ausreichend:
    überspringen.
 2. Die Probe auf der VM kann Bark zusätzlich gar nicht erreichen
    (geschlossener Port, von der Unit erzwungen, dazu eine Netz-Regel der
-   Unit – vor dem Einlesen echter Daten auf der VM ausprobiert).
+   Unit – vor dem Einlesen echter Daten auf der VM ausprobiert). Verweigert
+   die Unit den Start, gibt sie nach 5 Versuchen in 10 min auf
+   (`StartLimitBurst=5`, `StartLimitIntervalSec=10min`; Durchsicht von
+   Aufgabe 30) – der echte Dienst dagegen startet ohne Obergrenze neu.
 3. **Probe-Sperre:** Solange in der Konfiguration `send_guard_keys` und ein
    `send_guard_until` in der Zukunft stehen, sendet der Server an KEINEN
    anderen Key – durchgesetzt in der einen Funktion, durch die jeder
@@ -945,7 +1051,12 @@ sie).
    Ordner, einmal **auf dem PC mit einer Kopie der echten Daten** (vorher
    werden alle Bark-Keys in der Kopie durch erfundene ersetzt, Bark zeigt
    auf die Attrappe; die Kopie liegt außerhalb des Repos und wird danach
-   gelöscht).
+   gelöscht). Die Kopie trägt Namen, Telefonnummern und Kurzbefehl-Tokens:
+   Alles, was der Gleichlauf ausgibt, ersetzt sie durch Platzhalter (in
+   jeder Form, auch der ASCII-Form der Bark-Texte), und bei echten Daten
+   werden nur die Zähl- und Urteilszeilen gelesen – die Wert-Zeilen einer
+   Abweichung liest nur der Nutzer selbst (Durchsicht von Aufgabe 28).
+   Erledigt am 01.12.2026: keine Abweichung außerhalb der erlaubten.
 8. Die sieben Chrome-Szenarien und `tests/dashboard/*.test.mjs` gegen Go.
 9. Sicherheits-Durchsicht (eigene Sitzung).
 10. **Probe auf der VM** vor dem Umschalten: Go auf einem zweiten Port mit
@@ -981,8 +1092,10 @@ sie).
    nach einem Flashen der Box; zu einer Tageszeit, zu der wenige
    Kurzbefehle laufen – also nicht zu Arbeitsbeginn oder Feierabend).
 
-   Nur aus einem gesunden Zustand: die letzte Zeile des PHP-Wächters beginnt
-   mit `WEB_OK` und enthält kein `STATE_WRITE_FAILED`; der Demo-Modus ist
+   Nur aus einem gesunden Zustand (geprüft von `cutover.sh preflight` und
+   in `switch` noch einmal): die letzte Zeile des PHP-Wächters beginnt
+   mit `WEB_OK`, enthält kein `STATE_WRITE_FAILED` und ist höchstens 60 min
+   alt; `bark_key_status` ist gesetzt (die Probe-Sperre braucht ihn); der Demo-Modus ist
    aus; kein Alarm läuft; kein Befehl wartet oder ist ausgeliefert und nicht
    quittiert; niemand steht als „Evtl. stumm“ in der Liste.
 
@@ -1000,8 +1113,16 @@ sie).
       **Von hier bis Schritt 6 gibt es kein
       Dashboard und keinen Alarm von Hand** (erwartet: 3–5 min); die Box
       alarmiert wie immer selbst.
-   5. `config.php` nach JSON ausgeben, Übernahme laufen lassen,
-      `check-state`.
+   5. Eine letzte Sicherung der alten Daten auf der VM
+      (`/root/fw-alarm-php-sicherung/fw-alarm-<Zeit>.tgz`, dasselbe Format
+      wie `server/backup.sh`; Durchsicht von Aufgabe 30: das alte
+      `backup.sh` verweigert sich, sobald `fw-alarm` eingeschaltet ist –
+      danach von Hand auf den PC holen). `config.php` nach JSON ausgeben
+      (§9), Übernahme laufen lassen – immer mit Probe-Sperre für 90 min –,
+      `check-config`, `check-state`. Scheitert ein Schritt bis hierher,
+      laufen Nginx und PHP-FPM von selbst wieder (der alte Timer bleibt
+      aus); nach dem Start von `fw-alarm` gibt es kein selbsttätiges Zurück
+      mehr – dann ist es der Rückweg unten.
    6. `fw-alarm` auf `127.0.0.1:8080` starten; `fw-alarm health`,
       `server/check.sh`.
    7. Den Halt der Brücke aufheben – sofort, sobald `fw-alarm health` gut
@@ -1031,8 +1152,9 @@ sie).
    Liste vergleichen und im Dashboard von Hand nachziehen (wer nach dem
    Umschalten auf „laut“ gestellt hat, wäre in den alten Daten wieder stumm).
    PHP arbeitet auf seinen alten, unberührten Daten weiter; die Box holt
-   sich die Liste von selbst neu. Ein späteres zweites Umschalten braucht
-   `import-php --force`.
+   sich die Liste von selbst neu. `rollback.sh` verweigert sich 12 h nach
+   dem Umschalten (`--force` nur in echter Not). Ein späteres zweites
+   Umschalten: `cutover.sh switch --force` (ruft `import-php --force`).
 6. **Aufräumen, nach 3 ruhigen Tagen:** PHP und Nginx von der VM, alte
    Daten nach einer letzten Sicherung löschen; `cloudflared` und der Server
    ziehen auf den Unix-Socket um (ein eigener kleiner Schritt mit eigener
@@ -1066,9 +1188,12 @@ Entwurf vorab (es ist das Alarmgerät, und ein Flash muss sitzen):
 - Unit: `fw-alarm.service` (Benutzer `fwalarm`, `StateDirectory`,
   `RuntimeDirectory` mit `RuntimeDirectoryPreserve=yes`,
   `ConfigurationDirectory`, Härtung laut §10, `Restart=always`,
-  `WatchdogSec=180`, `TimeoutStopSec=60`, `MemoryMax=256M`, `ExecStopPost`
+  `WatchdogSec=180`, `TimeoutStopSec=60`, `MemoryMax=256M`, `ExecStopPost=-…`
   laut §6.7). Keine Socket-Unit: `systemctl stop fw-alarm` heißt „aus“.
-  `cloudflared` bleibt bis zum Aufräumen unverändert.
+  `cloudflared` bleibt bis zum Aufräumen unverändert. Die Skripte liegen bis
+  zum Aufräumen unter `server/go/` (daneben die PHP-Fassung unter
+  `server/`), danach unter `server/`; Runbook: `server/README.md`, Teil
+  „Go-Fassung“.
 - `server/deploy.sh <rev>`: baut auf dem PC für `linux/arm64` aus genau
   diesem Git-Stand (`git archive`), sichert zuerst, lädt in einen Ordner im
   Home der VM, vergleicht die Prüfsumme, legt das neue Programm als
@@ -1083,22 +1208,32 @@ Entwurf vorab (es ist das Alarmgerät, und ein Flash muss sitzen):
   mehr. Letzte Zeile: `deployed <sha>: fw-alarm sha256 <…> ok`. Vor dem
   Umschalten (es gibt noch keinen Dienst und keinen Zustand) legt
   `--install-only` nur das Programm ab: ohne Sicherung, ohne Prüfungen, ohne
-  Neustart. Die alten Skripte `server/deploy.sh` und `server/backup.sh`
-  weigern sich, sobald `fw-alarm` läuft.
+  Neustart – und verweigert sich, sobald `fw-alarm.service` eingeschaltet
+  ist; umgekehrt verlangt das Einspielen ohne `--install-only` den
+  eingeschalteten Dienst. Die alten Skripte `server/deploy.sh` und
+  `server/backup.sh` weigern sich, sobald `fw-alarm` eingeschaltet ist oder
+  läuft.
 - `server/backup.sh` ruft `fw-alarm flush` und `check-state` auf der VM und
   holt dann `/var/lib/fw-alarm` und `/etc/fw-alarm/config.toml`; ein Archiv
   zählt erst nach der Prüfung (lesbar, Empfängerliste und Konfiguration
-  enthalten). Es enthält auch die Sitzungen.
+  enthalten). Es enthält auch die Sitzungen (die ein Zurückspielen beendet,
+  §8). Archive `fw-alarm-go-<Zeit>.tgz`, die letzten 30, getrennt von denen
+  der PHP-Fassung.
 - **Zurückspielen einer Sicherung:** `systemctl stop fw-alarm`; den
   heutigen Ordner beiseitelegen (nicht löschen); die Sicherung an seine
   Stelle (Besitzer `fwalarm`, 0700); `fw-alarm check-state`;
-  `fw-alarm state-bump` (Rücksprung-Regel – sonst kennte die Box Nummern
-  mit anderem Inhalt); `systemctl start fw-alarm`; `fw-alarm health`. Danach
-  Empfänger und Stumm-Zustände ansehen: Was seit der Sicherung geändert
-  wurde, fehlt.
+  `sudo -u fwalarm fw-alarm state-bump` (Rücksprung-Regel – sonst kennte die
+  Box Nummern mit anderem Inhalt; als root abgelehnt, §6.1); `systemctl
+  start fw-alarm`; `fw-alarm health`. Der Start meldet den Rücksprung und
+  beendet alle Sitzungen (§8); wurde auch `config.toml` zurückgespielt,
+  gilt wieder das Passwort der Sicherung – ein seitdem geändertes danach
+  erneut ändern. Danach Empfänger und Stumm-Zustände ansehen: Was seit der
+  Sicherung geändert wurde, fehlt.
 - `server/check.sh` prüft von innen (`fw-alarm health`, Rechte der Ordner,
-  Stand = eingespielter Stand, Nginx und PHP-FPM weder aktiv noch
-  eingeschaltet, auf dem Port lauscht `fw-alarm`) und von außen (wie die Box: TLS 1.2, ohne
+  Stand = eingespielter Stand, Nginx und PHP-FPM nicht aktiv und maskiert,
+  der alte Wächter-Timer weder aktiv noch eingeschaltet, auf dem Port
+  lauscht `fw-alarm`; eine geltende Probe-Sperre als eigene Zeile `INFO
+  send-guard aktiv bis HH:MM`) und von außen (wie die Box: TLS 1.2, ohne
   `Accept`).
 - Das Runbook (`server/README.md`) in einfachen Worten: was Pflicht ist, was
   freiwillig, genaue Befehle, Tabelle „Meldung → wo nachsehen“.
@@ -1215,3 +1350,32 @@ Nach der Durchsicht, auf Vorgabe des Nutzers am selben Abend hinzugekommen:
 echter Daten, Probe-Sperre beim Umschalten, Abfrage „wen erreichte ein Alarm
 jetzt“ vor dem gemeinsamen Demo-Alarm).
 
+## 18. Was der Bau anders entschied (Stand 01.12.2026)
+
+Beim Bau (Aufgaben 1–32 des Plans) haben Durchsichten einzelne Regeln
+dieses Entwurfs geändert oder ergänzt. Jede steht oben an ihrer Stelle samt
+Grund; diese Liste ist das Verzeichnis. Die Tests dazu nennt die Tabelle
+„Rule → test“ im Plan.
+
+| Entscheidung | Grund (kurz) | Wo |
+|---|---|---|
+| Abschnitte des vollen Laufs in PHPs Reihenfolge (Außen-Wächter zuletzt); neues Kennwort `OFFLINE_WAIT` | die aus PHP mitgeschnittenen Zeilen verlangen sie; die frühere Aufzählung war ungenau | §6.5 |
+| „Box OFFLINE seit N min“ nennt das wirkliche Alter des Status, nur die Schwelle zählt ab dem Wiederanlauf | sonst „seit 12 min“ bei einem Status von vor Stunden | §6.5 |
+| Im Notbetrieb keine Erinnerungen und kein Wochenbericht | sie läsen eine Liste, die es nicht gibt | §6.5 |
+| Not-Kopie bei jedem Start außerhalb des Notbetriebs neu geschrieben | eine fehlende, kaputte oder nach einem Rückfall veraltete Kopie fiele sonst erst im Notbetrieb auf | §6.3 |
+| Not-Kopie trägt Meldungs-Einstellungen und Höchstdauer der Stummschaltung | „NOTBETRIEB“ kommt so dringlich an wie eingestellt; überfällige Stummschaltungen zählen auch im Notbetrieb als laut | §6.3 |
+| Nummern der Box zählen nur bis 2^30, kein Zustand über 2^31−1 | die Firmware liest 32 Bit; Platz für Erhöhungen und Rücksprünge | §6.3, §7 |
+| Verletzte Regel: eigener Satz, `code: invalid`, Zeile im Journal | ein Fehler im Programm hieß vorher „nicht beschreibbar“ und stand nirgends | §6.3, §7 |
+| Start nach Zurückspielen oder erneuter Übernahme beendet alle Sitzungen | sonst kämen beendete Sitzungen mit `sessions.json` zurück | §8, §13 |
+| Schreibende Befehle nur als Besitzer des Datenordners | als root angelegte Dateien könnte der Dienst nicht lesen | §6.1 |
+| `proxy_client_ip_header` nur `CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP`, `True-Client-IP` (Unix-Socket: sonst fehlerhaft; TCP: Hinweis) | ein vertippter Name ließe alle Besucher eine Login-Bremse teilen | §6.8, §7 |
+| `bark_max_tries` höchstens 5 | mehr Runden liefen über die Schreibfrist der Antwort | §6.8, §7 |
+| `edit-config`: Kopie in jedem Ausgang weg (Signale, Nebendateien des Editors, Reste > 1 h), kein Ersetzen nach fremder Änderung | die Kopie trägt Geheimnisse | §6.8 |
+| `ExecStopPost=-…`; Merker der Absturz-Meldung notfalls im Datenordner, ohne schreibbaren Merker keine Meldung | eine gescheiterte Meldung ist kein Fehlschlag des Dienstes; keine Meldung je Neustart einer Absturz-Schleife | §6.7, §13 |
+| Unterbrochener Versand: je Versand eine Meldung, erst gesichert, mit `started_uid` | kein doppelter Bericht nach einem weiteren Neustart | §6.7 |
+| Übernahme: JSON in `/var/lib/fw-alarm-cutover`, `state_dir` = befüllter Ordner, `--drop-recipient @<Stelle>`, Lautstärke der Entwarnung wie PHP, liegengebliebene Zwischendatei hält an, `.bak` zählt beim Größten, gescheiterte Erst-Übernahme räumt auf | als `fwalarm` lesbar; eine Probe zeigt nie auf den echten Ordner; nichts geht still verloren | §9 |
+| Probe-Unit gibt nach 5 Starts in 10 min auf | sonst endlose Startversuche bei verweigertem Start | §10 |
+| Umschalten: letzte Sicherung der PHP-Daten im Skript, Vorab-Prüfung verlangt eine Wächter-Zeile ≤ 60 min, nach dem Start von `fw-alarm` kein selbsttätiges Zurück; Rückweg nach 12 h nur mit `--force` | das alte `backup.sh` verweigert sich danach; der Rückweg wird mit der Zeit schädlicher | §12.5 |
+| `check.sh`: Nginx und PHP-FPM maskiert, alter Timer aus | ein Neustart der VM darf PHP nie zurückbringen | §13 |
+| Ausgabe des Gleichlaufs ohne persönliche Daten | die Kopie echter Daten trägt Namen, Telefonnummern, Tokens | §11.7 |
+| Feldnamen wie PHP (`phpVarName`), Merker mit Beginn 0, verlorener erster Push einer neuen Box | schon während des Baus eingetragen | §6.4, §7, §6.2 |

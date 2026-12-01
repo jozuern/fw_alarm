@@ -62,20 +62,37 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
   `<IP der VM>`); die VM-Adresse für `deploy.sh` steht in der nicht
   versionierten `server/deploy.local`.
 
-## Go-Fassung (im Bau)
+## Go-Fassung (gebaut, noch nicht in Betrieb)
 
-Der Server des Dashboards wird als EIN Go-Programm `fw-alarm` neu gebaut –
-innen neu, außen gleich. Entwurf:
-`docs/superpowers/specs/2026-11-17-go-server-neubau-design.md`, Plan:
-`docs/superpowers/plans/2026-11-17-go-server-neubau.md`. **Auf dem Server
-läuft bis zum Umschalten weiter die PHP-Fassung** (`nas_dashboard/`, alles
-oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
-ändern.
+Der Server des Dashboards ist als EIN Go-Programm `fw-alarm` neu gebaut –
+innen neu, außen gleich. Aufgaben 1–32 des Plans sind fertig, durchgesehen
+und grün (GitHub, alle Test-Suiten gegen PHP und Go, die sieben
+Chrome-Szenarien auf beiden, Gleichlauf auf der Fixture und auf einer Kopie
+der echten Daten mit ersetzten Bark-Keys). Entwurf (bindend; §18 nennt, was
+der Bau anders entschied):
+`docs/superpowers/specs/2026-11-17-go-server-neubau-design.md`, Plan samt
+Tabelle „Rule → test“: `docs/superpowers/plans/2026-11-17-go-server-neubau.md`.
+**Auf dem Server läuft bis zum Umschalten weiter die PHP-Fassung**
+(`nas_dashboard/`, alles oben und unten Beschriebene; auf der VM ist für Go
+noch nichts eingerichtet); nichts an der Go-Fassung darf ihr Verhalten
+ändern. **Offen ist Phase C – jeder Schritt braucht den Nutzer:**
+Sicherheits-Durchsicht in seiner eigenen Sitzung (Aufgabe 33), Probe auf der
+VM nach seinem „go“ (34), Umschalten an einem gemeinsamen Termin (35), drei
+ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
+`phpimport`, Gleichlauf und PHP-Tests gehen, `server/go/` → `server/`,
+`nas_dashboard/` → `web/`, Umzug auf den Unix-Socket).
 - Aufbau: Modul `fwalarm` (`go.mod`, Go-Version festgeschrieben);
   `cmd/fw-alarm/` verteilt nur auf die Unterbefehle (einzige Stelle mit
-  `os.Exit`), alles andere liegt in `internal/` (`clock`, `bg`, `textde`,
-  `config`, `model`, `store`, `bark`, `core`, `notify`, `logview`, `mutes`,
-  `web`, `box`, `mutelink` (Kurzbefehl-Link), `dashapi`, `alive` (api/alive.php), `watch` (Prüf-Lauf im Server: Abschnitte, Reihenfolge und Kennwörter wie `cron/check_offline.php`, die drei Ausfall-Abläufe getrennt in `selfcheck.go`/`offline.go`/`outside.go`; Störungen des Servers selbst in `ownfaults.go`, einmalige in `watch.pending` vorgemerkt, bis Bark annimmt; im Notbetrieb gelten die Meldungs-Einstellungen der Not-Kopie), `control`, `app`, weitere folgen laut Plan). Die Zugangsregeln aller
+  `os.Exit`), alles andere liegt in `internal/`: `clock`, `bg` (Arbeit
+  nebenher, fängt Laufzeitfehler ab), `textde`, `config`, `model` (Dokumente
+  und reine Regeln), `store` (Ablage), `bark`, `core`, `notify`, `logview`,
+  `mutes`, `web` (Adressen, Formulare, Kopfzeilen, Proxy, Bremsen,
+  Sitzungen, Anmeldung, Seiten), `box` (`api/{status,poll,ack,keys}.php`),
+  `mutelink` (Kurzbefehl-Link), `dashapi` (`dashboard_api.php`), `alive`
+  (`api/alive.php`), `watch` (Prüf-Lauf), `control` (Steuer-Socket), `app`
+  (Verdrahtung von `serve` und alle Unterbefehle, systemd, Zugriffsprotokoll,
+  geordnetes Beenden) und `phpimport` (einmalige Übernahme, geht mit
+  Aufgabe 37). Die Zugangsregeln aller
   Dashboard-Aktionen stehen als EINE Tabelle in `internal/dashapi/actions.go`
   (wie `DASHBOARD_ACTIONS`), die Arten der Meldungen an den Admin samt
   Möglichkeiten in `internal/notify/types.go` (wie `admin_notify_types()`/
@@ -119,6 +136,44 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   `github.com/BurntSushi/toml`, mitgeliefert in `vendor/` (gebaut wird mit
   `-mod=vendor`, ohne CGO). `nas_dashboard/webassets.go` bettet die
   Oberfläche ein; `server/deploy.sh` spielt diese Datei nicht ein.
+- Ablage (`internal/store`, Entwurf §6.2/§6.3; Pfade auf der VM:
+  `server/README.md`): Der Zustand liegt als unveränderlicher Schnappschuss
+  im Speicher, Anfragen lesen nie von der Platte; geändert wird nur über
+  `Store.Update` (ein Schreiber, kein Bark-Versand und keine Datei darin).
+  Fest (erst sichern, dann gelten; zurückgelesen vor dem Umbenennen):
+  `state.json` mit Vorfassung `state.prev.json`; Fristen je Anfrage samt
+  Warten 1,5 s Box, 2 s Kurzbefehl-Link, 5 s Oberfläche. Flüchtig (gilt
+  sofort, nebenher gesichert): `runtime.json`, `sessions.json`; Verlauf
+  `history.jsonl` (jede Zeile mit `uid`, reist in der `outbox` der Änderung).
+  Not-Kopie `recipients.rescue.json` (Keys, Namen, Stumm-Zustand,
+  Demo-Empfänger, Meldungs-Einstellungen, Höchstdauer der Stummschaltung):
+  nach jeder Änderung daran und bei jedem Start außerhalb des Notbetriebs neu
+  geschrieben, gelesen nur im Notbetrieb. Start: lesbar → normal; kaputt mit
+  lesbarer Vorfassung → Rückfall mit Rücksprung-Regel (Listen-Version, ids,
+  Befehlsnummer +1000, offener Befehl abgebrochen, `state_rewound`);
+  nichts da und keine Spur → Neuanfang; sonst **Notbetrieb** (Alarm an die
+  Not-Kopie, sonst an `bark_keys_alarm`; Änderungen abgelehnt; heraus nur
+  über eine zurückgespielte Sicherung). Ein Start nach `state-bump` oder
+  erneuter Übernahme beendet alle Sitzungen. Nummern, die die Box meldet
+  (`keys_version`, Befehlsnummer), zählen nur bis 2^30; einen Zustand mit
+  Version oder Befehlsnummer über 2^31−1 sichert die Ablage nicht. Eine
+  Änderung, die eine Regel des Zustands verletzt (Fehler im Programm), steht
+  im Journal und wird mit `code: invalid` abgelehnt. Ein Programm pro
+  Datenordner (`server.lock`); wer dort schreibt (`serve`, `state-bump`,
+  `import-php`), muss Besitzer des Ordners sein – als root abgelehnt.
+- Prüf-Lauf im Server (`internal/watch`, ersetzt den Timer): voller Lauf
+  60 s nach dem Start, dann alle `check_interval_seconds` (900) und bei
+  `fw-alarm check` – Abschnitte, Reihenfolge (Außen-Wächter zuletzt) und
+  Kennwörter wie `cron/check_offline.php`, die drei Ausfall-Abläufe getrennt
+  in `selfcheck.go`/`offline.go`/`outside.go`; jede Minute nur „Box
+  offline/wieder da“; nach gescheitertem Versand frühestens 15 min später;
+  Lebenszeichen jede Minute in `runtime.json`, nach einer Auszeit > 90 s
+  zählt die Stille von Box und Außen-Wächter ab dem Wiederanlauf. Störungen
+  des Servers selbst (Notbetrieb, Rücksprung, verworfene Laufzeitdaten,
+  Konfiguration fehlerhaft, Versand unterbrochen) in `ownfaults.go`, alle
+  unter der Art `nas_web`; einmalige in `watch.pending` vorgemerkt, bis Bark
+  annimmt. Im Notbetrieb gelten die Meldungs-Einstellungen der Not-Kopie,
+  Erinnerungen und Wochenbericht entfallen.
 - Konfiguration: `config.toml`, Vorlage `server/go/config.example.toml` (sie
   ist genau die Ausgabe von `config.Write` – Erklärungen nur dort ändern,
   dann `FW_WRITE_EXAMPLE=1 go test ./internal/config -run
@@ -129,9 +184,16 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   den der PHP-Code dafür nimmt; eine Datei ohne einen einzigen Wert ist
   fehlerhaft, ebenso `listen = "unix:…"` ohne brauchbares
   `proxy_client_ip_header` (über den Socket gilt jede Anfrage als vom
-  Tunnel – ohne Absender-Adresse teilten sich alle eine Login-Bremse), und
-  `config.Write` schreibt die Probe-Sperre als Erstes
-  (`send_guard_keys`, `timezone`, `send_guard_until`). Im
+  Tunnel – ohne Absender-Adresse teilten sich alle eine Login-Bremse;
+  brauchbar ist nur `CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP` oder
+  `True-Client-IP`, über TCP mit `trusted_proxies` ist ein anderer Name ein
+  Hinweis), eine Probe-Sperre mehr als 3 h voraus ebenso; `bark_max_tries`
+  gilt höchstens mit 5 (darüber ein Hinweis – PHP kannte keine Obergrenze),
+  und `config.Write` schreibt die Probe-Sperre als Erstes
+  (`send_guard_keys`, `timezone`, `send_guard_until`). Die Probe-Sperre
+  (`send_guard_keys`/`send_guard_until`, Entwurf §10) setzt die EINE
+  Funktion durch, über die jeder Versand geht: Bis zur Zeit geht nichts an
+  andere Keys; sie endet von selbst. Im
   laufenden Server prüft ein Hintergrund-Prüfer die Datei alle 2 s; eine
   geänderte Fassung – gültig oder fehlerhaft – gilt bzw. gilt als fehlerhaft
   erst, wenn sie 2 s später unverändert ist (eine halb geschriebene Datei
@@ -139,7 +201,7 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   letzte gültige Fassung. Nach jeder in Kraft gesetzten Fassung liegt eine
   Kopie als `config.last-good.toml` im Datenordner (0600) – mit ihr startet
   er, wenn `config.toml` nicht ladbar ist. `state_dir`, `listen` und
-  `control_socket` gelten erst nach einem Neustart. Befehle bisher:
+  `control_socket` gelten erst nach einem Neustart. Befehle (`fw-alarm help`):
   `fw-alarm version`, `fw-alarm check-config [--config <datei>]`,
   `fw-alarm edit-config [--config <datei>]` (Kopie neben der Datei, 0600, im
   Editor `$VISUAL`/`$EDITOR`/`nano`; fehlerhaft → „(b)earbeiten oder
@@ -163,9 +225,13 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   Aufgabe 37: liest den alten Ordner nur; ein Empfänger, der sich nicht eins
   zu eins übernehmen lässt, bricht ab, bevor etwas geschrieben ist; Nummern
   über allem Bisherigen, kein Lebenszeichen; schreibt über `store.Import`
-  unter `server.lock`, nur als Besitzer des neuen Ordners; `--force` =
-  Rücksprung-Regel; `--preflight` nennt, was ein Umschalten verbietet, und
-  die Offline-Schwelle; Fixture `tests/backend/fixtures/php-data/`, erzeugt
+  unter `server.lock`, nur als Besitzer des neuen Ordners; `state_dir` der
+  geschriebenen `config.toml` = der befüllte Ordner; `--force` =
+  Rücksprung-Regel, `sessions.json` entfällt; `--preflight` nennt, was ein
+  Umschalten verbietet, und die Offline-Schwelle; `--send-guard-minutes`
+  schreibt die Probe-Sperre auf `bark_key_status`; `--scrub-keys` ersetzt
+  jeden Bark-Key und beweist `verblieben: 0`; die Zusammenfassung nennt
+  weder Key noch Token; Fixture `tests/backend/fixtures/php-data/`, erzeugt
   von `make.php` darin),
   `fw-alarm hash-password` (Argon2id), `fw-alarm serve` (beim Beenden nimmt
   HTTP sofort nichts Neues mehr an, offene Anfragen, ein „Alarm an alle“ und
@@ -186,12 +252,42 @@ oben und unten Beschriebene); nichts an der Go-Fassung darf ihr Verhalten
   Aufruf, `hint=`; Rückgabe 0 nur gesund, eine Probe-Sperre ändert sie
   nicht), `check`, `flush`, `reload`, `stop` (kehrt zurück, wenn der Server
   fort ist) – alle mit `[--config <datei>] [--last-good <datei>]`.
+- Server-Dateien der Go-Fassung unter `server/go/` (alle LF, finden ihren
+  Ordner selbst, nie `/tmp` auf der VM; Runbook in einfachen Worten:
+  `server/README.md`, Teil „Go-Fassung“; Tests mit Attrappen:
+  `tests/server/go-*.test.mjs`): `systemd/fw-alarm.service` (Benutzer
+  `fwalarm`, Härtung, `Restart=always`, `WatchdogSec=180`, `MemoryMax=256M`,
+  `ExecStopPost=-…report-failure` – das `-`, damit eine gescheiterte Meldung
+  nicht als Fehlschlag des Dienstes zählt), `systemd/fw-alarm-ballast.service`
+  (Oracles 20-%-Regel, eingeschaltet nur, wenn `/etc/fw-alarm/ballast`
+  existiert), `setup.sh [--trial]` (Units und `/etc/fw-alarm`, schaltet
+  nichts ein; `--trial`: Probe-Unit `fw-alarm-trial` aus derselben Datei –
+  nur Adressen der VM, Start nur mit `bark_host = "http://127.0.0.1:9"`,
+  nach 5 Starts in 10 min Schluss), `deploy.sh [--install-only] <rev>`,
+  `backup.sh`, `check.sh local|public`, `cutover.sh preflight|stop-timer|
+  switch [--force]|stage /var/lib/fw-alarm-trial` (Umschalten: Nginx und
+  PHP-FPM aus UND maskiert, letzte Sicherung der PHP-Daten nach
+  `/root/fw-alarm-php-sicherung/`, `config.php` als JSON nur in
+  `/var/lib/fw-alarm-cutover` (fwalarm 0700, in jedem Ausgang gelöscht),
+  Übernahme IMMER mit `--send-guard-minutes 90`; scheitert etwas vor dem
+  Start von `fw-alarm`, läuft PHP wieder; `stage` nur in genau diesen Ordner
+  und immer mit `--scrub-keys`), `rollback.sh [--force]` (nur am Abend des
+  Umschaltens, nach 12 h nur mit `--force`; den alten Timer erst nach einem
+  Status-Push der Box und einem Aufruf des Außen-Wächters),
+  `config.example.toml`, `cloudflared/config.yml.example` (Unix-Socket,
+  Aufgabe 37).
 - Prüfen auf dem PC: `bash tools/check-go.sh` (nur Go: gofmt,
   `go mod tidy -diff`, `go vet` für PC und `linux/arm64`, staticcheck,
   govulncheck, `go test` ohne Race-Detektor) und `bash tools/test-go.sh [dateien…]` (baut
   `bin/fw-alarm` wie das Produkt – ohne CGO, `-trimpath` – und lässt
   Server-Tests aus `tests/backend/` gegen Go laufen; ohne Angabe alle, die
-  nur für PHP überspringen sich selbst). Go ist auf dem PC pro Benutzer installiert, die
+  nur für PHP überspringen sich selbst); dieselben gegen PHP mit
+  `node --test "tests/backend/*.test.mjs"`; die Chrome-Szenarien gegen Go
+  mit `FW_BACKEND=go FW_GO_BIN=<absoluter Pfad> node tests/dashboard/e2e/run.mjs
+  <name>`; der Gleichlauf beider Fassungen auf denselben Daten mit
+  `node tests/backend/parity.mjs` (Fixture; echte Daten nur am PC, nur als
+  Kopie mit ersetzten Bark-Keys, und gelesen werden nur die Zähl- und
+  Urteilszeilen – `tests/backend/README.md`). Go ist auf dem PC pro Benutzer installiert, die
   Skripte finden es selbst. staticcheck ohne ST1005 (`staticcheck.conf`:
   deutsche Fehlertexte beginnen mit Hauptwörtern). Kommentare deutsch mit
   Umlauten, Bezeichner englisch.
@@ -258,13 +354,14 @@ unter „Bewusste Entscheidungen“).
 Box-Protokoll (`api/{status,poll,ack,keys}.php`), `api/alive.php`,
 Kurzbefehl-Link, Wächter, Alarm-Versand – prüft
 `node --test "tests/backend/*.test.mjs"` von außen: Jede Testdatei startet ein
-eigenes Dashboard (`php -S`, leerer Datenordner im Temp-Ordner, freier Port)
+eigenes Dashboard (`php -S` bzw. `fw-alarm serve`, leerer Datenordner im
+Temp-Ordner, freier Port)
 und eine Bark-Attrappe im Testprozess (`harness.mjs`), spricht nur HTTP und
 sagt über `backend.state`/`backend.storage`, welchen gespeicherten Zustand
 sie braucht (die Dateien von PHP, `backend.data`, nur in `php-*.test.mjs`;
 der Datenordner von Go, `backend.files`, nur in `go-*.test.mjs`).
 Sie sind der Maßstab für die
-geplante Go-Fassung (Treiber über `FW_BACKEND`: `harness-php.mjs` bzw.
+Go-Fassung (Treiber über `FW_BACKEND`: `harness-php.mjs` bzw.
 `harness-go.mjs`, der hält den Server zum Ändern des Zustands an und startet
 ihn neu; `bash tools/test-go.sh`; Design – Neubau innen, außen
 gleich – in `docs/superpowers/specs/2026-11-17-go-server-neubau-design.md`,
@@ -1132,7 +1229,8 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   automatischer Neuversuch. Design (Dunkel/Hell/System) und Browser-Hinweis
   pro Gerät in `localStorage`, jeder Zugriff in try/catch.
   Tests: `node --test "tests/dashboard/*.test.mjs"` (Logik, Anfragen, Store,
-  Kontrast, ortsneutrale Texte samt der Wächter-Texte aus PHP – die
+  Kontrast, ortsneutrale Texte samt der Wächter-Texte aus PHP und den
+  Texten der Go-Quellen – die
   Ordner-Form `node --test tests/dashboard/` scheitert unter Node 24);
   Ende-zu-Ende: `node tests/dashboard/e2e/run.mjs <name>` startet das
   Dashboard über denselben Prüfstand wie die Server-Tests
