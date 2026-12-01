@@ -558,7 +558,7 @@ func listLength(c *core.Core) int {
 			return 0
 		}
 		r.DemoKeyID = 0
-		targets, _, _ := r.Targets(now, cfg.MuteMaxSeconds)
+		targets, _, _ := r.Targets(now, r.MuteMax(cfg.MuteMaxSeconds))
 		return len(targets)
 	}
 	st := *c.Store.State() // flache Kopie: nur gelesen

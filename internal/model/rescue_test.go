@@ -252,3 +252,38 @@ func TestRescueCarriesNotify(t *testing.T) {
 		}
 	}
 }
+
+// Die Not-Kopie trägt die im Dashboard eingestellte Höchstdauer der
+// Stummschaltung: Im Notbetrieb zählt eine überfällige Stummschaltung genau
+// so als laut wie sonst (State.MuteMax). Fehlt die Angabe (ältere Kopie)
+// oder ist sie keine angebotene Stufe, gilt die Konfiguration.
+func TestRescueMuteMax(t *testing.T) {
+	const cfg = 43200 // 12 h
+	st := sampleState()
+	st.Settings.MuteMaxSeconds = 7200 // 2 h im Dashboard
+	r := RescueFrom(st, t0)
+	if got, want := r.MuteMax(cfg), st.MuteMax(cfg); got != want || got != 7200 {
+		t.Errorf("MuteMax: %d, erwartet %d", got, want)
+	}
+	for _, now := range []time.Time{t0, t0.Add(3 * time.Hour), t0.Add(13 * time.Hour)} {
+		got, _, _ := r.Targets(now, r.MuteMax(cfg))
+		if want := st.Effective(now, st.MuteMax(cfg)); !reflect.DeepEqual(got, want) {
+			t.Errorf("%v: %+v statt %+v", now.Sub(t0), got, want)
+		}
+	}
+	back := DecodeRescueLenient(mustJSON(t, r))
+	if back.MuteMax(cfg) != 7200 {
+		t.Errorf("nach Schreiben und Lesen: %+v", back.Settings)
+	}
+	for text, want := range map[string]int{
+		`{"recipients": []}`:                         cfg,
+		`{"settings": {"mute_max_seconds": 3600}}`:   cfg, // keine angebotene Stufe
+		`{"settings": {"mute_max_seconds": "7200"}}`: 7200,
+		`{"settings": "kaputt"}`:                     cfg,
+		`{"settings": {"mute_max_seconds": 14400}}`:  14400,
+	} {
+		if got := DecodeRescueLenient([]byte(text)).MuteMax(cfg); got != want {
+			t.Errorf("%s: %d, erwartet %d", text, got, want)
+		}
+	}
+}

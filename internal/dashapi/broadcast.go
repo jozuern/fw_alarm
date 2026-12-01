@@ -52,8 +52,9 @@ func RecipientsNow(c *core.Core) Recipients {
 
 // recipientsOf rechnet die Empfänger aus der Momentaufnahme st:
 //   - Notbetrieb: die Not-Kopie, wie sie beim Start gelesen wurde
-//     (model.Rescue.Targets mit der Höchstdauer der Stummschaltung aus der
-//     Konfiguration – überfällig Stumme zählen als laut; steht ein gültiger
+//     (model.Rescue.Targets mit der Höchstdauer der Stummschaltung, die
+//     die Kopie trägt, sonst der aus der Konfiguration – überfällig Stumme
+//     zählen als laut; steht ein gültiger
 //     Demo-Empfänger darin, nur er). Keine lesbare Kopie oder keiner ihrer
 //     Keys gültig: die Not-Liste der Konfiguration.
 //   - Sonst die effektive Liste (model.State.Effective: gültig, einmalig,
@@ -62,7 +63,7 @@ func RecipientsNow(c *core.Core) Recipients {
 func recipientsOf(c *core.Core, st *model.State, cfg *config.Config, now time.Time) Recipients {
 	if c.Store.Emergency() {
 		if r, ok := c.Store.Rescue(); ok {
-			if targets, demo, ok := r.Targets(now, cfg.MuteMaxSeconds); ok {
+			if targets, demo, ok := r.Targets(now, r.MuteMax(cfg.MuteMaxSeconds)); ok {
 				return Recipients{Targets: targets, Demo: demo, Source: SourceRescue}
 			}
 		}

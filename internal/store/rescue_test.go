@@ -237,3 +237,17 @@ func TestRescueWrittenAtStart(t *testing.T) {
 		}
 	})
 }
+
+// Ändert sich nur die Höchstdauer der Stummschaltung im Dashboard, schreibt
+// der Schreiber die Not-Kopie neu – sie trägt sie für den Notbetrieb.
+func TestRescueFollowsMuteMax(t *testing.T) {
+	f := storetest.New()
+	plant(t, f, "state.json", sample(5))
+	s, _ := open(t, f)
+	flush(t, s)
+	update(t, s, func(d *model.State) error { d.Settings.MuteMaxSeconds = 7200; return nil })
+	flush(t, s)
+	if got, _ := rescueIn(f); got.Settings.MuteMaxSeconds != 7200 {
+		t.Errorf("Not-Kopie: %+v", got.Settings)
+	}
+}

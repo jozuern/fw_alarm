@@ -218,10 +218,10 @@ func (s *Store) commit(prev, doc *model.State) {
 
 // rescueChanged: Unterscheiden sich die Not-Kopien der beiden Zustände
 // (Liste mit Stumm-Zustand, Demo-Empfänger, Einstellungen der Meldungen an
-// den Admin)?
+// den Admin, Höchstdauer der Stummschaltung)?
 func rescueChanged(a, b *model.State) bool {
 	ra, rb := model.RescueFrom(a, time.Time{}), model.RescueFrom(b, time.Time{})
-	return ra.DemoKeyID != rb.DemoKeyID || !slices.Equal(ra.Recipients, rb.Recipients) ||
+	return ra.DemoKeyID != rb.DemoKeyID || ra.Settings != rb.Settings || !slices.Equal(ra.Recipients, rb.Recipients) ||
 		!maps.Equal(ra.Notify.Global, rb.Notify.Global) ||
 		!maps.EqualFunc(ra.Notify.Types, rb.Notify.Types, maps.Equal[map[string]string])
 }

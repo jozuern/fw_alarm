@@ -20,6 +20,12 @@ type Rescue struct {
 	// Stellvertreter erreicht wird. Fehlt das Feld (ältere Kopie), sind die
 	// Tabellen leer: Es gelten die Standards.
 	Notify NotifyChoices `json:"notify"`
+	// Settings: die im Dashboard eingestellte Höchstdauer der
+	// Stummschaltung (wie in state.json, 0 = die der Konfiguration) – damit
+	// eine überfällige Stummschaltung im Notbetrieb genau so als laut zählt
+	// wie sonst (MuteMax). Fehlt das Feld (ältere Kopie), gilt die
+	// Konfiguration.
+	Settings Settings `json:"settings"`
 }
 
 // RescueRecipient ist ein Empfänger der Not-Kopie.
@@ -62,7 +68,7 @@ func (n NotifyChoices) Clone() NotifyChoices {
 // Effective aus dem Zustand macht (TestRescueFrom).
 func RescueFrom(st *State, now time.Time) Rescue {
 	r := Rescue{Schema: Schema, WrittenAt: now.Unix(), Recipients: make([]RescueRecipient, 0, len(st.Recipients)),
-		Notify: st.Notify.Clone()}
+		Notify: st.Notify.Clone(), Settings: st.Settings}
 	if st.Demo.Enabled {
 		r.DemoKeyID = st.Demo.KeyID
 	}
@@ -78,6 +84,12 @@ func RescueFrom(st *State, now time.Time) Rescue {
 		})
 	}
 	return r
+}
+
+// MuteMax: wirksame Höchstdauer der Stummschaltung im Notbetrieb – dieselbe
+// Regel wie State.MuteMax mit der Einstellung, die die Kopie trägt.
+func (r Rescue) MuteMax(cfgSeconds int) int {
+	return (&State{Settings: r.Settings}).MuteMax(cfgSeconds)
 }
 
 // Targets liefert die Empfänger, an die ein Alarm im Notbetrieb aus dieser
@@ -143,6 +155,9 @@ func DecodeRescueLenient(data []byte) Rescue {
 	out.WrittenAt = head.Int("written_at")
 	out.DemoKeyID = int(head.Int("demo_key_id"))
 	out.Notify = lenientNotify(top["notify"])
+	if set, ok := top["settings"].(map[string]any); ok {
+		out.Settings.MuteMaxSeconds = int(Entry(set).Int("mute_max_seconds"))
+	}
 	list, _ := top["recipients"].([]any) // keine Liste: keine Empfänger
 	seen := make(map[string]bool, MaxRecipients)
 	for _, item := range list {

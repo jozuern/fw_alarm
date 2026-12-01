@@ -563,6 +563,16 @@ func TestEmergencyRecipients(t *testing.T) {
 			Recipients{Source: "rescue"},
 			[]target{{1, anna.Key, false, 0}, {2, bert.Key, false, 0}, {3, cara.Key, true, 3}},
 			"3/3 Empfänger erreicht. 1 davon stumm (Arbeitsmodus, leise/lautlos).", []string{anna.Key, bert.Key, cara.Key}},
+		// Im Dashboard 2 h eingestellt, in der Konfiguration 12 h: Cara ist
+		// seit 3 h stumm – überfällig, also laut wie außerhalb des
+		// Notbetriebs.
+		{"Not-Kopie mit Höchstdauer aus dem Dashboard",
+			strings.Replace(rescueJSON(0, rescueEntry(1, anna.Key, "Anna", false, 0, 0), rescueEntry(3, cara.Key, "Cara", true, t0.Unix()-10800, 3)),
+				`"recipients"`, `"settings":{"mute_max_seconds":7200},"recipients"`, 1),
+			[]string{notKey},
+			Recipients{Source: "rescue"},
+			[]target{{1, anna.Key, false, 0}, {3, cara.Key, false, 3}},
+			"2/2 Empfänger erreicht.", []string{anna.Key, cara.Key}},
 		{"Not-Kopie mit Demo-Empfänger", rescueJSON(2, rescueEntry(1, anna.Key, "Anna", false, 0, 0), rescueEntry(2, bert.Key, "Bert", false, 0, 0)),
 			[]string{notKey},
 			Recipients{Source: "rescue", Demo: true},

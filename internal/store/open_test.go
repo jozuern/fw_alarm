@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -41,6 +42,22 @@ func journalLine(journal, prefix string) string {
 	return ""
 }
 
+// onlyRescueWritten: Ein normaler Start ändert keine Datei außer der
+// Not-Kopie, die er einmal aus dem geltenden Zustand neu schreibt (nach
+// Flush verglichen).
+func onlyRescueWritten(t *testing.T, f *storetest.FaultFS, s *store.Store, before map[string]string) bool {
+	t.Helper()
+	flush(t, s)
+	after := files(f)
+	got, ok := rescueIn(f)
+	if want := model.RescueFrom(s.State(), t0); !ok || !reflect.DeepEqual(got.Recipients, want.Recipients) {
+		t.Errorf("Not-Kopie nach dem Start: ok=%v %+v", ok, got)
+	}
+	delete(after, at("recipients.rescue.json"))
+	delete(before, at("recipients.rescue.json"))
+	return fmt.Sprint(after) == fmt.Sprint(before)
+}
+
 // Die vier Zeilen der Start-Tabelle (Spec §6.3).
 func TestStartTable(t *testing.T) {
 	t.Run("lesbar → normal", func(t *testing.T) {
@@ -61,7 +78,7 @@ func TestStartTable(t *testing.T) {
 			if !same(t, s.State(), sample(12)) {
 				t.Errorf("Vorfassung %s: Version %d", prev, s.State().KeysVersion)
 			}
-			if after := files(f); fmt.Sprint(after) != fmt.Sprint(before) {
+			if !onlyRescueWritten(t, f, s, before) {
 				t.Errorf("Vorfassung %s: Dateien verändert", prev)
 			}
 		}
@@ -105,7 +122,7 @@ func TestStartTable(t *testing.T) {
 		if info.Mode != store.StartNormal || s.Emergency() || !same(t, s.State(), sample(12)) {
 			t.Errorf("Start: %s, Version %d", mode(info.Mode), s.State().KeysVersion)
 		}
-		if after := files(f); fmt.Sprint(after) != fmt.Sprint(before) {
+		if !onlyRescueWritten(t, f, s, before) {
 			t.Error("Dateien verändert")
 		}
 	})

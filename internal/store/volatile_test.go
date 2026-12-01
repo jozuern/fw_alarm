@@ -123,7 +123,7 @@ func TestVolatileSaveFailureIsSilent(t *testing.T) {
 // Die Not-Kopie folgt jeder Änderung an Liste oder Demo-Modus – nebenher:
 // Kann sie nicht geschrieben werden, gelingt die Änderung trotzdem, nur
 // SaveHealth().Rescue meldet es; Resave holt sie nach. Eine Änderung, die
-// Liste und Demo nicht berührt, schreibt sie nicht.
+// nichts berührt, was die Kopie trägt, schreibt sie nicht.
 func TestRescueFollowsChanges(t *testing.T) {
 	f := storetest.New()
 	s, _ := openFake(t, f)
@@ -167,11 +167,18 @@ func TestRescueFollowsChanges(t *testing.T) {
 		t.Errorf("Not-Kopie nach Stumm: %+v", r)
 	}
 
+	// Was die Kopie nicht trägt (Telefonnummer), schreibt sie nicht neu; die
+	// Höchstdauer der Stummschaltung trägt sie (Notbetrieb, wie sonst).
 	base := f.Calls()
-	update(t, s, func(d *model.State) error { d.Settings.MuteMaxSeconds = 7200; return nil })
+	update(t, s, func(d *model.State) error { d.Find(dora.ID).Phone = "0171 1234"; return nil })
 	flush(t, s)
 	if n := countSince(f, base, "WriteFileSync", at("recipients.rescue.json.tmp")); n != 0 {
-		t.Errorf("Not-Kopie ohne Änderung an Liste oder Demo %d-mal geschrieben", n)
+		t.Errorf("Not-Kopie ohne Änderung an ihrem Inhalt %d-mal geschrieben", n)
+	}
+	update(t, s, func(d *model.State) error { d.Settings.MuteMaxSeconds = 7200; return nil })
+	flush(t, s)
+	if r := rescue(); r.Settings.MuteMaxSeconds != 7200 {
+		t.Errorf("Not-Kopie nach geänderter Höchstdauer: %+v", r.Settings)
 	}
 
 	f.Fail(at("recipients.rescue.json.tmp"), errors.New("Platte voll"))

@@ -576,6 +576,7 @@ func TestSaveOnDisk(t *testing.T) {
 func TestSaveVolatileAndRescue(t *testing.T) {
 	f := storetest.New()
 	s, _ := open(t, f)
+	flush(t, s) // das Neuschreiben der Not-Kopie beim Start ist durch
 	rt := model.NewRuntime()
 	rt.LifebeatAt = t0.Unix()
 	ss := model.NewSessions()
