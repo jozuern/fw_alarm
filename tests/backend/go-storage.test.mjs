@@ -306,6 +306,25 @@ describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
       assert.deepEqual(keysHit(mark), [NOT_KEY]);
     });
 
+    // Die Not-Kopie wird bei jedem Start außerhalb des Notbetriebs neu
+    // geschrieben: Eine fehlende Kopie bliebe sonst unbemerkt, und erst der
+    // Notbetrieb zeigte, dass der Alarm nur noch die Not-Liste hat.
+    it('eine verlorene Not-Kopie ist nach dem nächsten Start wieder da', async () => {
+      await admin.addKey('Anna', KEY_A);
+      await admin.addKey('Ben', KEY_B);
+      await backend.stopServer();
+      backend.files.remove('recipients.rescue.json');
+      await backend.startServer();
+      await waitFor(() => backend.files.exists('recipients.rescue.json'), 'Not-Kopie neu geschrieben');
+      assert.deepEqual(backend.files.read('recipients.rescue.json').recipients.map((r) => r.label), ['Anna', 'Ben']);
+
+      const who = await emergency();
+      const mark = backend.bark.mark();
+      const res = await alarm(who);
+      assert.equal(res.message, '2/2 Empfänger erreicht.', JSON.stringify(res));
+      assertAlarmTo([KEY_A, KEY_B], mark, res);
+    });
+
     // Eine im Demo-Modus gesicherte Not-Kopie: Der Alarm geht im Notbetrieb
     // nur an ihren Demo-Empfänger - also sagen Status und Prüfung des
     // bestätigten Modus das auch (sonst bestätigte man "LIVE", und der Alarm

@@ -1,10 +1,12 @@
 package store_test
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"fwalarm/internal/model"
 	"fwalarm/internal/store"
@@ -144,4 +146,94 @@ func TestRescueWithoutValidKey(t *testing.T) {
 			t.Errorf("Not-Kopie im normalen Betrieb gelesen: %v", c)
 		}
 	}
+}
+
+// rescueIn liest die Not-Kopie der FaultFS nachsichtig; false = fehlt.
+func rescueIn(f *storetest.FaultFS) (model.Rescue, bool) {
+	b, ok := f.Get(at("recipients.rescue.json"))
+	if !ok {
+		return model.Rescue{}, false
+	}
+	return model.DecodeRescueLenient(b), true
+}
+
+// Jeder Start außerhalb des Notbetriebs schreibt die Not-Kopie einmal aus
+// dem geltenden Zustand neu: Eine fehlende oder kaputte Kopie bliebe sonst
+// unbemerkt (health grün), und nach einem Rückfall auf die Vorfassung
+// hielte sie die neuere, verlorene Liste – ein späterer Notbetrieb
+// alarmierte dann eine Liste, die der Server selbst nicht mehr hat.
+func TestRescueWrittenAtStart(t *testing.T) {
+	check := func(t *testing.T, f *storetest.FaultFS, wantMode store.StartMode) {
+		t.Helper()
+		s, info := open(t, f)
+		if info.Mode != wantMode {
+			t.Fatalf("Start: %s", mode(info.Mode))
+		}
+		flush(t, s)
+		got, ok := rescueIn(f)
+		want := model.RescueFrom(s.State(), t0)
+		if !ok || !reflect.DeepEqual(got.Recipients, want.Recipients) || got.DemoKeyID != want.DemoKeyID {
+			t.Fatalf("Not-Kopie nach dem Start: ok=%v %+v, erwartet %+v", ok, got, want)
+		}
+		if !s.SaveHealth().Rescue {
+			t.Error("SaveHealth meldet die Not-Kopie als gescheitert")
+		}
+	}
+
+	t.Run("fehlt", func(t *testing.T) {
+		f := storetest.New()
+		plant(t, f, "state.json", sample(5))
+		check(t, f, store.StartNormal)
+	})
+	t.Run("kaputt", func(t *testing.T) {
+		f := storetest.New()
+		plant(t, f, "state.json", sample(5))
+		f.Put(at("recipients.rescue.json"), garbage)
+		check(t, f, store.StartNormal)
+	})
+	t.Run("Rückfall: Kopie hält die neuere, verlorene Liste", func(t *testing.T) {
+		f := storetest.New()
+		f.Put(at("state.json"), garbage)
+		plant(t, f, "state.prev.json", sample(4))
+		plant(t, f, "recipients.rescue.json", model.RescueFrom(sample3(5), t0))
+		check(t, f, store.StartFallback)
+		got, _ := rescueIn(f)
+		for _, r := range got.Recipients {
+			if r.Label == "Carl" {
+				t.Errorf("Not-Kopie hält nach dem Rückfall noch Carl: %+v", got)
+			}
+		}
+	})
+	t.Run("Neuanfang", func(t *testing.T) {
+		check(t, storetest.New(), store.StartFresh)
+	})
+	t.Run("Neuanfang, dessen Sichern scheitert: keine Spur, Resave holt beides nach", func(t *testing.T) {
+		f := storetest.New()
+		f.Fail(at("state.json.tmp"), storetest.ErrInjected)
+		s, info := open(t, f)
+		if info.Mode != store.StartFresh {
+			t.Fatalf("Start: %s", mode(info.Mode))
+		}
+		flush(t, s)
+		if _, ok := rescueIn(f); ok {
+			t.Fatal("Not-Kopie ohne state.json geschrieben – der nächste Start wäre Notbetrieb")
+		}
+		f.Heal()
+		s.Resave(bounded(t))
+		if _, ok := rescueIn(f); !ok || stateIn(f, "state.json") == nil {
+			t.Errorf("nach Resave: Not-Kopie da=%v, state.json lesbar=%v", ok, stateIn(f, "state.json") != nil)
+		}
+	})
+	t.Run("nicht schreibbar: SaveHealth meldet es", func(t *testing.T) {
+		f := storetest.New()
+		plant(t, f, "state.json", sample(5))
+		f.Fail(at("recipients.rescue.json.tmp"), storetest.ErrInjected)
+		s, _ := open(t, f)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = s.Flush(ctx) // scheitert absichtlich
+		if s.SaveHealth().Rescue {
+			t.Error("Not-Kopie nicht schreibbar, SaveHealth meldet sie als gesichert")
+		}
+	})
 }

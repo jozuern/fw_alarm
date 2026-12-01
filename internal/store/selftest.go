@@ -80,6 +80,10 @@ func (s *Store) Resave(ctx context.Context) {
 	if !h.Durable && !s.emergency {
 		if _, err := s.change(ctx, nil, modeForce, nil); err != nil {
 			s.log.Warn("feste Daten nicht nachgesichert", "err", err)
+		} else {
+			// Der Zustand liegt jetzt auf der Platte: die Not-Kopie aus ihm
+			// (beim Start unterblieb sie, wenn sein Sichern scheiterte).
+			h.Rescue = false
 		}
 	}
 	var again []*writer

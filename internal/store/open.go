@@ -55,7 +55,8 @@ type StartInfo struct {
 // in einer gesicherten outbox steht und im Verlauf fehlt, wird angehängt;
 // sonst schreibt Open nur, was die Start-Tabelle verlangt – das Nachsichern
 // der outbox folgt mit dem nächsten Sichern. Danach laufen die
-// Hintergrund-Schreiber bis Close.
+// Hintergrund-Schreiber bis Close; außerhalb des Notbetriebs schreibt ihr
+// erster Durchgang die Not-Kopie aus dem geltenden Zustand neu.
 //
 // Einziger Fehler: ErrLocked – ein anderer Prozess arbeitet schon in diesem
 // Ordner. Lässt sich die Sperre gar nicht anlegen (Ordner nicht
@@ -96,6 +97,19 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 		// state.json schrieb (fw-alarm state-bump, erneute Übernahme) und
 		// der noch nicht im Verlauf steht: Dieser Start meldet ihn.
 		info.Rewound, info.RewindSource = true, src
+	}
+	if !s.emergency && (info.Mode != StartFresh || s.saved.durable.Load()) {
+		// Die Not-Kopie einmal aus dem geltenden Zustand neu schreiben:
+		// Fehlt sie, ist sie kaputt oder hält sie nach einem Rückfall die
+		// neuere, verlorene Liste, fiele das sonst erst beim nächsten
+		// Notbetrieb auf. Ein Fehlschlag zeigt SaveHealth (Hinweis in health)
+		// und holt Resave nach, nicht Flush (rescueRun). Nicht bei einem
+		// Neuanfang, dessen leerer Zustand nicht gesichert wurde: Eine Kopie
+		// ohne state.json wäre eine Spur, und der nächste Start hielte den
+		// Ordner für benutzt (Notbetrieb) – die Kopie folgt dann, wenn
+		// Resave den Zustand sichert.
+		s.rescueStart = s.rescueVer.Add(1)
+		s.rescueW.trigger()
 	}
 	s.startWriters()
 	log.Info("Ablage geöffnet", "start", info.Mode.String(), "ruecksprung", info.Rewound,

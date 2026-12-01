@@ -88,7 +88,8 @@ type Store struct {
 	// Halter der flüchtigen Daten (volatile.go): Jede Änderung zählt die
 	// Version hoch; der Schreiber merkt sich die zuletzt gesicherte (nur er
 	// fasst rtSaved/ssSaved an). rescueVer zählt Änderungen an Liste oder
-	// Demo-Modus, rescueSaved die zuletzt gesicherte.
+	// Demo-Modus, rescueSaved die zuletzt gesicherte; rescueStart ist die
+	// Version des Neuschreibens beim Start (0 = keins).
 	rtHold      sync.Mutex
 	rtVer       uint64
 	rtSaved     uint64
@@ -97,6 +98,7 @@ type Store struct {
 	ssSaved     uint64
 	rescueVer   atomic.Uint64
 	rescueSaved uint64
+	rescueStart uint64
 
 	hist history // Verlauf (history.go)
 

@@ -207,7 +207,7 @@ func (s *Store) sessionsRun() (bool, error) {
 
 // rescueRun schreibt die Not-Kopie aus dem geltenden Zustand neu, wenn sich
 // Liste, Demo-Modus oder Einstellungen der Meldungen seit dem letzten
-// Schreiben geändert haben. Erst die
+// Schreiben geändert haben – und einmal nach dem Start (Open). Erst die
 // Version, dann der Zustand lesen (commit setzt erst den Zeiger, dann die
 // Version): Die Kopie ist mindestens so neu wie die Version.
 func (s *Store) rescueRun() (bool, error) {
@@ -219,6 +219,14 @@ func (s *Store) rescueRun() (bool, error) {
 		return false, nil
 	}
 	if err := s.saveRescue(model.RescueFrom(s.state.Load(), s.clk.Now())); err != nil {
+		if ver == s.rescueStart {
+			// Das Neuschreiben beim Start ist ein Versuch – wie das Sichern
+			// des Zustands beim Start: Scheitert es, steht es in SaveHealth
+			// und Resave versucht es wieder; Flush (und Close) nicht, sonst
+			// meldete jedes Beenden in einem nicht beschreibbaren Ordner
+			// einen Fehler, obwohl sich nichts geändert hat.
+			s.rescueSaved = ver
+		}
 		return false, fmt.Errorf("%s: %w", fileRescue, err)
 	}
 	s.rescueSaved = ver
