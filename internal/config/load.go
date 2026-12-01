@@ -145,20 +145,21 @@ func ParseAt(data []byte, now time.Time) (*Config, error) {
 // jede Anfrage als vom Tunnel, und es gibt keine Absender-Adresse. Ohne
 // brauchbare Kopfzeile mit der Adresse des Besuchers wäre jeder "unknown" –
 // alle teilten sich EINE Login-Bremse, und ein Fremder könnte mit ein paar
-// Fehlversuchen den Admin aussperren. listen ist der Wert, auf dem der
-// Server lauscht.
+// Fehlversuchen den Admin aussperren. Ebenso bei einer brauchbaren, aber
+// unbekannten (meist vertippten) Kopfzeile: Sie fehlte in jeder Anfrage.
+// listen ist der Wert, auf dem der Server lauscht.
 func unixListenWithoutHeader(c *Config, listen string) bool {
-	if !strings.HasPrefix(listen, "unix:") {
-		return false
-	}
-	_, ok := c.ClientIPHeader()
-	return !ok
+	return strings.HasPrefix(listen, "unix:") && !c.clientIPHeaderKnown()
 }
 
 // checkUnixListen: Die Datei nennt selbst einen Unix-Socket, aber keine
 // brauchbare Kopfzeile – sie ist fehlerhaft.
 func checkUnixListen(c *Config) error {
 	if unixListenWithoutHeader(c, c.Listen) {
+		if _, ok := c.ClientIPHeader(); ok {
+			return errors.New("listen auf einem Unix-Socket: " + c.unknownClientIPHeader() +
+				" Sonst teilen sich alle Besucher eine Bremse, und ein Fremder könnte die Anmeldung sperren")
+		}
 		return errors.New("listen auf einem Unix-Socket braucht proxy_client_ip_header – sonst teilen sich alle Besucher eine Bremse, und ein Fremder könnte die Anmeldung sperren")
 	}
 	return nil

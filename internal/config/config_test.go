@@ -1003,3 +1003,42 @@ func TestBarkTriesBounded(t *testing.T) {
 		t.Error("von Hand gebauter Stand nicht begrenzt")
 	}
 }
+
+// Eine brauchbare, aber vertippte Kopfzeile ("CF-Connecting-IPP") fehlt in
+// jeder Anfrage: Dann zählt der Absender – über den Unix-Socket "unknown",
+// alle Besucher teilten sich EINE Login-Bremse. Erlaubt sind daher über den
+// Unix-Socket nur die Kopfzeilen, die ein Proxy setzt (sonst ist die Datei
+// fehlerhaft); mit trusted_proxies über TCP gibt es einen Hinweis.
+func TestClientIPHeaderMustBeKnown(t *testing.T) {
+	const (
+		sock     = `"unix:/run/fw-alarm/http.sock"`
+		unixErr  = "listen auf einem Unix-Socket: proxy_client_ip_header „CF-Connecting-IPP“ ist keine Kopfzeile, die ein Proxy setzt (bekannt: CF-Connecting-IP, X-Forwarded-For, X-Real-IP, True-Client-IP) – vertippt? Sonst teilen sich alle Besucher eine Bremse, und ein Fremder könnte die Anmeldung sperren"
+		tcpHint  = "proxy_client_ip_header „CF-Connecting-IPP“ ist keine Kopfzeile, die ein Proxy setzt (bekannt: CF-Connecting-IP, X-Forwarded-For, X-Real-IP, True-Client-IP) – vertippt? Fehlt sie in den Anfragen, zählen alle Besucher über den Proxy als ein Absender"
+		misspelt = `"CF-Connecting-IPP"`
+	)
+	_, err := ParseAt(tomlFile(map[string]string{"listen": sock, "proxy_client_ip_header": misspelt}), loadMoment(t))
+	if err == nil || err.Error() != unixErr {
+		t.Errorf("Unix-Socket, vertippt: %v", err)
+	}
+	c := mustParse(t, tomlFile(map[string]string{"trusted_proxies": `["127.0.0.1"]`, "proxy_client_ip_header": misspelt}))
+	if w := c.Warnings(); len(w) != 1 || w[0] != tcpHint {
+		t.Errorf("TCP mit Proxys, vertippt: %q", w)
+	}
+	for _, header := range []string{`"CF-Connecting-IP"`, `"cf_connecting_ip"`, `"X-Forwarded-For"`, `"x-real-ip"`, `"True-Client-IP"`} {
+		c, err := ParseAt(tomlFile(map[string]string{"listen": sock, "proxy_client_ip_header": header}), loadMoment(t))
+		if err != nil {
+			t.Errorf("Unix-Socket, %s: %v", header, err)
+			continue
+		}
+		if w := c.Warnings(); len(w) != 0 {
+			t.Errorf("Unix-Socket, %s: Hinweise %q", header, w)
+		}
+		if w := mustParse(t, tomlFile(map[string]string{"trusted_proxies": `["127.0.0.1"]`, "proxy_client_ip_header": header})).Warnings(); len(w) != 0 {
+			t.Errorf("TCP, %s: Hinweise %q", header, w)
+		}
+	}
+	// Ohne vertraute Proxys über TCP wird die Kopfzeile nie gelesen.
+	if w := mustParse(t, tomlFile(map[string]string{"proxy_client_ip_header": misspelt})).Warnings(); len(w) != 0 {
+		t.Errorf("ohne Proxys: Hinweise %q", w)
+	}
+}

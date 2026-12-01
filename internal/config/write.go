@@ -98,10 +98,11 @@ Kopfzeile angenommen, z.B. ["127.0.0.1", "::1"]. Über einen Unix-Socket
 dann nicht. NIE eintragen, wenn der Server auch direkt aus dem Internet
 erreichbar ist (dann könnte sich jeder eine Adresse aussuchen).
 proxy_client_ip_header: Kopfzeile, in die DIESER Proxy die echte Adresse
-des Besuchers schreibt: "CF-Connecting-IP" (Cloudflare Tunnel), "X-Real-IP"
-oder "X-Forwarded-For" (dort zählt der letzte Eintrag). PFLICHT bei einem
-Unix-Socket – ohne sie ist die Datei fehlerhaft; fehlt sie bei gesetztem
-trusted_proxies, gibt es einen Hinweis.`,
+des Besuchers schreibt: "CF-Connecting-IP" (Cloudflare Tunnel), "X-Real-IP",
+"True-Client-IP" oder "X-Forwarded-For" (dort zählt der letzte Eintrag).
+PFLICHT bei einem Unix-Socket – ohne sie oder mit einer anderen (meist
+vertippten) Kopfzeile ist die Datei fehlerhaft; bei gesetztem
+trusted_proxies gibt es dann einen Hinweis.`,
 		[]string{"trusted_proxies", "proxy_client_ip_header"}},
 	{`==== Box ==================================================================
 Nach so vielen Sekunden ohne Status-Push gilt die Box als offline.`,

@@ -198,6 +198,34 @@ func (c *Config) ClientIPHeader() (string, bool) {
 	return textproto.CanonicalMIMEHeaderKey(strings.ReplaceAll(name, "_", "-")), true
 }
 
+// knownClientIPHeaders: die Kopfzeilen, in die ein Proxy die Adresse des
+// Besuchers schreibt (cloudflared: CF-Connecting-IP; Nginx: X-Forwarded-For,
+// X-Real-IP; Cloudflare/Akamai: True-Client-IP). Eine andere ist fast immer
+// vertippt – sie fehlte dann in jeder Anfrage.
+var knownClientIPHeaders = []string{"CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP", "True-Client-IP"}
+
+// clientIPHeaderKnown: Ist proxy_client_ip_header brauchbar und eine der
+// bekannten Kopfzeilen?
+func (c *Config) clientIPHeaderKnown() bool {
+	name, ok := c.ClientIPHeader()
+	if !ok {
+		return false
+	}
+	for _, k := range knownClientIPHeaders {
+		if textproto.CanonicalMIMEHeaderKey(k) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// unknownClientIPHeader: der Teil des Hinweises bzw. Fehlers zu einer
+// brauchbaren, aber unbekannten Kopfzeile.
+func (c *Config) unknownClientIPHeader() string {
+	return fmt.Sprintf("proxy_client_ip_header „%s“ ist keine Kopfzeile, die ein Proxy setzt (bekannt: %s) – vertippt?",
+		TrimPHP(c.ProxyClientIPHeader), strings.Join(knownClientIPHeaders, ", "))
+}
+
 // Location liefert die Zeitzone der Konfiguration (für Zeitstempel in
 // Meldungen und die Probe-Sperre).
 func (c *Config) Location() *time.Location {
@@ -360,6 +388,8 @@ func (c *Config) Warnings() []string {
 			}
 			w = append(w, "trusted_proxies ist gesetzt, proxy_client_ip_header aber "+reason+
 				": alle Besucher über den Proxy zählen als ein Absender")
+		} else if !c.clientIPHeaderKnown() {
+			w = append(w, c.unknownClientIPHeader()+" Fehlt sie in den Anfragen, zählen alle Besucher über den Proxy als ein Absender")
 		}
 	}
 	if !path.IsAbs(c.StateDir) && !filepath.IsAbs(c.StateDir) {

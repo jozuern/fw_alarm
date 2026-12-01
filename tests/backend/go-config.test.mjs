@@ -129,7 +129,7 @@ describe('Kaputte Konfiguration (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur
     assert.ok(appliedAfter >= 1900, `nach ${Math.round(appliedAfter)} ms übernommen`);
   });
 
-  it('listen auf einem Unix-Socket ohne proxy_client_ip_header ist fehlerhaft, mit ist sie in Ordnung', async () => {
+  it('listen auf einem Unix-Socket ohne oder mit vertipptem proxy_client_ip_header ist fehlerhaft, mit ist sie in Ordnung', async () => {
     const probe = join(backend.root, 'unix-probe.toml');
     const unix = (overrides) => backend.configText(overrides).replace(/^listen = .*$/m, 'listen = "unix:/run/fw-alarm/http.sock"');
     try {
@@ -137,6 +137,13 @@ describe('Kaputte Konfiguration (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur
       let r = await backend.cli(['check-config', '--config', probe]);
       assert.equal(r.code, 1, r.stdout + r.stderr);
       assert.match(r.stdout + r.stderr, /listen auf einem Unix-Socket braucht proxy_client_ip_header/);
+
+      // Vertippt: Die Kopfzeile fehlte in jeder Anfrage - auch das teilte
+      // allen Besuchern eine Bremse.
+      writeFileSync(probe, unix({ proxy_client_ip_header: 'CF-Connecting-IPP' }));
+      r = await backend.cli(['check-config', '--config', probe]);
+      assert.equal(r.code, 1, r.stdout + r.stderr);
+      assert.match(r.stdout + r.stderr, /„CF-Connecting-IPP“ ist keine Kopfzeile, die ein Proxy setzt/);
 
       writeFileSync(probe, unix({ proxy_client_ip_header: 'CF-Connecting-IP' }));
       r = await backend.cli(['check-config', '--config', probe]);
