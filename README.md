@@ -479,8 +479,10 @@ Station (Anleitung: `nas_dashboard/SETUP.md`) oder – so betreibt es dieses
 Projekt seit 11/2026 – auf einem kleinen Linux-Server hinter einem Cloudflare
 Tunnel (`server/README.md`). Im zweiten Fall bleibt das NAS als Brücke für die
 alte Adresse (`nas_bridge/README.md`) und als Außen-Wächter
-(`cloud_watcher/README.md`). Der Server wird gerade als Go-Programm neu
-gebaut (`cmd/`, `internal/`). Bei jedem Push prüft GitHub
+(`cloud_watcher/README.md`). Seit dem 03.12.2026 läuft auf dem Server statt
+PHP ein einzelnes Go-Programm (`cmd/`, `internal/`, Betrieb:
+`server/README.md`, Teil „Go-Fassung“) – gleiche Adressen, gleiche Oberfläche;
+der PHP-Code bleibt bis zum Aufräumen als Vorlage im Repo. Bei jedem Push prüft GitHub
 (`.github/workflows/ci.yml`) die Go-Fassung – gofmt, `go mod tidy -diff`,
 `go vet`, staticcheck, govulncheck, `go test -race` und den Bau für
 `linux/arm64` und `windows/amd64` – und lässt die Node-Tests unter
@@ -726,8 +728,8 @@ separates Login mit Passwort-Hash und CSRF-Schutz.
 - ✅ NTP-Zeitstempel in Nachrichten + feste Heartbeat-Uhrzeit; Heartbeat wird
   bei Fehlversuch nach 5 min wiederholt statt erst am nächsten Tag.
 - ✅ Optionaler zweiter Eingangs-Pin (`RELAY_PIN2_ENABLED`).
-- ✅ Optionales Dashboard (PHP; läuft auf dem Server, alternativ auf einem
-  Synology-NAS) mit Status-Push, Command-Polling, separatem
+- ✅ Optionales Dashboard (auf dem Server als Go-Programm; die PHP-Fassung
+  lief alternativ auf einem Synology-NAS) mit Status-Push, Command-Polling, separatem
   Maschinen-Token, Dashboard-Login und höchstens-einmal-Auslieferung pro Command-ID;
   Befehle verfallen per TTL und sind abbrechbar.
 - ✅ Manueller `REAL ALARM` direkt vom Server an Bark – unabhängig vom ESP32, als

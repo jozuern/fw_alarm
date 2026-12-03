@@ -5,16 +5,19 @@ Synology-NAS, sondern auf einer kostenlosen Oracle-VM und ist unter
 **`https://alarm.tunero.dev/`** erreichbar. Dieser Ordner enthält alles, um
 die VM einzurichten, einen Stand einzuspielen und den Aufbau zu prüfen.
 
-Die PHP-Fassung wird durch EIN Go-Programm `fw-alarm` ersetzt. Bis zum
-Umschalten gilt alles bis „Sicherung und Rückweg“; das Umschalten selbst,
-den Rückweg und den Betrieb danach beschreibt der letzte Teil
-[„Go-Fassung“](#go-fassung) (Skripte unter `server/go/`).
+**Seit dem 03.12.2026 bedient EIN Go-Programm `fw-alarm` das Dashboard**
+(Betrieb, Einspielen, Sicherung: letzter Teil [„Go-Fassung“](#go-fassung),
+Skripte unter `server/go/`). Alles bis „Sicherung und Rückweg“ beschreibt die
+PHP-Fassung: Nginx und PHP-FPM sind abgeschaltet und maskiert, bleiben aber
+bis zum Aufräumen (Aufgabe 37 des Plans) installiert – nur für den Rückweg
+und als Nachschlagewerk; `server/deploy.sh` und `server/backup.sh`
+verweigern sich, solange `fw-alarm` läuft.
 
 ```
 Box (ESP32) ──► NAS-Brücke (bis zum Flashen) ──┐
 Kurzbefehl-Links (alte Adresse) ──► NAS-Brücke ─┤
 Browser, neue Links ────────────────────────────┴─► Cloudflare ══Tunnel══► VM
-                                                      nginx 127.0.0.1:8080 → PHP-FPM (fwalarm)
+                                                      fw-alarm 127.0.0.1:8080 (Benutzer fwalarm)
 NAS (DSM-Aufgabe fw-alarm-watch) ──► prüft den Server alle 5 min von außen
 ```
 
@@ -37,7 +40,8 @@ NAS (DSM-Aufgabe fw-alarm-watch) ──► prüft den Server alle 5 min von auß
 
 **Warum nur 1 GB:** Oracle stoppt Always-Free-VMs, die es für unbenutzt hält
 (über 7 Tage CPU, Netz **und** Speicher unter 20 %). Mit 2 GB lag die
-Speicherauslastung bei ca. 21 %, mit 1 GB bei ca. 40 %. Die
+Speicherauslastung bei ca. 21 %, mit 1 GB und PHP bei ca. 40 %, mit der
+Go-Fassung (03.12.2026, Nginx/PHP-FPM aus) bei ca. 37 %. Die
 Auslagerungsdatei fängt Spitzen ab. Nicht auf „Pay As You Go“ umstellen –
 das Konto bleibt kostenlos, solange es ein Free-Tier-Konto ist. Fällt die VM
 trotzdem aus, meldet das der Außen-Wächter auf dem NAS; in der Konsole

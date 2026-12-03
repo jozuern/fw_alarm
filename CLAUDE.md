@@ -15,12 +15,18 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
 
 ## Wo was läuft (seit dem Umzug 11/2026)
 
-- **Dashboard** (`nas_dashboard/`, PHP, samt Daten): auf der Oracle-VM
-  (Always Free, Frankfurt, 1 OCPU / 1 GB + Auslagerungsdatei), erreichbar nur
-  über den Cloudflare Tunnel als `https://alarm.tunero.dev/`. Nginx hört nur
-  auf `127.0.0.1:8080`, PHP-FPM-Pool `fw-alarm` als Benutzer `fwalarm`,
-  Webroot `/srv/fw-alarm/app`, Daten `/srv/fw-alarm/data`, `config.php` nur
-  auf der VM. Einrichtung, Deploy, Prüfungen, Betrieb: `server/README.md`.
+- **Dashboard**: auf der Oracle-VM (Always Free, Frankfurt, 1 OCPU / 1 GB +
+  Auslagerungsdatei), erreichbar nur über den Cloudflare Tunnel als
+  `https://alarm.tunero.dev/`. **Seit dem 03.12.2026 die Go-Fassung**: der
+  Dienst `fw-alarm.service` (`fw-alarm serve`, Benutzer `fwalarm`) hört auf
+  `127.0.0.1:8080`, Zustand `/var/lib/fw-alarm`, Konfiguration
+  `/etc/fw-alarm/config.toml` (nur auf der VM); den Wächter erledigt das
+  Programm selbst. Die PHP-Fassung (`nas_dashboard/` als Webroot
+  `/srv/fw-alarm/app`, Daten `/srv/fw-alarm/data`, `config.php`, Nginx,
+  PHP-FPM, `fw-alarm-cron.timer`) ist abgeschaltet, Nginx und PHP-FPM
+  maskiert; sie bleibt bis zum Aufräumen (Aufgabe 37) für den Rückweg
+  installiert. Einrichtung, Deploy, Prüfungen, Betrieb: `server/README.md`,
+  Teil „Go-Fassung“.
 - **NAS (zu Hause)**: hält keine Daten des Dashboards mehr. Es ist (a) die
   **Brücke** (`nas_bridge/`): reicht die Aufrufe der Box (bis sie neu
   geflasht ist) und alte Kurzbefehl-Links serverseitig an die VM weiter, und
@@ -33,54 +39,54 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
   des Dashboards meint, ist heute der Server gemeint. **Sichtbare** Texte
   sagen „Server“; „NAS“ steht dort nur noch für den Außen-Wächter
   (`tests/dashboard/wording.test.mjs` prüft das).
-- **Deploy**: `git push origin main`, dann `bash server/deploy.sh HEAD`
-  (sichert zuerst, prüft danach jede Datei auf dem Server gegen Git) und
-  `bash server/check.sh public https://alarm.tunero.dev`. Die Brücke wird per
-  SMB auf das NAS kopiert (`nas_bridge/README.md`). Nach dem Umschalten auf
-  die Go-Fassung gelten `server/go/{deploy,backup,check}.sh` (Programm statt
-  Webroot, altes Programm als `fw-alarm.prev`, Rückweg bei ungesundem
-  `fw-alarm health`; vorher nur `deploy.sh --install-only`); die alten
-  `server/deploy.sh`/`backup.sh` verweigern sich, sobald `fw-alarm.service`
-  eingeschaltet ist oder läuft. Umschalten und Rückweg (`server/go/cutover.sh`,
-  `rollback.sh`) samt Betrieb danach: `server/README.md`, Teil „Go-Fassung“.
+- **Deploy**: `git push origin main`, dann `bash server/go/deploy.sh HEAD`
+  (sichert zuerst mit `server/go/backup.sh`, spielt das Programm ein, altes
+  Programm als `fw-alarm.prev`, Rückweg bei ungesundem `fw-alarm health`) und
+  `bash server/go/check.sh public https://alarm.tunero.dev`. Die Oberfläche
+  steckt im Programm (`nas_dashboard/webassets.go`). Die Brücke wird per
+  SMB auf das NAS kopiert (`nas_bridge/README.md`). Die alten
+  `server/deploy.sh`/`backup.sh` (PHP) verweigern sich, solange
+  `fw-alarm.service` eingeschaltet ist oder läuft. Umschalten und Rückweg
+  (`server/go/cutover.sh`, `rollback.sh`, nur am Abend des Umschaltens):
+  `server/README.md`, Teil „Go-Fassung“.
 - **Sicherung**: Empfängerliste (Bark-Keys, Kurzbefehl-Tokens), Verlauf und
-  `config.php` gibt es nur auf der VM. `server/backup.sh` holt sie als ein
-  Archiv auf den PC (`~/fw-alarm-backups`, die letzten 30); `deploy.sh` ruft
-  es VOR jeder Änderung auf dem Server auf und spielt auch dann ein, wenn die
-  Sicherung scheitert (Warnung, Rückgabe 3). Die Archive enthalten
-  Geheimnisse: nie im Repo (das Skript bricht dann ab), in keinem
-  Cloud-Ordner. Ein Archiv gilt erst nach der Prüfung als Sicherung (lesbar,
-  Empfängerliste und `config.php` enthalten) – eine gescheiterte löscht keine
-  älteren. Zurückspielen: `server/README.md`. Go-Fassung (nach dem
-  Umschalten): `server/go/backup.sh` ruft vorher `fw-alarm flush` und
-  `check-state` und holt `/var/lib/fw-alarm` samt `config.toml`
-  (`fw-alarm-go-<Zeit>.tgz`, eigene 30; geprüft: `state.json` und
-  `config.toml` enthalten, mit gebautem `bin/fw-alarm` auch `check-state`).
+  Konfiguration gibt es nur auf der VM. `server/go/backup.sh` ruft vorher
+  `fw-alarm flush` und `check-state` und holt `/var/lib/fw-alarm` samt
+  `config.toml` als ein Archiv auf den PC (`~/fw-alarm-backups`,
+  `fw-alarm-go-<Zeit>.tgz`, die letzten 30); `deploy.sh` ruft es VOR jeder
+  Änderung auf dem Server auf und spielt auch dann ein, wenn die Sicherung
+  scheitert (Warnung, Rückgabe 3). Die Archive enthalten Geheimnisse: nie im
+  Repo (das Skript bricht dann ab), in keinem Cloud-Ordner. Ein Archiv gilt
+  erst nach der Prüfung als Sicherung (lesbar, `state.json` und
+  `config.toml` enthalten, mit gebautem `bin/fw-alarm` auch `check-state`) –
+  eine gescheiterte löscht keine älteren. Zurückspielen: `server/README.md`.
+  Die PHP-Sicherungen (`fw-alarm-<Zeit>.tgz` von `server/backup.sh`, zuletzt
+  die vom Umschalten am 03.12.2026) bleiben daneben liegen.
   Tests: `node --test "tests/server/*.test.mjs"` (ssh als Attrappe).
 - **Das Repo ist öffentlich**: keine echten Adressen (NAS, VM) in
   versionierten Dateien, nur Platzhalter (`dein-name.synology.me`, `<NAS>`,
   `<IP der VM>`); die VM-Adresse für `deploy.sh` steht in der nicht
   versionierten `server/deploy.local`.
 
-## Go-Fassung (gebaut, noch nicht in Betrieb)
+## Go-Fassung (in Betrieb seit dem 03.12.2026)
 
-Der Server des Dashboards ist als EIN Go-Programm `fw-alarm` neu gebaut –
-innen neu, außen gleich. Aufgaben 1–32 des Plans sind fertig, durchgesehen
+Der Server des Dashboards ist EIN Go-Programm `fw-alarm` – innen neu, außen
+gleich wie die PHP-Fassung. Aufgaben 1–32 des Plans sind fertig, durchgesehen
 und grün (GitHub, alle Test-Suiten gegen PHP und Go, die sieben
 Chrome-Szenarien auf beiden, Gleichlauf auf der Fixture und auf einer Kopie
 der echten Daten mit ersetzten Bark-Keys). Entwurf (bindend; §18 nennt, was
 der Bau anders entschied):
 `docs/superpowers/specs/2026-11-17-go-server-neubau-design.md`, Plan samt
 Tabelle „Rule → test“: `docs/superpowers/plans/2026-11-17-go-server-neubau.md`.
-**Auf dem Server läuft bis zum Umschalten weiter die PHP-Fassung**
-(`nas_dashboard/`, alles oben und unten Beschriebene; auf der VM ist für Go
-noch nichts eingerichtet); nichts an der Go-Fassung darf ihr Verhalten
-ändern. **Offen ist Phase C – jeder Schritt braucht den Nutzer:**
-Sicherheits-Durchsicht in seiner eigenen Sitzung (Aufgabe 33), Probe auf der
-VM nach seinem „go“ (34), Umschalten an einem gemeinsamen Termin (35), drei
-ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
-`phpimport`, Gleichlauf und PHP-Tests gehen, `server/go/` → `server/`,
-`nas_dashboard/` → `web/`, Umzug auf den Unix-Socket).
+Phase C: Sicherheits-Durchsicht (33) samt zwei Runden Nachbesserung, Probe
+auf der VM (34) und Umschalten (35, am 03.12.2026 um 20:01, Halt der Brücke
+20 s) sind erledigt; **offen sind drei ruhige Tage (36, tägliche Prüfung)
+und das Aufräumen (37: PHP, Nginx, `phpimport`, Gleichlauf und PHP-Tests
+gehen, `server/go/` → `server/`, `nas_dashboard/` → `web/`, Umzug auf den
+Unix-Socket)**. Bis dahin bleibt der PHP-Code im Repo die Vorlage, deren
+Regeln die Go-Fassung nachbildet (die Beschreibungen unten nennen oft die
+PHP-Funktion); eine geänderte Server-Regel gehört bis zum Aufräumen in
+beide Fassungen samt Test in `tests/backend/`.
 - Aufbau: Modul `fwalarm` (`go.mod`, Go-Version festgeschrieben);
   `cmd/fw-alarm/` verteilt nur auf die Unterbefehle (einzige Stelle mit
   `os.Exit`), alles andere liegt in `internal/`: `clock`, `bg` (Arbeit
@@ -458,7 +464,7 @@ Bark-Texte des Außen-Wächters ASCII; Meldungen gelten nur bei angenommener
 Zustellung als erledigt. Die Oracle-VM (heute der Server des Dashboards)
 bleibt bewusst im Always-Free-Kontingent (kein Pay-as-you-go). Oracle stoppt
 VMs, deren CPU-, Netz- UND Speicherauslastung 7 Tage unter 20 % bleibt –
-deshalb hat sie nur 1 GB Speicher (ca. 40 % belegt; mit 2 GB waren es 21 %);
+deshalb hat sie nur 1 GB Speicher (mit PHP ca. 40 % belegt, mit der Go-Fassung ca. 37 %; mit 2 GB waren es 21 %);
 einen Ausfall meldet der Außen-Wächter. Skript, Units und Vorlage unter
 `cloud_watcher/` sowie alles unter `server/` und `nas_bridge/` sind LF
 (`.gitattributes`). Tests des Skripts:
