@@ -91,8 +91,11 @@ func (b *byteBudget) inUse() int64 {
 func readBody(w http.ResponseWriter, r *http.Request) (body []byte, done func(), busy bool, err error) {
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(bodyReadTimeout)) // nicht jede Verbindung kann das (Tests)
+	// Das Budget einmal festhalten: Freigegeben wird genau dort, wo genommen
+	// wurde – auch wenn done erst später läuft (ein Test tauscht bodies aus).
+	budget := bodies
 	var taken int64
-	release := func() { bodies.release(taken) }
+	release := func() { budget.release(taken) }
 	src := io.LimitReader(r.Body, maxBody+1)
 	// free: so viel Platz gibt es ohne Zählung – 8 kB und das eine Byte, an
 	// dem sich zeigt, dass der Rumpf dort endet.
@@ -106,7 +109,7 @@ func readBody(w http.ResponseWriter, r *http.Request) (body []byte, done func(),
 			size := min(2*cap(b), free)
 			if cap(b) >= free {
 				chunk := min(bodyChunk, maxBody+1-cap(b))
-				if !bodies.take(int64(chunk)) {
+				if !budget.take(int64(chunk)) {
 					release()
 					// Den Rest nicht mehr abwarten: Sonst läse net/http beim
 					// Schließen noch bis zu 256 kB davon – bis zur Frist der

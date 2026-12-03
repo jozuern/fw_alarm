@@ -50,13 +50,37 @@ func TestBodyBudgetUnderFlood(t *testing.T) {
 	bodies, bodyReadTimeout = newByteBudget(budget), 3*time.Second
 	t.Cleanup(func() { bodies, bodyReadTimeout = oldBodies, oldRead })
 
+	// srv.Close wartet nicht auf laufende Handler: Vor dem Zurücktauschen von
+	// bodies müssen alle fertig sein (sonst ein Wettlauf, den -race meldet).
+	var (
+		mu      sync.Mutex
+		closing bool
+		running sync.WaitGroup
+	)
 	rt := NewRouter(testCore(nil))
 	rt.Handle("/api/status.php", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if closing {
+			mu.Unlock()
+			Text(w, 503, "Test endet")
+			return
+		}
+		running.Add(1)
+		mu.Unlock()
+		defer running.Done()
 		if f, ok := ParseForm(w, r); ok {
 			Text(w, 200, fmt.Sprintf("angenommen %s %d", f.Get("device_id"), len(f.Get("a"))))
 		}
 	})
 	addr := serveTCP(t, rt)
+	// Läuft nach dem Schließen der Verbindungen (später angemeldet, früher
+	// ausgeführt) und vor dem Zurücktauschen.
+	t.Cleanup(func() {
+		mu.Lock()
+		closing = true
+		mu.Unlock()
+		running.Wait()
+	})
 	dial := func(data string) net.Conn {
 		t.Helper()
 		conn, err := net.Dial("tcp", addr)
