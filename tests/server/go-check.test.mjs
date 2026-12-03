@@ -184,9 +184,9 @@ function publicLogin(setCookie) {
     '  shift',
     'done',
     'if [ $login = 1 ]; then',
-    '  printf \'HTTP/1.1 302 Found\r\nLocation: index.php\r\nSet-Cookie: %s\r\n\r\n\' "$FAKE_COOKIE" > "$hdr"; : > "$out"; printf 302; exit 0',
+    '  printf \'HTTP/1.1 302 Found\\r\\nLocation: index.php\\r\\nSet-Cookie: %s\\r\\n\\r\\n\' "$FAKE_COOKIE" > "$hdr"; : > "$out"; printf 302; exit 0',
     'fi',
-    'case "$url" in *action=status) if [ $jar = 1 ]; then printf \'HTTP/1.1 200 OK\r\n\r\n\' > "$hdr"; printf \'{"ok":true}\' > "$out"; printf 200; exit 0; fi ;; esac',
+    'case "$url" in *action=status) if [ $jar = 1 ]; then printf \'HTTP/1.1 200 OK\\r\\n\\r\\n\' > "$hdr"; printf \'{"ok":true}\' > "$out"; printf 200; exit 0; fi ;; esac',
     'exit 7',
     '',
   ].join('\n'));
