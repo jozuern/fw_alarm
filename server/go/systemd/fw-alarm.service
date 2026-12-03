@@ -46,6 +46,13 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
+# Fremde Prozesse unsichtbar, von /proc nur die eigenen Einträge: Go liest
+# nur /proc/self (cgroup, mountinfo, auxv) und /proc/sys/net/core/somaxconn
+# (fehlt es, nimmt Go einen festen Wert). Eigener IPC-Namensraum.
+ProtectProc=invisible
+ProcSubset=pid
+PrivateIPC=yes
+RemoveIPC=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=yes
 RestrictRealtime=yes

@@ -39,7 +39,11 @@ test('die Unit hat genau die Werte aus dem Plan (Aufgabe 30)', () => {
     'ConfigurationDirectoryMode=0750', 'MemoryMax=256M', 'UMask=0077', 'NoNewPrivileges=yes',
     'ProtectSystem=strict', 'ProtectHome=yes', 'PrivateTmp=yes', 'PrivateDevices=yes', 'ProtectKernelTunables=yes',
     'ProtectKernelModules=yes', 'ProtectKernelLogs=yes', 'ProtectControlGroups=yes', 'ProtectClock=yes',
-    'ProtectHostname=yes', 'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX', 'RestrictNamespaces=yes',
+    'ProtectHostname=yes',
+    // Prüfung B-07: fremde Prozesse unsichtbar, von /proc nur die eigenen
+    // Einträge (Go liest nur /proc/self), eigener IPC-Namensraum.
+    'ProtectProc=invisible', 'ProcSubset=pid', 'PrivateIPC=yes', 'RemoveIPC=yes',
+    'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX', 'RestrictNamespaces=yes',
     'RestrictRealtime=yes', 'RestrictSUIDSGID=yes', 'LockPersonality=yes', 'MemoryDenyWriteExecute=yes',
     'SystemCallArchitectures=native', 'SystemCallFilter=@system-service', 'SystemCallErrorNumber=EPERM',
     'CapabilityBoundingSet=', 'AmbientCapabilities=', '', '[Install]', 'WantedBy=multi-user.target', '',
