@@ -17,6 +17,8 @@ import (
 	_ "time/tzdata" // Zeitzonen unabhängig vom Rechner, auf dem der Test läuft
 
 	"github.com/BurntSushi/toml"
+
+	"fwalarm/internal/clock"
 )
 
 // Zugänge wie im Prüfstand (tests/backend/harness.mjs).
@@ -1040,5 +1042,49 @@ func TestClientIPHeaderMustBeKnown(t *testing.T) {
 	// Ohne vertraute Proxys über TCP wird die Kopfzeile nie gelesen.
 	if w := mustParse(t, tomlFile(map[string]string{"proxy_client_ip_header": misspelt})).Warnings(); len(w) != 0 {
 		t.Errorf("ohne Proxys: Hinweise %q", w)
+	}
+}
+
+// Die Probe-Sperre gilt nie länger als 3 h nach dem Laden – gemessen an der
+// vergangenen Zeit, nicht an der Wanduhr (Prüfung C-2): Springt die Uhr
+// nach dem Laden zurück, hielte send_guard_until sie sonst um den Sprung
+// länger. Geht die Zeit seit dem Laden rückwärts (nur ohne monotone
+// Ablesung möglich – die Uhr sprang zurück, wie lange die Sperre schon gilt,
+// ist unbekannt), endet sie ebenfalls.
+func TestSendGuardEndsThreeHoursAfterLoad(t *testing.T) {
+	clk := clock.NewFake(loadMoment(t)) // 20.11.2026 10:00
+	set := map[string]string{"send_guard_keys": `["adminkey0001"]`, "send_guard_until": `"2026-11-20 12:00"`}
+	c, err := ParseAt(tomlFile(set), clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, active := c.SendGuard(clk.Now()); !active {
+		t.Fatal("Sperre gleich nach dem Laden nicht aktiv")
+	}
+	// Die Uhr springt einen Tag zurück; danach vergehen 3 h 1 min. Nach
+	// der Wanduhr wäre es erst 9:01 am Vortag – die Sperre (bis 12:00) gälte
+	// noch über einen Tag.
+	clk.Set(loadMoment(t).Add(-24*time.Hour + 3*time.Hour + time.Minute))
+	keys, until, active := c.SendGuard(clk.Now())
+	if active || len(keys) != 0 {
+		t.Errorf("nach dem Rücksprung der Uhr aktiv: %q", keys)
+	}
+	if want := time.Date(2026, 11, 20, 12, 0, 0, 0, berlin(t)); !until.Equal(want) {
+		t.Errorf("bis %v, erwartet %v (das Ende bleibt lesbar)", until, want)
+	}
+
+	// Mit monotonen Ablesungen (wie im Betrieb: time.Now) misst sie die
+	// vergangene Zeit ebenso.
+	loaded := time.Now()
+	in3h := loaded.Add(3 * time.Hour).In(berlin(t)).Format("2006-01-02 15:04")
+	set["send_guard_until"] = `"` + in3h + `"`
+	if c, err = ParseAt(tomlFile(set), loaded); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, active := c.SendGuard(loaded.Add(2 * time.Hour)); !active {
+		t.Error("2 h nach dem Laden nicht aktiv")
+	}
+	if _, _, active := c.SendGuard(loaded.Add(3*time.Hour + time.Second)); active {
+		t.Error("3 h und 1 s nach dem Laden noch aktiv")
 	}
 }

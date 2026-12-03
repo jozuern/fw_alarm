@@ -317,7 +317,13 @@ func (c *Config) CheckInterval() time.Duration {
 
 // SendGuard sagt, ob die Probe-Sperre zum Zeitpunkt now gilt, und für welche
 // Keys. Sie gilt, solange send_guard_keys nicht leer ist und send_guard_until
-// nach now liegt – sie endet also von selbst.
+// nach now liegt – sie endet also von selbst –, aber nie länger als 3 h nach
+// dem Laden dieser Fassung (Prüfung C-2): gemessen als vergangene Zeit
+// (now.Sub(loadedAt) – mit time.Now-Werten wie im Betrieb monoton, ein
+// Sprung der Wanduhr zählt nicht). Geht diese Zeit rückwärts (nur ohne
+// monotone Ablesung möglich: die Uhr sprang zurück, wie lange die Sperre
+// schon gilt, ist unbekannt), endet sie ebenfalls – im Zweifel geht ein
+// Alarm an alle. until ist auch dann das Ende aus der Datei.
 func (c *Config) SendGuard(now time.Time) (keys []string, until time.Time, active bool) {
 	if len(c.SendGuardKeys) == 0 || c.SendGuardUntil == "" {
 		return nil, time.Time{}, false
@@ -329,6 +335,11 @@ func (c *Config) SendGuard(now time.Time) (keys []string, until time.Time, activ
 	}
 	if !until.After(now) {
 		return nil, until, false
+	}
+	if !c.loadedAt.IsZero() {
+		if elapsed := now.Sub(c.loadedAt); elapsed < 0 || elapsed > maxGuardAhead {
+			return nil, until, false
+		}
 	}
 	return append([]string(nil), c.SendGuardKeys...), until, true
 }
