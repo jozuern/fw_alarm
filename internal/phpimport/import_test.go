@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1109,4 +1110,113 @@ func FuzzLenientList(f *testing.F) {
 			t.Fatalf("angenommene Liste ungültig: %v", err)
 		}
 	})
+}
+
+// Aus dem alten Ordner liest die Übernahme nur gewöhnliche Dateien bis zu
+// einer Größe (Prüfung B-11): Ein Verweis, eine Pipe, ein Gerät oder ein
+// Ordner an der Stelle einer Datei, oder eine zu große Datei, bricht ab,
+// bevor irgendetwas geschrieben ist – eine Pipe hielte sie sonst an, ein
+// Verweis auf /dev/zero füllte den Speicher. Ebenso config.json.
+func TestImportReadsOnlyRegularFiles(t *testing.T) {
+	t.Run("Ordner statt Datei", func(t *testing.T) {
+		b := newBench(t)
+		b.remove("watcher_seen.json")
+		if err := os.Mkdir(filepath.Join(b.data, "watcher_seen.json.php"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		out, err := b.run()
+		if err == nil || !strings.Contains(err.Error(), "watcher_seen.json.php") || !strings.Contains(err.Error(), "keine gewöhnliche Datei") {
+			t.Fatalf("erwartet Abbruch, bekam %v\n%s", err, out)
+		}
+		b.nothingWritten()
+	})
+	t.Run("Verweis", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Verweise brauchen unter Windows Sonderrechte")
+		}
+		b := newBench(t)
+		target := filepath.Join(b.src, "anderswo.php")
+		copyFile(t, filepath.Join(b.data, "command_state.json.php"), target)
+		b.remove("command_state.json")
+		if err := os.Symlink(target, filepath.Join(b.data, "command_state.json.php")); err != nil {
+			t.Fatal(err)
+		}
+		out, err := b.run()
+		if err == nil || !strings.Contains(err.Error(), "command_state.json.php") || !strings.Contains(err.Error(), "keine gewöhnliche Datei") {
+			t.Fatalf("erwartet Abbruch, bekam %v\n%s", err, out)
+		}
+		b.nothingWritten()
+	})
+	t.Run("zu groß", func(t *testing.T) {
+		oldJSON, oldHist := maxJSONBytes, maxHistoryBytes
+		t.Cleanup(func() { maxJSONBytes, maxHistoryBytes = oldJSON, oldHist })
+		for _, tc := range []struct{ name, file string }{
+			{"JSON", "watchdog_state.json.php"},
+			{"Verlauf", "commands.log.php"},
+		} {
+			b := newBench(t)
+			fi, err := os.Stat(filepath.Join(b.data, tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			maxJSONBytes, maxHistoryBytes = oldJSON, oldHist
+			if tc.name == "JSON" {
+				maxJSONBytes = fi.Size() - 1
+			} else {
+				maxHistoryBytes = fi.Size() - 1
+			}
+			out, err := b.run()
+			if err == nil || !strings.Contains(err.Error(), tc.file) || !strings.Contains(err.Error(), "zu groß") {
+				t.Fatalf("%s: erwartet Abbruch, bekam %v\n%s", tc.name, err, out)
+			}
+			b.nothingWritten()
+		}
+		// Genau an der Grenze: angenommen.
+		maxJSONBytes, maxHistoryBytes = oldJSON, oldHist
+		b := newBench(t)
+		fi, err := os.Stat(filepath.Join(b.data, "watchdog_state.json.php"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		maxJSONBytes = max(fi.Size(), maxConfigJSONSize(t, b))
+		b.mustRun()
+	})
+	t.Run("config.json kein gewöhnliche Datei", func(t *testing.T) {
+		b := newBench(t)
+		dir := filepath.Join(b.src, "ordner.json")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		out, err := b.run(func(o *Options) { o.ConfigJSON = dir })
+		if err == nil || !strings.Contains(err.Error(), "keine gewöhnliche Datei") {
+			t.Fatalf("erwartet Abbruch, bekam %v\n%s", err, out)
+		}
+		b.nothingWritten()
+	})
+}
+
+// maxConfigJSONSize: die größte Datei unter den JSON-Dateien des alten
+// Ordners und config.json (damit die Grenze im Test genau an ihr liegt).
+func maxConfigJSONSize(t *testing.T, b *bench) int64 {
+	t.Helper()
+	var m int64
+	entries, err := os.ReadDir(b.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "commands.log") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m = max(m, fi.Size())
+	}
+	fi, err := os.Stat(b.cfgJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return max(m, fi.Size())
 }

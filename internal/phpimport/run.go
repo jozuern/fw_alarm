@@ -88,6 +88,9 @@ func collect(o Options) (*imported, error) {
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("alter Datenordner %s nicht lesbar", dir)
 	}
+	if err := checkOldFiles(dir); err != nil {
+		return nil, err
+	}
 	rr, err := readRecipients(dir, d)
 	if err != nil {
 		return nil, err

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -61,7 +60,7 @@ func defaultConfig(now time.Time) (*config.Config, error) {
 // Liste statt eines Texts …), bricht ab – genannt wird nur der Schlüssel.
 func readConfigJSON(path string, dropKeys []string, now time.Time) (phpConfig, []string, error) {
 	var pc phpConfig
-	raw, err := os.ReadFile(path)
+	raw, err := readLimited(path, maxConfigJSONBytes)
 	if err != nil {
 		return pc, nil, fmt.Errorf("config.json nicht lesbar: %w", err)
 	}

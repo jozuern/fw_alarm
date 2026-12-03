@@ -11,7 +11,8 @@
 // Weglassen geht nur ausdrücklich (--drop-recipient). Was sie anpasst, steht
 // in der Zusammenfassung – nie ein Key, ein Token oder ein Hash.
 //
-// In den alten Ordner schreibt sie nie: Er wird nur mit os.ReadFile gelesen.
+// In den alten Ordner schreibt sie nie: Er wird nur gelesen – nur
+// gewöhnliche Dateien bis zu einer Größe (limits.go).
 //
 // Das Paket wird nach dem Umschalten gelöscht (Aufgabe 37).
 package phpimport
@@ -23,7 +24,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 
@@ -50,7 +50,7 @@ type phpDoc struct {
 // kein gültiges JSON oder weder Objekt noch Liste (PHP: is_array), "corrupt".
 // Die Guard-Zeile ("<?php … ?>") am Anfang wird übersprungen. Nur gelesen.
 func readPHP(dir, name string) phpDoc {
-	raw, err := os.ReadFile(filepath.Join(dir, name+".php"))
+	raw, err := readLimited(filepath.Join(dir, name+".php"), maxJSONBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return phpDoc{status: fileMissing}
 	}

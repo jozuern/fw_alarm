@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -356,7 +355,7 @@ type historyFile struct {
 // jede andere Zeile wird übersprungen und gezählt.
 func readHistory(dir, name string) (historyFile, bool, error) {
 	var h historyFile
-	raw, err := os.ReadFile(filepath.Join(dir, name+".php"))
+	raw, err := readLimited(filepath.Join(dir, name+".php"), maxHistoryBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return h, false, nil
 	}
