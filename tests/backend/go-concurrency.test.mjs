@@ -153,10 +153,11 @@ describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'n
   });
 
   // Speicher für Rümpfe (Prüfung C-1): Jeder Rumpf wird vor jeder Prüfung
-  // gelesen. 300 Verbindungen kündigen 64 kB an, senden ein Byte weniger und
-  // schweigen - wer keinen Platz bekommt, erhält sofort 503; die kleinen
-  // Anfragen von Box und Dashboard kommen trotzdem durch.
-  it('300 festgehaltene 64-kB-Rümpfe: Status, Poll und Liste der Box und "Alarm an alle" kommen durch', async () => {
+  // gelesen. 400 Verbindungen kündigen 64 kB an, senden ein Byte weniger und
+  // schweigen - über die ersten 8 kB hinaus ist Platz für etwa 290; wer
+  // keinen bekommt, erhält sofort 503. Die kleinen Anfragen von Box und
+  // Dashboard kommen trotzdem durch.
+  it('400 festgehaltene 64-kB-Rümpfe: Status, Poll und Liste der Box und "Alarm an alle" kommen durch', async () => {
     await admin.addKey('Anna', ANNA_KEY);
     const url = new URL(backend.base);
     const head = 'POST /api/status.php HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\n'
@@ -165,7 +166,7 @@ describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'n
     const socks = [];
     const firstLines = [];
     try {
-      for (let i = 0; i < 300; i++) {
+      for (let i = 0; i < 400; i++) {
         const sock = net.connect(Number(url.port), url.hostname);
         sock.on('error', () => {});
         sock.once('data', (d) => firstLines.push(String(d).split('\r\n')[0]));
@@ -187,6 +188,57 @@ describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'n
       const res = await alarm();
       assert.equal(res.ok, true, JSON.stringify(res));
       assert.equal(res.message, '1/1 Empfänger erreicht.');
+    } finally {
+      for (const sock of socks) sock.destroy();
+    }
+  });
+
+  // Nachprüfung zu C-1: Angekündigte Längen belegen nichts, und die ersten
+  // 8 kB eines Rumpfs liest der Server ohne den Speicher für Rümpfe. Ist der
+  // voll (400 festgehaltene 64-kB-Rümpfe) und warten dazu 1000 Verbindungen
+  // mit angekündigten 8 kB, 200 mit 64 kB, 100 chunked und 300 mit ein paar
+  // Bytes (füllten früher die Krümel), ohne ein Byte zu senden, kommen Box
+  // und "Alarm an alle" trotzdem sofort durch.
+  it('voller Speicher für Rümpfe plus 1600 angekündigte Rümpfe ohne Daten: Box und "Alarm an alle" kommen sofort durch', async () => {
+    await admin.addKey('Anna', ANNA_KEY);
+    const url = new URL(backend.base);
+    const head = (extra) => 'POST /api/status.php HTTP/1.1\r\nHost: x\r\n'
+      + `Content-Type: application/x-www-form-urlencoded\r\n${extra}\r\n`;
+    const socks = [];
+    const firstLines = [];
+    const open = (data) => {
+      const sock = net.connect(Number(url.port), url.hostname);
+      sock.on('error', () => {});
+      sock.once('data', (d) => firstLines.push(String(d).split('\r\n')[0]));
+      sock.write(data);
+      socks.push(sock);
+    };
+    try {
+      for (let i = 0; i < 400; i++) open(head('Content-Length: 65536\r\n') + 'a='.padEnd(65535, 'x'));
+      await waitFor(() => firstLines.filter((l) => l.startsWith('HTTP/1.1 503')).length >= 100,
+        '503 für die, die keinen Platz bekommen', 10000);
+      for (let i = 0; i < 1000; i++) open(head('Content-Length: 8192\r\n'));
+      for (let i = 0; i < 200; i++) open(head('Content-Length: 65536\r\n'));
+      for (let i = 0; i < 100; i++) open(head('Transfer-Encoding: chunked\r\n'));
+      await sleep(500);
+      for (let i = 0; i < 200; i++) open(head('Content-Length: 60\r\n'));
+      for (let i = 0; i < 100; i++) open(head('Content-Length: 1\r\n'));
+      await sleep(1500);
+      for (const [name, call, want] of [
+        ['Status-Push', () => b.status(), (r) => r.text === 'OK\n'],
+        ['Status-Push (alte Firmware)', () => b.oldStatus(), (r) => r.text === 'OK\n'],
+        ['Poll', () => b.poll(), (r) => r.status === 200 && r.text.startsWith('ok=1')],
+        ['Liste', () => b.keys(), (r) => r.status === 200 && r.text.startsWith('ok=1')],
+      ]) {
+        const { ms, value } = await timed(call);
+        assert.ok(want(value), `${name}: ${value.status} ${value.text.slice(0, 80)}`);
+        assert.ok(ms < QUICK_MS, `${name} brauchte ${Math.round(ms)} ms`);
+      }
+      const { ms, value: res } = await timed(alarm);
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.equal(res.message, '1/1 Empfänger erreicht.');
+      assert.ok(ms < QUICK_MS, `"Alarm an alle" brauchte ${Math.round(ms)} ms`);
+      assert.equal(backend.bark.to(ANNA_KEY).length, 1, 'Alarm bei der Bark-Attrappe');
     } finally {
       for (const sock of socks) sock.destroy();
     }

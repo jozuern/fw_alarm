@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net"
@@ -12,79 +11,76 @@ import (
 	"time"
 )
 
-// Speicher für Rümpfe (Prüfung C-1): große Belegungen nie im Rückhalt,
-// kleine auch dort; Warten endet mit einer Freigabe, der Frist oder dem
-// Kontext.
+// Speicher für Rümpfe (Prüfung C-1): belegt wird nur, was frei ist – ohne
+// Warten; Freigaben machen wieder Platz.
 func TestByteBudget(t *testing.T) {
-	b := newByteBudget(100, 40)
-	ctx := context.Background()
-	if !b.acquire(ctx, 60, false, 0) {
-		t.Fatal("großer Rumpf außerhalb des Rückhalts abgelehnt")
+	b := newByteBudget(100)
+	if !b.take(60) || !b.take(40) {
+		t.Fatal("Belegung innerhalb der Obergrenze abgelehnt")
 	}
-	if b.acquire(ctx, 1, false, 0) {
-		t.Error("großer Rumpf nimmt den Rückhalt")
-	}
-	if !b.acquire(ctx, 40, true, 0) {
-		t.Error("kleiner Rumpf bekommt den Rückhalt nicht")
-	}
-	if b.acquire(ctx, 1, true, 0) {
+	if b.take(1) {
 		t.Error("über die Obergrenze belegt")
 	}
-	start := time.Now()
-	if b.acquire(ctx, 1, true, 50*time.Millisecond) || time.Since(start) < 40*time.Millisecond {
-		t.Error("Warten ohne Freigabe: belegt oder nicht gewartet")
-	}
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	if b.acquire(cancelled, 1, true, time.Minute) {
-		t.Error("beendeter Kontext: belegt")
-	}
-	got := make(chan bool, 1)
-	go func() { got <- b.acquire(ctx, 30, true, 5*time.Second) }()
-	time.Sleep(20 * time.Millisecond)
 	b.release(40)
-	if !<-got {
-		t.Error("Wartender bekommt nach der Freigabe nichts")
+	if b.take(41) {
+		t.Error("mehr belegt als frei")
 	}
-	if n := b.inUse(); n != 90 {
-		t.Errorf("belegt %d, erwartet 90", n)
+	if !b.take(40) {
+		t.Error("nach der Freigabe kein Platz")
+	}
+	if n := b.inUse(); n != 100 {
+		t.Errorf("belegt %d, erwartet 100", n)
 	}
 }
 
-// Halten viele Verbindungen fast volle 64-kB-Rümpfe fest, bleibt der
-// Speicher begrenzt: Wer keinen Platz bekommt, erhält sofort 503 und wird
-// getrennt; die Festhaltenden trennt die Lese-Frist. Kleine Anfragen – der
-// Alarmweg – kommen währenddessen durch.
+// chunkedBody: body in der Form "Transfer-Encoding: chunked".
+func chunkedBody(body string) string {
+	return fmt.Sprintf("%x\r\n%s\r\n0\r\n\r\n", len(body), body)
+}
+
+// Halten viele Verbindungen große Rümpfe fest und warten noch mehr mit
+// angekündigten Rümpfen (8 kB, 64 kB, chunked), ohne ein Byte zu senden,
+// kommt jeder kleine Rumpf sofort durch – mit Content-Length und chunked:
+// Die ersten 8 kB eines Rumpfs belegen nichts, angekündigte Längen auch
+// nicht. Nur wer über 8 kB hinaus sendet, während der Speicher voll ist,
+// bekommt 503; die Lese-Frist trennt die Festhaltenden und gibt frei.
 func TestBodyBudgetUnderFlood(t *testing.T) {
-	oldBodies, oldRead, oldWait := bodies, bodyReadTimeout, bodyWaitSmall
-	bodies, bodyReadTimeout, bodyWaitSmall = newByteBudget(1<<20, 256<<10), 3*time.Second, time.Second
-	t.Cleanup(func() { bodies, bodyReadTimeout, bodyWaitSmall = oldBodies, oldRead, oldWait })
+	const budget = 160 << 10
+	oldBodies, oldRead := bodies, bodyReadTimeout
+	bodies, bodyReadTimeout = newByteBudget(budget), 3*time.Second
+	t.Cleanup(func() { bodies, bodyReadTimeout = oldBodies, oldRead })
 
 	rt := NewRouter(testCore(nil))
 	rt.Handle("/api/status.php", func(w http.ResponseWriter, r *http.Request) {
 		if f, ok := ParseForm(w, r); ok {
-			Text(w, 200, "angenommen "+f.Get("device_id"))
+			Text(w, 200, fmt.Sprintf("angenommen %s %d", f.Get("device_id"), len(f.Get("a"))))
 		}
 	})
 	addr := serveTCP(t, rt)
-
-	// 24 Verbindungen kündigen 64 kB an, senden ein Byte weniger und
-	// schweigen. Platz außerhalb des Rückhalts: 768 kB = 11 davon.
-	big := fmt.Sprintf("POST /api/status.php HTTP/1.1\r\nHost: x\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n",
-		formType, maxBody)
-	conns := make([]net.Conn, 24)
-	for i := range conns {
+	dial := func(data string) net.Conn {
+		t.Helper()
 		conn, err := net.Dial("tcp", addr)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { conn.Close() })
-		if _, err := io.WriteString(conn, big+"a="+strings.Repeat("x", maxBody-3)); err != nil {
+		if _, err := io.WriteString(conn, data); err != nil {
 			t.Fatal(err)
 		}
-		conns[i] = conn
+		return conn
 	}
-	// Antworten sammeln, alle zugleich – vor Ablauf der Lese-Frist (3 s).
+	head := func(extra string) string {
+		return "POST /api/status.php HTTP/1.1\r\nHost: x\r\nContent-Type: " + formType + "\r\n" + extra + "\r\n"
+	}
+
+	// 6 Verbindungen kündigen 64 kB an, senden ein Byte weniger und
+	// schweigen. Jede braucht über die ersten 8 kB hinaus 56 kB – Platz ist
+	// für höchstens zwei; wer keinen bekommt, erhält sofort 503.
+	big := head(fmt.Sprintf("Content-Length: %d\r\n", maxBody)) + "a=" + strings.Repeat("x", maxBody-3)
+	conns := make([]net.Conn, 6)
+	for i := range conns {
+		conns[i] = dial(big)
+	}
 	answers := make([]string, len(conns))
 	var wg sync.WaitGroup
 	for i, conn := range conns {
@@ -108,38 +104,78 @@ func TestBodyBudgetUnderFlood(t *testing.T) {
 			t.Fatalf("unerwartete Antwort %q", a)
 		}
 	}
-	if len(stalled) != 11 || refused != 13 {
-		t.Fatalf("festgehalten %d, abgewiesen %d – erwartet 11 und 13", len(stalled), refused)
+	if refused < 4 || len(stalled) > 2 {
+		t.Fatalf("festgehalten %d, abgewiesen %d – erwartet höchstens 2 und mindestens 4", len(stalled), refused)
 	}
-	if n := bodies.inUse(); n > (1<<20)-(256<<10) {
-		t.Errorf("belegt %d Bytes – mehr als außerhalb des Rückhalts frei ist", n)
+	held := bodies.inUse()
+	if held > budget {
+		t.Fatalf("belegt %d Bytes – mehr als die Obergrenze", held)
 	}
-
-	// Eine kleine Anfrage (wie ein Status-Push der Box) kommt sofort durch.
-	small := func() rawBodyAnswer {
-		body := "token=x&device_id=box"
-		return rawBody(t, addr, fmt.Sprintf("POST /api/status.php HTTP/1.1\r\nHost: x\r\nContent-Type: %s"+
-			"\r\nContent-Length: %d\r\n\r\n", formType, len(body)), body, false)
-	}
-	start := time.Now()
-	if a := small(); a.status != 200 || a.body != "angenommen box" {
-		t.Errorf("kleine Anfrage während der Flut: %d %q", a.status, a.body)
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("kleine Anfrage erst nach %v", d)
+	// Den Rest füllen: Der Speicher ist jetzt sicher voll.
+	rest := budget - held
+	if !bodies.take(rest) {
+		t.Fatal("Rest nicht belegbar")
 	}
 
-	// Ist auch der Rückhalt voll, wartet eine kleine Anfrage, bis etwas frei
-	// wird. Die Lese-Frist trennt die Festhaltenden nach 3 s.
-	hold := int64(1<<20) - bodies.inUse()
-	if !bodies.acquire(context.Background(), hold, true, 0) {
-		t.Fatal("Rückhalt nicht belegbar")
+	// Viele Verbindungen kündigen Rümpfe an und senden nichts: Sie belegen
+	// nichts.
+	for range 40 {
+		dial(head("Content-Length: 8192\r\n"))
+		dial(head(fmt.Sprintf("Content-Length: %d\r\n", maxBody)))
+		dial(head("Transfer-Encoding: chunked\r\n"))
 	}
-	time.AfterFunc(500*time.Millisecond, func() { bodies.release(hold) })
-	if a := small(); a.status != 200 {
-		t.Errorf("kleine Anfrage bei vollem Rückhalt: %d", a.status)
+	time.Sleep(200 * time.Millisecond)
+	if n := bodies.inUse(); n != budget {
+		t.Errorf("angekündigte Rümpfe ohne Daten belegen %d Bytes", n-budget)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+
+	// Kleine Rümpfe (300 Bytes, wie ein Status-Push oder „Alarm an alle“)
+	// kommen sofort durch, mit Content-Length und chunked; ebenso einer von
+	// genau 8 kB.
+	small := "device_id=box&a=" + strings.Repeat("x", 300-16)
+	exact := "device_id=box&a=" + strings.Repeat("x", smallBody-16)
+	for _, c := range []struct {
+		name, head, body, want string
+	}{
+		{"300 Bytes", head(fmt.Sprintf("Content-Length: %d\r\n", len(small))), small, "angenommen box 284"},
+		{"300 Bytes chunked", head("Transfer-Encoding: chunked\r\n"), chunkedBody(small), "angenommen box 284"},
+		{"genau 8 kB", head(fmt.Sprintf("Content-Length: %d\r\n", len(exact))), exact,
+			fmt.Sprintf("angenommen box %d", smallBody-16)},
+		{"genau 8 kB chunked", head("Transfer-Encoding: chunked\r\n"), chunkedBody(exact),
+			fmt.Sprintf("angenommen box %d", smallBody-16)},
+	} {
+		start := time.Now()
+		if a := rawBody(t, addr, c.head, c.body, false); a.status != 200 || a.body != c.want {
+			t.Errorf("%s bei vollem Speicher: %d %q", c.name, a.status, a.body)
+		}
+		if d := time.Since(start); d > 300*time.Millisecond {
+			t.Errorf("%s erst nach %v", c.name, d)
+		}
+	}
+
+	// Wer über 8 kB hinaus sendet, während der Speicher voll ist: sofort
+	// 503 mit "Connection: close" – mit Content-Length und chunked.
+	over := "device_id=box&a=" + strings.Repeat("x", smallBody)
+	for _, c := range []struct{ name, head, body string }{
+		{"8 kB + 16", head(fmt.Sprintf("Content-Length: %d\r\n", len(over))), over},
+		{"8 kB + 16 chunked", head("Transfer-Encoding: chunked\r\n"), chunkedBody(over)},
+	} {
+		if a := rawBody(t, addr, c.head, c.body, true); a.status != 503 || !a.connClose || !a.closed {
+			t.Errorf("%s bei vollem Speicher: %d close=%v closed=%v", c.name, a.status, a.connClose, a.closed)
+		}
+	}
+	if n := bodies.inUse(); n != budget {
+		t.Errorf("abgewiesene Rümpfe: belegt %d statt %d", n, budget)
+	}
+
+	// Ist wieder Platz, kommt auch ein großer Rumpf durch.
+	bodies.release(rest)
+	if a := rawBody(t, addr, head(fmt.Sprintf("Content-Length: %d\r\n", len(over))), over, false); a.status != 200 {
+		t.Errorf("großer Rumpf mit Platz: %d %q", a.status, a.body)
+	}
+
+	// Die Lese-Frist (hier 3 s) trennt die Festhaltenden und gibt alles frei.
+	deadline := time.Now().Add(6 * time.Second)
 	for bodies.inUse() != 0 && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -155,3 +191,64 @@ func TestBodyBudgetUnderFlood(t *testing.T) {
 		}
 	}
 }
+
+// Der Puffer wächst mit den Daten: Eine angekündigte Länge reserviert
+// nichts, belegt wird erst, was über die ersten 8 kB hinaus ankommt – in
+// Stücken, nie mehr als die Obergrenze des Rumpfs.
+func TestReadBodyChargesReceivedBytes(t *testing.T) {
+	oldBodies := bodies
+	bodies = newByteBudget(1 << 20)
+	t.Cleanup(func() { bodies = oldBodies })
+
+	for _, c := range []struct {
+		name   string
+		size   int
+		charge bool
+	}{
+		{"leer", 0, false},
+		{"300 Bytes", 300, false},
+		{"genau 8 kB", smallBody, false},
+		{"8 kB + 1", smallBody + 1, true},
+		{"64 kB", maxBody, true},
+		{"64 kB + 1", maxBody + 1, true},
+	} {
+		body := strings.Repeat("x", c.size)
+		r, _ := http.NewRequest(http.MethodPost, "/", trickle{strings.NewReader(body)})
+		r.ContentLength = maxBody // angekündigt: das Höchste – reserviert nichts
+		w := &recorder{header: http.Header{}}
+		got, done, busy, err := readBody(w, r)
+		if busy || err != nil {
+			t.Fatalf("%s: busy=%v err=%v", c.name, busy, err)
+		}
+		want := min(c.size, maxBody+1)
+		if len(got) != want || cap(got) > maxBody+1 || cap(got) > max(512, 2*want+1) {
+			t.Errorf("%s: %d Bytes gelesen (Puffer %d), erwartet %d", c.name, len(got), cap(got), want)
+		}
+		charged := bodies.inUse()
+		if (charged > 0) != c.charge || charged > int64(maxBody+1-smallBody) {
+			t.Errorf("%s: belegt %d", c.name, charged)
+		}
+		if c.charge && charged < int64(want-smallBody-1) {
+			t.Errorf("%s: belegt %d – weniger als über 8 kB hinaus ankam", c.name, charged)
+		}
+		done()
+		if n := bodies.inUse(); n != 0 {
+			t.Errorf("%s: nach done noch %d belegt", c.name, n)
+		}
+	}
+}
+
+// trickle liefert r in Häppchen von höchstens 1000 Bytes – wie das Netz.
+type trickle struct{ r io.Reader }
+
+func (t trickle) Read(b []byte) (int, error) { return t.r.Read(b[:min(len(b), 1000)]) }
+
+// recorder: ein schlichter ResponseWriter für readBody.
+type recorder struct {
+	header http.Header
+	status int
+}
+
+func (r *recorder) Header() http.Header         { return r.header }
+func (r *recorder) Write(b []byte) (int, error) { return len(b), nil }
+func (r *recorder) WriteHeader(s int)           { r.status = s }
