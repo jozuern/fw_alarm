@@ -44,11 +44,27 @@ const (
 // beiden Orte ein schreibbarer Merker (dann wird gar nicht gemeldet) oder
 // die Meldung ging nicht hinaus (dann bleibt kein junger Merker – der
 // nächste Absturz versucht es wieder).
+//
+// Nur als Dienst-Benutzer unter systemd (Prüfung B-02): Als root abgelehnt –
+// der Merker liegt in einem Ordner, in den der Dienst-Benutzer schreibt, und
+// root legte über einen Verweis dort beliebige Dateien an. Ohne
+// SERVICE_RESULT (von Hand gestartet, nicht von systemd) wird nichts
+// gemeldet. Beides Rückgabe 1.
 func RunReportFailure(configPath, lastGoodPath string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if geteuid() == 0 {
+		fmt.Fprintln(stderr, "Fehler: report-failure läuft nicht als root – nur als Dienst-Benutzer unter systemd "+
+			"(ExecStopPost von fw-alarm.service). Nichts gemeldet.")
+		return 1
+	}
 	result := getenv("SERVICE_RESULT")
-	if result == "success" {
+	switch result {
+	case "success":
 		fmt.Fprintln(stdout, "Dienst sauber beendet – keine Meldung.")
 		return 0
+	case "":
+		fmt.Fprintln(stderr, "Fehler: SERVICE_RESULT fehlt – report-failure ist für systemd (ExecStopPost von "+
+			"fw-alarm.service), nicht für den Aufruf von Hand. Nichts gemeldet.")
+		return 1
 	}
 	now := time.Now()
 	cfg, err := config.LoadAt(configPath, now)
@@ -66,9 +82,13 @@ func RunReportFailure(configPath, lastGoodPath string, getenv func(string) strin
 		fmt.Fprintln(stdout, "Kein bark_key_status eingetragen – keine Meldung.")
 		return 0
 	}
-	places := markerPlaces(cfg.ControlSocket, cfg.StateDir, os.Geteuid())
+	places := markerPlaces(cfg.ControlSocket, cfg.StateDir, geteuid())
 	for _, marker := range places {
-		info, err := os.Stat(marker)
+		info, err := os.Lstat(marker)
+		if err == nil && !info.Mode().IsRegular() {
+			fmt.Fprintf(stderr, "Hinweis: an der Stelle des Merkers %s liegt keine gewöhnliche Datei – übergangen\n", marker)
+			continue
+		}
 		if err == nil {
 			// Ein Merker aus der Zukunft (die Uhr sprang zurück) gilt nur bis
 			// 30 min voraus als jung – sonst schwiege die Meldung tagelang.
@@ -121,14 +141,23 @@ func RunReportFailure(configPath, lastGoodPath string, getenv func(string) strin
 	return 0
 }
 
+// geteuid: os.Geteuid (Variable nur für die Tests).
+var geteuid = os.Geteuid
+
 // claimMarker wählt den ersten Ort, an dem sich der Merker schreiben lässt:
 // Ein vorhandener (alter) Merker wird zum Schreiben geöffnet, sonst wird er
 // mit einer Zeit weit in der Vergangenheit angelegt (er gilt so nicht als
-// jung). undo entfernt einen eben angelegten wieder (gescheiterte Meldung).
+// jung). Nur eine gewöhnliche Datei ist ein Merker; einem Verweis an seiner
+// Stelle wird nie gefolgt (markerNoFollow, Prüfung B-02). undo entfernt
+// einen eben angelegten wieder (gescheiterte Meldung).
 func claimMarker(places []string) (marker string, undo func(), err error) {
 	var errs []error
 	for _, p := range places {
-		f, oerr := os.OpenFile(p, os.O_WRONLY, 0)
+		if info, lerr := os.Lstat(p); lerr == nil && !info.Mode().IsRegular() {
+			errs = append(errs, fmt.Errorf("%s ist keine gewöhnliche Datei", p))
+			continue
+		}
+		f, oerr := os.OpenFile(p, os.O_WRONLY|markerNoFollow, 0)
 		if oerr == nil {
 			if cerr := f.Close(); cerr != nil {
 				errs = append(errs, cerr)
@@ -151,14 +180,15 @@ func claimMarker(places []string) (marker string, undo func(), err error) {
 	return "", nil, errors.Join(errs...)
 }
 
-// touch legt den Merker an bzw. setzt seine Zeit auf now.
+// touch legt den Merker an bzw. setzt seine Zeit auf now – nie über einen
+// Verweis (markerNoFollow, setMarkerTime).
 func touch(path string, now time.Time) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|markerNoFollow, 0o600)
 	if err != nil {
 		return err
 	}
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Chtimes(path, now, now)
+	return setMarkerTime(path, now)
 }

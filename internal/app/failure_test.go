@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -188,6 +189,114 @@ func TestReportFailureMarkerFallback(t *testing.T) {
 		code, out := report()
 		if code != 1 || count() != 1 || !strings.Contains(out, "crash-reported") {
 			t.Fatalf("ohne Merker: %d %q, %d Anfragen", code, out, count())
+		}
+	}
+}
+
+// report-failure läuft nur als Dienst-Benutzer unter systemd (Prüfung
+// B-02): Als root abgelehnt – root folgte sonst einem Verweis, den der
+// Dienst-Benutzer an die Stelle des Merkers gelegt hat; ohne SERVICE_RESULT
+// (von Hand gestartet, nicht von systemd) wird nichts gemeldet.
+func TestReportFailureOnlyUnderSystemd(t *testing.T) {
+	var mu sync.Mutex
+	sent := 0
+	bark := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sent++
+		mu.Unlock()
+	}))
+	t.Cleanup(bark.Close)
+	b := newBench(t)
+	runDir := filepath.Join(b.dir, "run")
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.writeConfig(func(c *config.Config) {
+		c.BarkHost, c.BarkKeyStatus = bark.URL, "erfundenerStatusKey1"
+		c.ControlSocket = filepath.Join(runDir, "control.sock")
+	})
+	report := func(result string) (int, string) {
+		var out, errOut bytes.Buffer
+		code := RunReportFailure(b.config, b.lastGood, func(name string) string {
+			if name == "SERVICE_RESULT" {
+				return result
+			}
+			return ""
+		}, &out, &errOut)
+		return code, out.String() + errOut.String()
+	}
+
+	old := geteuid
+	geteuid = func() int { return 0 }
+	code, out := report("exit-code")
+	geteuid = old
+	if code != 1 || !strings.Contains(out, "root") {
+		t.Errorf("als root: %d %q", code, out)
+	}
+	code, out = report("")
+	if code != 1 || !strings.Contains(out, "SERVICE_RESULT") {
+		t.Errorf("ohne SERVICE_RESULT: %d %q", code, out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if sent != 0 {
+		t.Errorf("%d Meldungen", sent)
+	}
+	if _, err := os.Lstat(filepath.Join(runDir, "crash-reported")); err == nil {
+		t.Error("Merker angelegt")
+	}
+}
+
+// Liegt an der Stelle des Merkers ein Verweis (auch einer ins Leere), wird
+// ihm nie gefolgt: kein Ziel angelegt, keine Zeit an einem Ziel gesetzt; der
+// Merker liegt dann im Datenordner.
+func TestReportFailureMarkerNoSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Verweise brauchen unter Windows Sonderrechte")
+	}
+	bark := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Cleanup(bark.Close)
+	b := newBench(t)
+	if err := os.MkdirAll(b.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Join(b.dir, "run")
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.writeConfig(func(c *config.Config) {
+		c.BarkHost, c.BarkKeyStatus = bark.URL, "erfundenerStatusKey1"
+		c.ControlSocket = filepath.Join(runDir, "control.sock")
+	})
+	marker := filepath.Join(runDir, "crash-reported")
+	dangling := filepath.Join(b.dir, "nologin")
+	existing := filepath.Join(b.dir, "vorhanden")
+	if err := os.WriteFile(existing, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(existing, past, past); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{dangling, existing} {
+		_ = os.Remove(marker)
+		_ = os.Remove(filepath.Join(b.state, "crash-reported"))
+		if err := os.Symlink(target, marker); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		code := RunReportFailure(b.config, b.lastGood, func(string) string { return "exit-code" }, &out, &errOut)
+		if code != 0 {
+			t.Errorf("%s: %d %q", target, code, out.String()+errOut.String())
+		}
+		if _, err := os.Lstat(dangling); err == nil {
+			t.Fatal("dem Verweis gefolgt: Ziel angelegt")
+		}
+		if info, err := os.Stat(existing); err != nil || !info.ModTime().Equal(past) {
+			t.Errorf("dem Verweis gefolgt: Zeit des Ziels geändert (%v)", err)
+		}
+		if info, err := os.Lstat(filepath.Join(b.state, "crash-reported")); err != nil || !info.Mode().IsRegular() {
+			t.Errorf("%s: kein Merker im Datenordner: %v", target, err)
 		}
 	}
 }
