@@ -5,6 +5,7 @@ package textde
 
 import (
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -39,4 +40,21 @@ func OutageDuration(minutes int) string {
 		return strconv.Itoa((minutes+30)/60) + " Std"
 	}
 	return strconv.Itoa(minutes) + " min"
+}
+
+// OneLine macht s zu einer harmlosen Zeile für ein Terminal: Steuerzeichen
+// (C0, DEL und C1 U+0080–U+009F) und Zeichen, die die Schreibrichtung
+// umstellen (U+202A–U+202E, U+2066–U+2069), werden Leerzeichen. Ein Name
+// aus der Empfängerliste oder ein Feld der Box kann so weder Zeilen
+// einschieben noch eine Steuerfolge des Terminals auslösen noch Text
+// verdreht anzeigen (Prüfung B-12) – wichtig, wo root die Ausgabe liest
+// (check-state --list, health).
+func OneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			return ' '
+		}
+		return r
+	}, s)
 }

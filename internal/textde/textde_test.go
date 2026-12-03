@@ -77,3 +77,21 @@ func TestDurationLabel(t *testing.T) {
 		}
 	}
 }
+
+// OneLine (Prüfung B-12): Steuerzeichen C0, DEL und C1 sowie Zeichen, die
+// die Schreibrichtung umstellen, werden Leerzeichen; alles andere bleibt.
+func TestOneLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"Anna Probe":                                 "Anna Probe",
+		"Jörg Müller – Wache 2":                      "Jörg Müller – Wache 2",
+		"a\nb\tc\rd\x00e\x7f":                        "a b c d e ",
+		"x\u0085y\u009bz\u0080":                      "x y z ",
+		"\u202eetsiL\u202c":                          " etsiL ",
+		"\u202a\u202b\u202d\u2066\u2067\u2068\u2069": "       ",
+		"\u200f\u00a0ok":                             "\u200f\u00a0ok", // kein Steuerzeichen im Sinne eines Terminals
+	} {
+		if got := OneLine(in); got != want {
+			t.Errorf("OneLine(%q) = %q, erwartet %q", in, got, want)
+		}
+	}
+}

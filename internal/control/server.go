@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fwalarm/internal/textde"
 )
 
 // Hooks sind die Antworten des Servers auf die Befehle.
@@ -92,16 +94,9 @@ func bit(v bool) string {
 	return "0"
 }
 
-// oneLine ersetzt Steuerzeichen (Zeilenumbrüche, Tabulatoren …) durch
-// Leerzeichen.
-func oneLine(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			return ' '
-		}
-		return r
-	}, s)
-}
+// oneLine: textde.OneLine – Steuerzeichen, C1 und Richtungszeichen werden
+// Leerzeichen (die Antwort landet im Terminal von root).
+func oneLine(s string) string { return textde.OneLine(s) }
 
 // commands sind die Befehle des Steuer-Zugangs.
 var commands = []string{"check", "health", "flush", "reload", "stop"}

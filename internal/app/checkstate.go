@@ -8,6 +8,7 @@ import (
 	"fwalarm/internal/config"
 	"fwalarm/internal/model"
 	"fwalarm/internal/store"
+	"fwalarm/internal/textde"
 )
 
 // RunCheckState ist fw-alarm check-state (Spec §6.1, §13): Kann DIESES
@@ -37,7 +38,7 @@ func RunCheckState(configPath string, list bool, stdout, stderr io.Writer) int {
 		return 0
 	}
 	for _, r := range st.Recipients {
-		fmt.Fprintf(stdout, "%d\t%s\t%s\t%s\n", r.ID, oneLine(r.Label), model.MaskKey(r.Key), muteWord(r))
+		fmt.Fprintf(stdout, "%d\t%s\t%s\t%s\n", r.ID, textde.OneLine(r.Label), model.MaskKey(r.Key), muteWord(r))
 	}
 	return 0
 }
@@ -51,16 +52,4 @@ func muteWord(r model.Recipient) string {
 		return "stumm"
 	}
 	return "laut"
-}
-
-// oneLine ersetzt Steuerzeichen (Zeilenumbruch, Tabulator …) durch
-// Leerzeichen – jede Angabe bleibt in ihrer Spalte und Zeile.
-func oneLine(s string) string {
-	out := []rune(s)
-	for i, r := range out {
-		if r < 0x20 || r == 0x7f {
-			out[i] = ' '
-		}
-	}
-	return string(out)
 }
