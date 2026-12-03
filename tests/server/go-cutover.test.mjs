@@ -77,6 +77,10 @@ put(bin, 'systemctl', [
   'set_() { printf \'%s %s\\n\' "$2" "$3" > "$(f "$1")"; }',
   'cmd=$1; shift; now=0; units=()',
   'for a in "$@"; do case "$a" in --now) now=1 ;; --quiet|-q) ;; *) units+=("${a%.service}") ;; esac; done',
+  // FAKE_SIG "<befehl>-<erste Unit> …": wie Strg+C im Terminal – das Skript
+  // und dieser Aufruf bekommen SIGINT (überhört das Skript es, erbt der
+  // Aufruf das und läuft weiter).
+  'case " ${FAKE_SIG:-} " in *" $cmd-${units[0]} "*) kill -INT "$PPID"; kill -INT $$ ;; esac',
   'rc=0',
   'case "$cmd" in',
   '  is-active)',
@@ -265,6 +269,7 @@ function runBash(vm, script, args, env) {
       FAKE_BOX_AFTER: '',
       FAKE_WATCHER_AFTER: '',
       FAKE_CODE: '',
+      FAKE_SIG: '',
       ...env,
     },
   });
@@ -402,6 +407,35 @@ test('switch: scheitert ein Schritt vor dem Start, laufen Nginx und PHP-FPM wied
     assert.match(r.out, /sudo systemctl enable --now fw-alarm-cron\.timer/, what);
     assert.equal(vm.has('var/lib/fw-alarm-cutover'), false, `JSON-Ordner liegt noch da: ${what}`);
   }
+});
+
+// Strg+C während des Abschaltens, dann noch einmal während der
+// Wiederherstellung: Die zweite wird überhört, PHP läuft danach wieder.
+test('switch: Strg+C vor dem Start – PHP wieder an, ein zweites Strg+C bricht das nicht ab', () => {
+  for (const sig of ['disable-nginx', 'disable-nginx unmask-nginx', 'disable-nginx enable-php8.3-fpm']) {
+    const vm = makeVm();
+    const r = cutover(vm, ['switch'], { FAKE_SIG: sig });
+    const what = `${sig}\n${r.out}`;
+    assert.equal(r.code, 1, what);
+    assert.match(r.out, /ABBRUCH: abgebrochen \(Signal\)/, what);
+    assert.equal(vm.unit('nginx'), 'active enabled', what);
+    assert.equal(vm.unit('php8.3-fpm'), 'active enabled', what);
+    assert.match(r.out, /PHP-Fassung läuft wieder/, what);
+    assert.equal(at(r.calls, /systemctl enable .*\bfw-alarm$/), -1, what);
+    assert.equal(vm.has('var/lib/fw-alarm-cutover'), false, what);
+  }
+});
+
+// Strg+C, nachdem fw-alarm eingeschaltet wurde: kein Rückweg von selbst,
+// aber ein lautes ACHTUNG mit dem Stand und dem Weg zurück (rollback.sh).
+test('switch: Strg+C nach dem Einschalten von fw-alarm – ACHTUNG mit Stand und rollback.sh (Rückgabe 3)', () => {
+  const vm = makeVm();
+  const r = cutover(vm, ['switch'], { FAKE_SIG: 'enable-fw-alarm' });
+  assert.equal(r.code, 3, r.out);
+  assert.match(r.out, /ACHTUNG: .*abgebrochen/);
+  assert.match(r.out, /Nginx und PHP-FPM sind aus und maskiert/);
+  assert.match(r.out, /rollback\.sh/);
+  assert.equal(vm.unit('nginx'), 'inactive masked');
 });
 
 test('switch: lässt sich PHP nicht wieder starten, sagt es laut ACHTUNG (Rückgabe 3)', () => {
@@ -711,6 +745,20 @@ test('rollback: hält fw-alarm nicht an, wird es wieder eingeschaltet – nach e
   assert.match(r.out, /wieder eingeschaltet/);
   assert.equal(at(r.calls, /systemctl (unmask|enable --now)/), -1);
   assert.equal(vm.unit('nginx'), 'inactive masked');
+});
+
+// Strg+C zwischen dem Anhalten von Go und dem Start von PHP: überhört –
+// sonst liefe danach keine Fassung.
+test('rollback: Strg+C zwischen Go aus und PHP an wird überhört – PHP läuft danach', () => {
+  for (const sig of ['disable-fw-alarm', 'disable-fw-alarm unmask-nginx', 'enable-php8.3-fpm']) {
+    const vm = rollbackVm();
+    const r = rollback(vm, [], { FAKE_SIG: sig, FAKE_BOX_AFTER: '1', FAKE_WATCHER_AFTER: '1' });
+    const what = `${sig}\n${r.out}`;
+    assert.equal(r.code, 0, what);
+    assert.equal(vm.unit('fw-alarm'), 'inactive disabled', what);
+    assert.equal(vm.unit('nginx'), 'active enabled', what);
+    assert.equal(vm.unit('php8.3-fpm'), 'active enabled', what);
+  }
 });
 
 test('rollback: lauscht noch jemand auf 8080, startet Nginx nicht (ACHTUNG, 3)', () => {

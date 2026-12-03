@@ -105,7 +105,12 @@ else
 fi
 
 # --- 2. Go anhalten -------------------------------------------------------------
+# Von hier, bis PHP läuft, werden Strg+C und TERM überhört (auch von den
+# Befehlen dazwischen – sie erben das): Ein Abbruch zwischen „Go aus“ und
+# „PHP an“ ließe keine Fassung laufen.
+trap '' INT TERM
 step "fw-alarm und Ballast abschalten und anhalten"
+say "(Strg+C wirkt erst wieder, wenn die PHP-Fassung läuft.)"
 systemctl disable --now fw-alarm
 systemctl disable --now fw-alarm-ballast || say "Hinweis: fw-alarm-ballast war nicht eingeschaltet oder fehlt."
 case "$(unit_active fw-alarm)" in
@@ -152,6 +157,7 @@ if [ "$a1" != active ] || [ "$a2" != active ]; then
     exit 3
 fi
 say "Die PHP-Fassung läuft wieder (auf ihren Daten vom Umschalten)."
+trap - INT TERM
 
 # --- 4. Box und Außen-Wächter abwarten, dann der Timer ----------------------------
 step "Warten auf einen Status-Push der Box und einen Aufruf des Außen-Wächters (höchstens $((wait_tries * wait_step / 60)) min)"

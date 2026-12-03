@@ -303,12 +303,21 @@ fail_before_start() {
     exit 1
 }
 
+# Strg+C oder TERM während switch. Danach wird jedes weitere überhört (auch
+# von den Befehlen, die jetzt noch laufen – sie erben das): Ein zweites
+# Strg+C mitten im Wiederherstellen ließe sonst weder PHP noch Go laufen.
 on_signal() {
-    trap - INT TERM
+    trap '' INT TERM
     if [ "$phase" = before ]; then
         fail_before_start "abgebrochen (Signal)"
     fi
-    exit 130
+    say ""
+    say "ACHTUNG: abgebrochen (Signal), nachdem fw-alarm eingeschaltet wurde – kein Rückweg von selbst."
+    say "Stand: Nginx und PHP-FPM sind aus und maskiert; fw-alarm ist eingeschaltet und läuft vielleicht"
+    say "schon – ob es gesund ist und unter der Probe-Sperre läuft, wurde NICHT mehr geprüft."
+    say "Nachsehen: sudo -u fwalarm $bin health --config $conf (send_guard=aktiv bis …?); journalctl -u fw-alarm -n 50"
+    say "Zurück auf PHP: sudo bash ~/fw-server-go/rollback.sh"
+    exit 3
 }
 
 # Letzte Sicherung der alten Daten, im Format von server/backup.sh (Mitglieder
