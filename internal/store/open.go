@@ -102,6 +102,7 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 	if info.Rewound && (info.RewindSource == model.RewindRestore || info.RewindSource == model.RewindImport) {
 		info.SessionsEnded = s.endSessions()
 	}
+	s.trimSessions()
 	if !s.emergency && (info.Mode != StartFresh || s.saved.durable.Load()) {
 		// Die Not-Kopie einmal aus dem geltenden Zustand neu schreiben:
 		// Fehlt sie, ist sie kaputt oder hält sie nach einem Rückfall die
@@ -137,6 +138,20 @@ func (s *Store) endSessions() bool {
 	s.UpdateSessions(func(d *model.Sessions) { clear(d.Sessions) })
 	s.log.Warn("Stand zurückgespielt – alle Sitzungen beendet", "sitzungen", n)
 	return true
+}
+
+// trimSessions kürzt beim Start jedes Konto auf höchstens
+// model.MaxSessionsPerAccount Sitzungen (die zuletzt benutzten bleiben) –
+// wie jede Anmeldung: Eine sessions.json, die ohne die Grenze gewachsen
+// ist, hielte den Dienst sonst nach jedem Neustart wieder an seiner
+// Speichergrenze. Gesichert wird über den Schreiber der Sitzungen.
+func (s *Store) trimSessions() {
+	if s.sessions.Load().Clone().TrimPerAccount(model.MaxSessionsPerAccount, "") == 0 {
+		return
+	}
+	n := 0
+	s.UpdateSessions(func(d *model.Sessions) { n = d.TrimPerAccount(model.MaxSessionsPerAccount, "") })
+	s.log.Warn("zu viele Sitzungen je Konto – die am längsten unbenutzten beendet", "beendet", n)
 }
 
 // docStatus: was beim Lesen einer Datei herauskam.

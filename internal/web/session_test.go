@@ -564,3 +564,66 @@ func TestSessionCookieAmongSeveral(t *testing.T) {
 		t.Error("End entfernte auch die zweite Sitzung")
 	}
 }
+
+// Höchstens 32 Sitzungen je Konto (Admin und Lese-Konto getrennt): Eine
+// Anmeldung darüber beendet die am längsten unbenutzte(n) dieses Kontos –
+// wer das Lese-Passwort kennt, kann so weder Speicher noch sessions.json
+// wachsen lassen noch die Sitzung des Admins verdrängen.
+func TestSessionCapPerAccount(t *testing.T) {
+	b := newAuthBench(t, nil, true)
+	admin, _ := b.begin(adminUser, "admin")
+	var readers []string
+	for range 100 {
+		b.clk.Advance(time.Second)
+		v, _ := b.begin(readerUser, "readonly")
+		readers = append(readers, v)
+	}
+	count := func(role string) int {
+		n := 0
+		for _, s := range b.c.Store.Sessions().Sessions {
+			if s.Role == role {
+				n++
+			}
+		}
+		return n
+	}
+	if n := count("readonly"); n != model.MaxSessionsPerAccount {
+		t.Fatalf("%d Lese-Sitzungen, erwartet %d", n, model.MaxSessionsPerAccount)
+	}
+	for i, v := range readers {
+		_, live := b.c.Store.Sessions().Sessions[keyOfValue(v)]
+		if want := i >= 100-model.MaxSessionsPerAccount; live != want {
+			t.Errorf("Lese-Sitzung %d: lebt %v, erwartet %v", i, live, want)
+		}
+	}
+	if _, ok, _ := b.resume(admin); !ok {
+		t.Error("die Admin-Sitzung wurde verdrängt")
+	}
+	// Eine benutzte Sitzung bleibt: Die älteste Lese-Sitzung wird benutzt
+	// (last_seen erneuert), die nächste Anmeldung beendet die zweitälteste.
+	oldest, second := readers[100-model.MaxSessionsPerAccount], readers[101-model.MaxSessionsPerAccount]
+	b.clk.Advance(2 * time.Minute)
+	if _, ok, _ := b.resume(oldest); !ok {
+		t.Fatal("älteste lebende Lese-Sitzung abgemeldet")
+	}
+	b.begin(readerUser, "readonly")
+	if _, live := b.c.Store.Sessions().Sessions[keyOfValue(oldest)]; !live {
+		t.Error("die eben benutzte Sitzung wurde beendet")
+	}
+	if _, live := b.c.Store.Sessions().Sessions[keyOfValue(second)]; live {
+		t.Error("die am längsten unbenutzte Sitzung lebt weiter")
+	}
+	// Viele Anmeldungen in derselben Sekunde: Die neue bleibt immer.
+	for range 40 {
+		v, _ := b.begin(adminUser, "admin")
+		if _, ok, _ := b.resume(v); !ok {
+			t.Fatal("die neue Admin-Sitzung ist sofort fort")
+		}
+	}
+	if n := count("admin"); n != model.MaxSessionsPerAccount {
+		t.Errorf("%d Admin-Sitzungen, erwartet %d", n, model.MaxSessionsPerAccount)
+	}
+	if n := count("readonly"); n != model.MaxSessionsPerAccount {
+		t.Errorf("Admin-Anmeldungen verdrängen Lese-Sitzungen: %d", n)
+	}
+}

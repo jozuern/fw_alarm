@@ -125,6 +125,8 @@ func Resume(c *core.Core, w http.ResponseWriter, r *http.Request) (*Session, boo
 // geltenden Konfiguration; das Cookie gilt 12 h. Die Sitzungen, deren Cookies
 // die Anfrage mitbringt (die ersten vier), enden dabei – eine mitgeschickte
 // alte ID wird nie übernommen. Jede Rolle außer "admin" wird die Lese-Rolle.
+// Hat das Konto danach mehr als model.MaxSessionsPerAccount Sitzungen, enden
+// seine am längsten unbenutzten (nie die neue, nie eine des anderen Kontos).
 func Begin(c *core.Core, w http.ResponseWriter, r *http.Request, user, role string) *Session {
 	return begin(c, w, r, c.Cfg(), user, role)
 }
@@ -145,6 +147,7 @@ func begin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *config.Con
 			delete(d.Sessions, ref.key)
 		}
 		d.Sessions[key] = s
+		d.TrimPerAccount(model.MaxSessionsPerAccount, key)
 	})
 	setSessionCookie(c, w, r, value)
 	return &Session{User: user, Role: role, CSRF: csrf}

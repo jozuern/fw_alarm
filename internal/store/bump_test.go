@@ -3,6 +3,7 @@ package store_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -197,5 +198,41 @@ func TestRestoreEndsSessions(t *testing.T) {
 	s, info = open(t, g)
 	if info.RewindSource != model.RewindPrev || info.SessionsEnded || len(s.Sessions().Sessions) != 1 {
 		t.Errorf("Rückfall: %+v, %d Sitzungen", info, len(s.Sessions().Sessions))
+	}
+}
+
+// Eine sessions.json mit mehr als 32 Sitzungen eines Kontos (aus der Zeit
+// vor der Grenze oder von Hand) wird beim Start gekürzt wie bei einer
+// Anmeldung: Es bleiben je Konto die 32 zuletzt benutzten, und das wird
+// gesichert.
+func TestOpenTrimsSessionsPerAccount(t *testing.T) {
+	ss := model.NewSessions()
+	ss.Sessions["chef"] = session("chef")
+	for i := range 50 {
+		e := session("leser")
+		e.Role = "readonly"
+		e.LastSeen = t0.Unix() - int64(1000-i)
+		ss.Sessions[fmt.Sprintf("r%02d", i)] = e
+	}
+	f := storetest.New()
+	plant(t, f, "state.json", sample(12))
+	plant(t, f, "sessions.json", ss)
+	s, _ := open(t, f)
+	got := s.Sessions().Sessions
+	if len(got) != 1+model.MaxSessionsPerAccount {
+		t.Fatalf("%d Sitzungen nach dem Start, erwartet %d", len(got), 1+model.MaxSessionsPerAccount)
+	}
+	if _, ok := got["chef"]; !ok {
+		t.Error("die Admin-Sitzung ging mit")
+	}
+	for i := range 50 {
+		_, ok := got[fmt.Sprintf("r%02d", i)]
+		if want := i >= 50-model.MaxSessionsPerAccount; ok != want {
+			t.Errorf("r%02d: bleibt %v, erwartet %v", i, ok, want)
+		}
+	}
+	flush(t, s)
+	if on := sessionsIn(f); on == nil || len(on.Sessions) != 1+model.MaxSessionsPerAccount {
+		t.Errorf("sessions.json nach dem Start nicht gekürzt gesichert")
 	}
 }

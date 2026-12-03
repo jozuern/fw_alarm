@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  ADMIN, BACKEND_KIND, postForm, rawLogin, request, startBackend,
+  ADMIN, BACKEND_KIND, READER, postForm, rawLogin, request, startBackend,
 } from './harness.mjs';
 
 const SESSION = 'boss925_dashboard';
@@ -95,5 +95,21 @@ describe('Sitzungen und Cookies (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur
     const again = await rawLogin(backend, ADMIN.user, ADMIN.password, { cookie: device });
     assert.equal(again.status, 302);
     assert.deepEqual(setNames(again), [SESSION]);
+  });
+  it('höchstens 32 Sitzungen je Konto: viele Anmeldungen des Lese-Kontos verdrängen nur dessen Sitzungen', async () => {
+    const login = async (account) => {
+      const r = await rawLogin(backend, account.user, account.password);
+      assert.equal(r.status, 302);
+      return pairOf(setCookie(r, SESSION));
+    };
+    const admin = await login(ADMIN);
+    const readers = [];
+    for (let i = 0; i < 40; i++) readers.push(await login(READER));
+    let live = 0;
+    for (const c of readers) if ((await status(c)).status === 200) live++;
+    assert.equal(live, 32, 'lebende Lese-Sitzungen');
+    assert.equal((await status(admin)).status, 200, 'die Admin-Sitzung lebt');
+    assert.equal((await status(readers.at(-1))).status, 200, 'die neueste Lese-Sitzung lebt');
+    assert.equal(Object.keys(await storedSessions()).length, 33, 'gespeichert: 32 + Admin');
   });
 });
