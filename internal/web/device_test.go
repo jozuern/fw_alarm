@@ -757,3 +757,67 @@ func TestDeviceCookieAmongSeveral(t *testing.T) {
 		t.Errorf("gültiger an siebzehnter Stelle: %v %q", a.res, a.rec.Header()["Set-Cookie"])
 	}
 }
+
+// Wer das Lese-Passwort kennt, hat beliebig viele Lese-Ausweise und kann mit
+// ein paar Adressen die Lese-Reihe ständig füllen. Sie darf die allgemeine
+// Reihe trotzdem nicht aushungern (Prüfung A-3): Prüft schon ein Versuch aus
+// der Lese-Reihe, geht ein frei werdender Platz zuerst an die allgemeine
+// Reihe – der Admin an einem neuen Gerät kommt so dran. Wartet dort niemand,
+// bekommt die Lese-Reihe auch den zweiten Platz.
+func TestReaderPassesDoNotStarveGeneral(t *testing.T) {
+	b := newAuthBench(t, nil, true)
+	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 1000 })
+	calls := make(chan verifyCall, 64)
+	useVerifier(t, controlledVerifier(calls))
+	cfg := b.cfg.Load()
+	running, all := b.occupy(calls)
+	for i := range 3 {
+		pass := devicePassFor(cfg, "readonly", testID(byte(10+i)))
+		all = append(all, b.startLogin(readerUser, fmt.Sprintf("r-%02d", i), attackerIP(i), withDevice(pass)))
+		b.expectWait(fmt.Sprintf("Lese-Ausweis %d", i+1))
+	}
+	admin := b.startLogin(adminUser, adminPass, "192.0.2.150") // neues Gerät: kein Ausweis
+	b.expectWait("Admin ohne Ausweis")
+	finish := func() {
+		for _, c := range running {
+			select {
+			case c.reply <- false:
+			default:
+			}
+		}
+		b.drain(calls, append(all, admin)...)
+	}
+
+	// Der erste frei werdende Platz: die Lese-Reihe (es prüft noch keiner aus ihr).
+	running[0].reply <- false
+	if c := nextCall(t, calls); c.pw != "r-00" {
+		c.reply <- false
+		finish()
+		t.Fatalf("am ersten freien Platz prüft %q, erwartet r-00", c.pw)
+	} else {
+		running[0] = c
+	}
+	// Der zweite: Es prüft schon einer aus der Lese-Reihe – die allgemeine
+	// Reihe ist dran, der Admin.
+	running[1].reply <- false
+	c := nextCall(t, calls)
+	if c.pw != adminPass {
+		running[1] = c
+		finish()
+		t.Fatalf("am zweiten freien Platz prüft %q, nicht der Admin aus der allgemeinen Reihe", c.pw)
+	}
+	c.reply <- true
+	if r := resultOf(t, admin); r.res != LoginOK {
+		t.Errorf("Admin: %v", r.res)
+	}
+	// Die allgemeine Reihe ist leer: Den Platz bekommt die Lese-Reihe, auch
+	// wenn aus ihr schon einer prüft.
+	if c := nextCall(t, calls); c.pw != "r-01" {
+		t.Errorf("danach prüft %q, erwartet r-01", c.pw)
+		c.reply <- false
+	} else {
+		c.reply <- false
+	}
+	running[0].reply <- false
+	b.drain(calls, all...)
+}

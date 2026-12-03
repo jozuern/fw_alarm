@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,11 @@ import (
 //     beliebig viele Ausweise holen – er darf damit den Admin nicht
 //     verdrängen (Durchsicht von Aufgabe 12). Die Rolle eines Ausweises ist
 //     echt: Sein Schlüssel hängt am Passwort-Hash seines Kontos.
+//   - Die Lese-Reihe hungert die allgemeine nicht aus (Prüfung A-3): Prüft
+//     schon ein Versuch aus ihr, geht ein frei werdender Platz zuerst an die
+//     allgemeine Reihe – sonst hielte jemand mit dem Lese-Passwort und ein
+//     paar Adressen beide Plätze dauernd, und der Admin an einem neuen
+//     Gerät käme nie dran. Wartet dort niemand, bekommt sie auch den zweiten.
 //
 // Der Grund für die Vorzugsreihe (Durchsicht von Aufgabe 12): In einer
 // einzigen, je Absender gerechten Reihe stünde der Admin hinter JEDEM
@@ -75,6 +81,8 @@ type slotQueue struct {
 	// wartend oder in Prüfung.
 	prio   [passClasses][]*slotWaiter
 	seated map[string]bool
+	// readerBusy: laufende Prüfungen aus der Lese-Reihe.
+	readerBusy int
 
 	// Allgemeine Reihe: Wartende je Absender in Ankunftsfolge; turn sind die
 	// Absender mit Wartenden, vorn, wer am längsten nicht dran war; general
@@ -183,7 +191,13 @@ func (q *slotQueue) take(who, seat string) {
 	if seat != "" {
 		q.seated[seat] = true
 	}
+	if readerSeat(seat) {
+		q.readerBusy++
+	}
 }
+
+// readerSeat: seat ist ein Platz der Lese-Reihe (seatKey eines Lese-Ausweises).
+func readerSeat(seat string) bool { return strings.HasPrefix(seat, "readonly:") }
 
 // releaser: die Rückgabe des Platzes von who, höchstens einmal wirksam.
 func (q *slotQueue) releaser(who, seat string) func() {
@@ -197,57 +211,75 @@ func (q *slotQueue) releaser(who, seat string) func() {
 			if seat != "" {
 				delete(q.seated, seat)
 			}
+			if readerSeat(seat) {
+				q.readerBusy--
+			}
 			q.dispatch()
 		})
 	}
 }
 
-// dispatch gibt freie Plätze an Wartende (unter mu): zuerst die Ausweis-
-// Reihen in ihrer Folge (je Reihe der älteste, dessen Absender gerade nicht
-// prüft), dann die allgemeine reihum je Absender – der erste in turn, der
+// dispatch gibt freie Plätze an Wartende (unter mu): zuerst die Admin-Reihe,
+// dann die Lese-Reihe (je Reihe der älteste, dessen Absender gerade nicht
+// prüft) – prüft aus ihr aber schon einer, zuerst die allgemeine und erst
+// danach sie. Die allgemeine reihum je Absender: der erste in turn, der
 // gerade nicht prüft, bekommt seinen ältesten Wartenden und rückt ans Ende,
 // wenn er noch weitere hat.
 func (q *slotQueue) dispatch() {
 	for q.free > 0 {
-		if q.dispatchPass() {
+		if q.dispatchPass(classAdmin) {
 			continue
 		}
-		i := slices.IndexFunc(q.turn, func(who string) bool { return !q.busy[who] })
-		if i < 0 {
-			return
+		readerFirst := q.readerBusy == 0
+		if readerFirst && q.dispatchPass(classReader) {
+			continue
 		}
-		who := q.turn[i]
-		q.turn = slices.Delete(q.turn, i, i+1)
-		ws := q.waiting[who]
-		w := ws[0]
-		if len(ws) > 1 {
-			q.waiting[who] = ws[1:]
-			q.turn = append(q.turn, who)
-		} else {
-			delete(q.waiting, who)
+		if q.dispatchGeneral() {
+			continue
 		}
-		q.general--
-		q.take(who, "")
-		close(w.ready)
+		if !readerFirst && q.dispatchPass(classReader) {
+			continue
+		}
+		return
 	}
 }
 
-// dispatchPass gibt einen freien Platz an den ersten Wartenden der ersten
-// Ausweis-Reihe, dessen Absender gerade nicht prüft; false = keiner (unter
-// mu).
-func (q *slotQueue) dispatchPass() bool {
-	for class := range passClasses {
-		i := slices.IndexFunc(q.prio[class], func(w *slotWaiter) bool { return !q.busy[w.who] })
-		if i < 0 {
-			continue
-		}
-		w := q.prio[class][i]
-		q.prio[class] = slices.Delete(q.prio[class], i, i+1)
-		q.take(w.who, w.seat)
-		close(w.ready)
-		return true
+// dispatchGeneral gibt einen freien Platz an die allgemeine Reihe; false =
+// dort wartet niemand, dessen Absender gerade nicht prüft (unter mu).
+func (q *slotQueue) dispatchGeneral() bool {
+	i := slices.IndexFunc(q.turn, func(who string) bool { return !q.busy[who] })
+	if i < 0 {
+		return false
 	}
-	return false
+	who := q.turn[i]
+	q.turn = slices.Delete(q.turn, i, i+1)
+	ws := q.waiting[who]
+	w := ws[0]
+	if len(ws) > 1 {
+		q.waiting[who] = ws[1:]
+		q.turn = append(q.turn, who)
+	} else {
+		delete(q.waiting, who)
+	}
+	q.general--
+	q.take(who, "")
+	close(w.ready)
+	return true
+}
+
+// dispatchPass gibt einen freien Platz an den ersten Wartenden der
+// Ausweis-Reihe class, dessen Absender gerade nicht prüft; false = keiner
+// (unter mu).
+func (q *slotQueue) dispatchPass(class int) bool {
+	i := slices.IndexFunc(q.prio[class], func(w *slotWaiter) bool { return !q.busy[w.who] })
+	if i < 0 {
+		return false
+	}
+	w := q.prio[class][i]
+	q.prio[class] = slices.Delete(q.prio[class], i, i+1)
+	q.take(w.who, w.seat)
+	close(w.ready)
+	return true
 }
 
 // leave nimmt den Wartenden w aus seiner Reihe (unter mu). Kosten: höchstens
