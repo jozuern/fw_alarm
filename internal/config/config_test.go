@@ -1088,3 +1088,30 @@ func TestSendGuardEndsThreeHoursAfterLoad(t *testing.T) {
 		t.Error("3 h und 1 s nach dem Laden noch aktiv")
 	}
 }
+
+// FW_ALARM_REQUIRE_BARK_HOST (die Probe-Unit setzt sie, Prüfung B-04): Ist
+// sie gesetzt, ist jede Fassung fehlerhaft, deren WIRKSAMES bark_host anders
+// lautet – auch eine ohne bark_host (dann gälte der Standard api.day.app),
+// auch eine, in der die Zeile nur in einem mehrzeiligen Text steht.
+func TestRequireBarkHost(t *testing.T) {
+	const closed = `"http://127.0.0.1:9"`
+	if _, err := ParseAt(tomlFile(map[string]string{"bark_host": `"https://api.day.app"`}), loadMoment(t)); err != nil {
+		t.Fatalf("ohne Vorgabe: %v", err)
+	}
+	t.Setenv(RequireBarkHostEnv, "http://127.0.0.1:9")
+	if c, err := ParseAt(tomlFile(map[string]string{"bark_host": closed}), loadMoment(t)); err != nil || c.BarkHost != "http://127.0.0.1:9" {
+		t.Fatalf("vorgeschriebener Wert: %v", err)
+	}
+	for name, set := range map[string]map[string]string{
+		"api.day.app":              {"bark_host": `"https://api.day.app"`},
+		"ohne bark_host":           {"bark_host": absent},
+		"anderer Port":             {"bark_host": `"http://127.0.0.1:90"`},
+		"mit Schrägstrich":         {"bark_host": `"http://127.0.0.1:9/"`},
+		"nur im mehrzeiligen Text": {"bark_alarm_title": "\"\"\"\nbark_host = \"http://127.0.0.1:9\"\n\"\"\""},
+	} {
+		_, err := ParseAt(tomlFile(set), loadMoment(t))
+		if err == nil || !strings.Contains(err.Error(), RequireBarkHostEnv) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -56,6 +56,10 @@ done
 
 # Die Probe-Unit aus der Unit des echten Dienstes (stdin → stdout).
 trial_pre="ExecStartPre=/bin/grep -q '^bark_host = \"http://127.0.0.1:9\"\$' /etc/fw-alarm-trial/config.toml"
+# Dazu prüft das Programm selbst bei JEDEM Laden der Konfiguration (Start,
+# Neuladen im Betrieb, check-config, report-failure), dass bark_host genau
+# der geschlossene Port ist – die Zeile oben prüft nur den Text.
+trial_env="Environment=FW_ALARM_REQUIRE_BARK_HOST=http://127.0.0.1:9"
 make_trial_unit() {
     local line in_install=0
     echo "# Probe-Unit für die Go-Fassung (erzeugt von setup.sh --trial aus"
@@ -82,6 +86,7 @@ make_trial_unit() {
             RuntimeDirectory=fw-alarm) line="RuntimeDirectory=fw-alarm-trial" ;;
             ConfigurationDirectory=fw-alarm) line="ConfigurationDirectory=fw-alarm-trial" ;;
             ExecStart=*)
+                printf '%s\n' "$trial_env"
                 printf '%s\n' "$trial_pre"
                 ;;
         esac
@@ -99,7 +104,7 @@ make_trial_unit() {
 # Prüft die erzeugte Probe-Unit, bevor sie irgendwo landet.
 check_trial_unit() {
     local u=$1 need
-    for need in "$trial_pre" "IPAddressDeny=any" "IPAddressAllow=localhost" \
+    for need in "$trial_pre" "$trial_env" "IPAddressDeny=any" "IPAddressAllow=localhost" \
         "ExecStart=/usr/local/bin/fw-alarm serve --config /etc/fw-alarm-trial/config.toml" \
         "ExecStopPost=-/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm-trial/config.toml" \
         "StateDirectory=fw-alarm-trial" "RuntimeDirectory=fw-alarm-trial" "ConfigurationDirectory=fw-alarm-trial" \

@@ -135,6 +135,9 @@ func ParseAt(data []byte, now time.Time) (*Config, error) {
 	if err := checkBarkHost(c.BarkHost); err != nil {
 		return nil, err
 	}
+	if err := checkRequiredBarkHost(c.BarkHost); err != nil {
+		return nil, err
+	}
 	if err := checkUnixListen(c); err != nil {
 		return nil, err
 	}
@@ -200,6 +203,24 @@ func checkBarkHost(host string) error {
 		}
 	}
 	return nil
+}
+
+// RequireBarkHostEnv: Ist diese Umgebungsvariable gesetzt (die Probe-Unit
+// fw-alarm-trial setzt sie auf den geschlossenen Port http://127.0.0.1:9),
+// ist jede Fassung fehlerhaft, deren wirksames bark_host – der Wert aus der
+// Datei, ohne ihn der Standard – nicht genau so lautet (Prüfung B-04). Das
+// gilt bei jedem Laden: beim Start, bei jedem Neuladen im Betrieb, für die
+// Kopie der letzten gültigen Fassung und für check-config. So kann weder
+// eine von Hand bearbeitete Datei noch eine Zeile in einem mehrzeiligen
+// Text die Probe an Bark bringen.
+const RequireBarkHostEnv = "FW_ALARM_REQUIRE_BARK_HOST"
+
+func checkRequiredBarkHost(host string) error {
+	want := os.Getenv(RequireBarkHostEnv)
+	if want == "" || host == want {
+		return nil
+	}
+	return fmt.Errorf("bark_host ist nicht der Wert, den %s vorschreibt (die Probe darf Bark nicht erreichen)", RequireBarkHostEnv)
 }
 
 // barkHostWarning nennt, was an einem ladbaren bark_host nicht stimmt

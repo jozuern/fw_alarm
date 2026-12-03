@@ -692,3 +692,23 @@ func TestProviderListenerPanic(t *testing.T) {
 		t.Error("der Prüfer läuft nach dem Laufzeitfehler nicht weiter")
 	}
 }
+
+// Mit FW_ALARM_REQUIRE_BARK_HOST kann auch eine im Betrieb geänderte Datei
+// bark_host nicht erweitern: Sie ist fehlerhaft, es gilt die letzte gültige
+// Fassung (Prüfung B-04).
+func TestProviderRequireBarkHost(t *testing.T) {
+	t.Setenv(RequireBarkHostEnv, "http://127.0.0.1:9")
+	d := newConfDir(t)
+	d.write("config.toml", tomlFile(map[string]string{"bark_host": `"http://127.0.0.1:9"`}))
+	p, _, _ := startProvider(t, d)
+	d.write("config.toml", tomlFile(map[string]string{"bark_host": `"https://api.day.app"`, "offline_after_seconds": "240"}))
+	if err := p.Reload(); err == nil || !strings.Contains(err.Error(), RequireBarkHostEnv) {
+		t.Fatalf("Reload: %v", err)
+	}
+	if c := p.Get(); c.BarkHost != "http://127.0.0.1:9" || c.OfflineAfterSeconds == 240 {
+		t.Errorf("es gilt nicht die letzte gute Fassung: %q %d", c.BarkHost, c.OfflineAfterSeconds)
+	}
+	if p.OK() {
+		t.Error("fehlerhafte Fassung gilt als in Ordnung")
+	}
+}

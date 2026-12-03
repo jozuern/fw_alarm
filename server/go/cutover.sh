@@ -528,7 +528,10 @@ cmd_stage() {
     remove_work
 
     step "Prüfen: check-config, check-state"
-    as_fw "$bin" check-config --config "$trial_conf" || { say "FEHLER: check-config lehnt $trial_conf ab"; exit 1; }
+    # Mit der Vorgabe der Probe-Unit: Das Programm selbst verlangt den
+    # geschlossenen Port (es liest bark_host wie beim Start, nicht als Zeile).
+    as_fw env FW_ALARM_REQUIRE_BARK_HOST=http://127.0.0.1:9 "$bin" check-config --config "$trial_conf" \
+        || { rm -f -- "$trial_conf"; say "FEHLER: check-config lehnt $trial_conf ab (bark_host muss genau http://127.0.0.1:9 sein) – entfernt."; exit 1; }
     as_fw "$bin" check-state --config "$trial_conf" || { say "FEHLER: check-state kann $dir nicht lesen"; exit 1; }
 
     # Als Letztes: Die Probe darf Bark nicht erreichen können.

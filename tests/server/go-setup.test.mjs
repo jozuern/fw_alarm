@@ -20,6 +20,9 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 const LIVE = readFileSync(join(repo, 'server/go/systemd/fw-alarm.service'), 'utf8');
 const directives = (text) => text.split('\n').filter((l) => l && !l.startsWith('#'));
 
+// Die Probe-Unit: Das Programm selbst verlangt bei jedem Laden der
+// Konfiguration genau den geschlossenen Port (Prüfung B-04).
+const REQUIRE = 'Environment=FW_ALARM_REQUIRE_BARK_HOST=http://127.0.0.1:9';
 const PRE = `ExecStartPre=/bin/grep -q '^bark_host = "http://127.0.0.1:9"$' /etc/fw-alarm-trial/config.toml`;
 
 test('die Unit hat genau die Werte aus dem Plan (Aufgabe 30)', () => {
@@ -69,7 +72,7 @@ test('--print-trial-unit: dieselbe Unit, eigene Ordner und Konfiguration, kein B
     'ExecStart=/usr/local/bin/fw-alarm serve --config /etc/fw-alarm-trial/config.toml',
     'ExecStopPost=-/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm-trial/config.toml',
     'StateDirectory=fw-alarm-trial', 'RuntimeDirectory=fw-alarm-trial', 'ConfigurationDirectory=fw-alarm-trial',
-    'IPAddressDeny=any', 'IPAddressAllow=localhost', PRE,
+    'IPAddressDeny=any', 'IPAddressAllow=localhost', PRE, REQUIRE,
     // Die Probe gibt nach 5 Starts in 10 min auf (verweigert ExecStartPre den Start).
     'StartLimitIntervalSec=10min', 'StartLimitBurst=5',
   ]) {
@@ -78,7 +81,7 @@ test('--print-trial-unit: dieselbe Unit, eigene Ordner und Konfiguration, kein B
   assert.doesNotMatch(trial, /\/etc\/fw-alarm\/|=fw-alarm$|\[Install\]|WantedBy|^StartLimitIntervalSec=0$/m);
   // Alles andere ist Zeile für Zeile die Unit des echten Dienstes.
   const changed = /^(Description|ExecStart|ExecStopPost|StateDirectory|RuntimeDirectory|ConfigurationDirectory|StartLimitIntervalSec)=|^\[Install\]$|^WantedBy=/;
-  const added = new Set(['IPAddressDeny=any', 'IPAddressAllow=localhost', 'StartLimitBurst=5', PRE]);
+  const added = new Set(['IPAddressDeny=any', 'IPAddressAllow=localhost', 'StartLimitBurst=5', PRE, REQUIRE]);
   assert.deepEqual(
     directives(trial).filter((l) => !changed.test(l) && !added.has(l)),
     directives(LIVE).filter((l) => !changed.test(l)),

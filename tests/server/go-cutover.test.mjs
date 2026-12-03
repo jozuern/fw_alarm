@@ -130,7 +130,8 @@ put(bin, 'sleep', [
 
 const FW = [
   '#!/usr/bin/env bash',
-  `${LOG} "fw-alarm $*" >> "$FAKE_VM/calls.log"`,
+  // Eine Vorgabe für bark_host (FW_ALARM_REQUIRE_BARK_HOST) steht mit im Protokoll.
+  `${LOG} "fw-alarm \${FW_ALARM_REQUIRE_BARK_HOST:+(bark_host=$FW_ALARM_REQUIRE_BARK_HOST) }$*" >> "$FAKE_VM/calls.log"`,
   FAILS,
   'cmd=$1; shift',
   'case "$cmd" in',
@@ -530,7 +531,10 @@ test('stage: --scrub-keys, kein systemctl, die Konfiguration der Probe mit dem g
   assert.match(conf, /^# listen = "0\.0\.0\.0:80"$/m); // Kommentare bleiben
   assert.match(conf, /^control_socket = "\/run\/fw-alarm-trial\/control\.sock"$/m);
   assert.match(conf, new RegExp(`^state_dir = "${dir}"$`, 'm'));
-  assert.ok(at(r.calls, /^fwalarm fw-alarm check-config --config \S+etc\/fw-alarm-trial\/config\.toml$/) >= 0);
+  // check-config prüft die Probe mit der Vorgabe des geschlossenen Ports –
+  // das Programm liest bark_host selbst (Prüfung B-04), nicht nur die Zeile.
+  assert.ok(at(r.calls, /^fwalarm fw-alarm \(bark_host=http:\/\/127\.0\.0\.1:9\) check-config --config \S+etc\/fw-alarm-trial\/config\.toml$/) >= 0,
+    r.calls.join('\n'));
   assert.equal(r.lines.at(-1), 'bark_host = "http://127.0.0.1:9" – geschlossener Port: die Probe kann nichts an Bark senden.');
   assert.equal(vm.has('var/lib/fw-alarm-cutover'), false);
   // Der Betrieb bleibt unberührt.
