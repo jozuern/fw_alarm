@@ -74,6 +74,9 @@ func New(cfg func() *config.Config, clk clock.Clock, log *slog.Logger) *Client {
 		log = slog.Default()
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	// Nie über einen Proxy aus der Umgebung (HTTPS_PROXY …): Er sähe jeden
+	// Alarm, bei einem http-bark_host samt Key (Prüfung C-4).
+	tr.Proxy = nil
 	tr.DialContext = (&net.Dialer{Timeout: connectTimeout}).DialContext
 	tr.TLSHandshakeTimeout = connectTimeout
 	return &Client{

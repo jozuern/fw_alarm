@@ -368,3 +368,14 @@ func TestRoundsOnlyForOpenJobs(t *testing.T) {
 		}
 	}
 }
+
+// Bark wird nie über einen Proxy aus der Umgebung erreicht (Prüfung C-4):
+// Ein HTTPS_PROXY in der Umgebung des Dienstes leitete sonst jeden Alarm
+// still über ihn (bei einem http-bark_host samt Key im Pfad).
+func TestNoProxyFromEnvironment(t *testing.T) {
+	c := New(func() *config.Config { return &config.Config{} }, clock.Real(), nil)
+	tr, ok := c.http.Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Errorf("Transport %T mit Proxy-Regel %v", c.http.Transport, ok && tr.Proxy != nil)
+	}
+}
