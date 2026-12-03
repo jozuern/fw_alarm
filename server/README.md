@@ -346,7 +346,17 @@ scp -i ~/.ssh/oci_fw_alarm -r server/go ubuntu@<IP>:fw-server-go
 | `/root/fw-alarm-php-sicherung/` | letzte Sicherung der PHP-Daten, beim Umschalten angelegt | root 0700 |
 
 Dienste: `fw-alarm` (immer), `fw-alarm-ballast` (nur mit
-`/etc/fw-alarm/ballast`), `cloudflared`. Nginx, PHP-FPM und
+`/etc/fw-alarm/ballast`), `cloudflared`. Nach jedem Ende von `fw-alarm` ruft
+systemd `fw-alarm report-failure` (eine Bark-Meldung nach einem Absturz,
+höchstens eine je 30 min) – von Hand nicht aufrufen: Als root lehnt es ab,
+und ohne `SERVICE_RESULT` von systemd meldet es nichts.
+
+Cookies des Dashboards: Über die öffentliche Adresse (HTTPS) heißen sie
+`__Host-boss925_dashboard` (Sitzung) und `__Host-boss925_device`
+(Geräte-Ausweis) – nur so kann keine andere Seite unter `tunero.dev` eins
+unterschieben. Direkt auf der VM über http (`curl http://127.0.0.1:8080`)
+heißen sie ohne `__Host-`. Beim Umschalten meldet sich deshalb jeder einmal
+neu an (die PHP-Cookies hießen anders). Nginx, PHP-FPM und
 `fw-alarm-cron.timer` sind nach dem Umschalten aus, Nginx und PHP-FPM
 zusätzlich **maskiert** (die VM startet für Updates von selbst neu – PHP darf
 danach nie wieder auf alten Daten antworten); bis zum Aufräumen bleiben sie
@@ -555,6 +565,11 @@ Die Schritte – genau in dieser Reihenfolge:
      lässt es sich nicht gleich beheben: Rückweg (unten).
    - Bricht die SSH-Verbindung ab, läuft es trotzdem zu Ende (in `tmux`
      ohnehin); die ganze Ausgabe steht in `/root/fw-cutover-switch-<Zeit>.log`.
+   - Strg+C vor dem Start von `fw-alarm`: Es stellt PHP wieder her (wie bei
+     einem Fehler, Rückgabe 1) und überhört dabei jedes weitere Strg+C –
+     abwarten. Strg+C danach: `ACHTUNG` mit dem Stand (PHP aus und maskiert,
+     `fw-alarm` vielleicht schon an, Probe-Sperre nicht geprüft), Rückgabe 3 –
+     `health` ansehen, sonst Rückweg.
 6. **NAS, sofort danach:** Halt aufheben (`bridge_hold.php` löschen), die
    im Halt notierten Stumm/Laut-Aufrufe nachholen (`nas_bridge/README.md`).
 7. **Prüfen:** `sudo bash ~/fw-server-go/check.sh local` (VM) und
@@ -613,7 +628,8 @@ tmux new -s rueckweg             # nach einem Verbindungsabbruch: tmux attach -t
 sudo bash ~/fw-server-go/rollback.sh
 ```
 
-Es hebt die Empfängerliste der Go-Fassung auf
+Vom Anhalten von `fw-alarm` bis PHP läuft überhört es Strg+C (sonst liefe
+danach keine Fassung). Es hebt die Empfängerliste der Go-Fassung auf
 (`/root/fw-rueckweg-liste-<Zeit>.txt`, auch auf dem Bildschirm), schaltet
 `fw-alarm` (und den Ballast) ab, wartet, bis Port 8080 frei ist, gibt Nginx
 und PHP-FPM frei und startet sie. Dann wartet es **bis zu 5 min** auf einen
@@ -650,13 +666,22 @@ sudo systemd-run --wait -p IPAddressDeny=any -p IPAddressAllow=localhost curl -m
 sudo bash ~/fw-server-go/cutover.sh stage /var/lib/fw-alarm-trial
 ```
 
+Die Probe-Unit setzt `FW_ALARM_REQUIRE_BARK_HOST=http://127.0.0.1:9`: Das
+Programm lehnt dann jede Konfiguration ab, deren `bark_host` (so wie es ihn
+liest) anders lautet – beim Start, bei jedem Neuladen und bei
+`check-config`; eine im Betrieb geänderte Datei bringt die Probe so nie an
+Bark (es gilt weiter die letzte gültige). Wer die Probe-Konfiguration von
+Hand prüft, setzt die Variable ebenso:
+`sudo -u fwalarm env FW_ALARM_REQUIRE_BARK_HOST=http://127.0.0.1:9 fw-alarm check-config --config /etc/fw-alarm-trial/config.toml`.
+
 `stage` liest die PHP-Daten nur, schreibt den Zustand nach
 `/var/lib/fw-alarm-trial` (nur genau dieser Ordner wird angenommen – er
 gehört der Probe-Unit; ein Verweis dort wird abgelehnt) und die
 Konfiguration nach `/etc/fw-alarm-trial/config.toml`
 (`bark_host = "http://127.0.0.1:9"`, `listen = "127.0.0.1:8082"`). Es zeigt
 `Bark-Keys ersetzt: <n>, verblieben: 0` und als letzte Zeile die
-Bestätigung des geschlossenen Ports. Ein **zweites `stage`** braucht einen
+Bestätigung des geschlossenen Ports (geprüft mit `check-config` unter
+`FW_ALARM_REQUIRE_BARK_HOST` und am Text der Datei). Ein **zweites `stage`** braucht einen
 leeren Ordner: vorher `sudo systemctl stop fw-alarm-trial` und
 `sudo rm -rf /var/lib/fw-alarm-trial`.
 

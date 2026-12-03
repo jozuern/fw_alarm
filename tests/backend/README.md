@@ -273,7 +273,10 @@ nirgends `bark_host` vor einem `=` und nie `"""`/`'''` – wer eine kaputte
 Datei braucht, schreibt die Zeile plus seinen Unsinn. Dateinamen in
 `backend.files` gibt es nur in einer Schreibweise (klein, `a-z 0-9 . _ -`,
 kein Punkt am Ende). `backend.cli()` nimmt einen eigenen Schalter für
-Konfiguration oder Kopie (jede Schreibweise) nur bei `check-config` an. Ein Lauf
+Konfiguration oder Kopie (jede Schreibweise) nur bei `check-config` an; jeder
+Befehl, der `--last-good` kennt (`serve`, `health`, `check`, `flush`,
+`reload`, `stop`, `report-failure`), bekommt die Kopie des Prüfstands – nie
+die am Standardort, die der Wächter nie sah. Ein Lauf
 mit `reset()` vor jedem Fall dauert dadurch etwa eine halbe Sekunde pro Fall
 länger als unter PHP.
 

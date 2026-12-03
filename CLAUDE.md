@@ -154,13 +154,33 @@ ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
   nichts da und keine Spur → Neuanfang; sonst **Notbetrieb** (Alarm an die
   Not-Kopie, sonst an `bark_keys_alarm`; Änderungen abgelehnt; heraus nur
   über eine zurückgespielte Sicherung). Ein Start nach `state-bump` oder
-  erneuter Übernahme beendet alle Sitzungen. Nummern, die die Box meldet
-  (`keys_version`, Befehlsnummer), zählen nur bis 2^30; einen Zustand mit
-  Version oder Befehlsnummer über 2^31−1 sichert die Ablage nicht. Eine
-  Änderung, die eine Regel des Zustands verletzt (Fehler im Programm), steht
+  erneuter Übernahme beendet alle Sitzungen; je Konto höchstens 32
+  Sitzungen (Admin und Lese-Konto getrennt, `model.MaxSessionsPerAccount`):
+  eine Anmeldung darüber beendet die am längsten unbenutzten dieses Kontos,
+  nie die neue; ein Start kürzt eine größere `sessions.json` ebenso. Nummern,
+  die die Box meldet (`keys_version`, Befehlsnummer), zählen nur bis 2^30;
+  einen Zustand mit Version oder Befehlsnummer über 2^31−1 sichert die
+  Ablage nicht. Eine Änderung, die eine Regel des Zustands verletzt (Fehler im Programm), steht
   im Journal und wird mit `code: invalid` abgelehnt. Ein Programm pro
   Datenordner (`server.lock`); wer dort schreibt (`serve`, `state-bump`,
   `import-php`), muss Besitzer des Ordners sein – als root abgelehnt.
+- HTTP-Regeln aus der Sicherheits-Durchsicht (Aufgabe 33, `internal/web`):
+  Cookies bei HTTPS (direkt TLS oder `X-Forwarded-Proto: https` vom
+  vertrauten Proxy – dieselbe Regel wie `Secure`) heißen
+  `__Host-boss925_dashboard`/`__Host-boss925_device` (`Path=/`, `Secure`,
+  nie `Domain`), und nur diese Namen zählen; über http (Prüfstand) die Namen
+  ohne Vorsilbe. Unter mehreren Cookies eines Namens werden die ersten 16
+  angesehen, beim Sitzungs-Cookie gilt eine lebende Sitzung des Admins vor
+  einer des Lese-Kontos (eine untergeschobene Lese-Sitzung stuft ihn nie
+  zurück). Rümpfe: alle zusammen höchstens 16 MiB im Speicher (jeder seine
+  angekündigte Länge, ohne Angabe 64 kB, `bodybudget.go`), Lesen höchstens
+  10 s; große (über 8 kB) bekommen die letzten 4 MiB nie und sofort 503,
+  kleine – jeder echte Rumpf: Box, Alarm, Anmeldung, Kurzbefehl – dürfen sie
+  nehmen und warten bis 1 s. Fiel vom Formular etwas weg (über 1000 Paare,
+  ein Teil, der kein Feld ist, kaputtes multipart – `web.Form.Truncated`),
+  senden „Alarm an alle“, Entwarnung, Nachsendung und Demo-Alarm NICHTS
+  (400). Anmeldung: Prüft schon ein Versuch aus der Lese-Ausweis-Reihe, geht
+  ein frei werdender Platz zuerst an die allgemeine Reihe.
 - Prüf-Lauf im Server (`internal/watch`, ersetzt den Timer): voller Lauf
   60 s nach dem Start, dann alle `check_interval_seconds` (900) und bei
   `fw-alarm check` – Abschnitte, Reihenfolge (Außen-Wächter zuletzt) und
@@ -193,7 +213,13 @@ ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
   (`send_guard_keys`, `timezone`, `send_guard_until`). Die Probe-Sperre
   (`send_guard_keys`/`send_guard_until`, Entwurf §10) setzt die EINE
   Funktion durch, über die jeder Versand geht: Bis zur Zeit geht nichts an
-  andere Keys; sie endet von selbst. Im
+  andere Keys; sie endet von selbst – spätestens 3 h nach dem Laden der
+  Fassung, gemessen als vergangene Zeit (monoton; ein Rücksprung der Uhr
+  verlängert sie nie, ohne monotone Ablesung endet sie dann). Ist die
+  Umgebungsvariable `FW_ALARM_REQUIRE_BARK_HOST` gesetzt (die Probe-Unit
+  setzt `http://127.0.0.1:9`), ist jede Fassung mit anderem wirksamem
+  `bark_host` fehlerhaft – bei jedem Laden, Neuladen, für die Kopie und
+  `check-config`. Bark nie über einen Proxy der Umgebung (`Proxy: nil`). Im
   laufenden Server prüft ein Hintergrund-Prüfer die Datei alle 2 s; eine
   geänderte Fassung – gültig oder fehlerhaft – gilt bzw. gilt als fehlerhaft
   erst, wenn sie 2 s später unverändert ist (eine halb geschriebene Datei
@@ -212,7 +238,9 @@ ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
   weg),
   `fw-alarm check-state [--config <datei>] [--list]` (Rückgabe 0 nur bei
   lesbarer `state.json` – die Vorfassung zählt nicht; `--list` je Empfänger
-  id, Name, Key maskiert, laut/stumm/dauerhaft, nie Key oder Token),
+  id, Name, Key maskiert, laut/stumm/dauerhaft, nie Key oder Token; Namen
+  wie alle Ausgaben ins Terminal über `textde.OneLine` – C0, DEL, C1 und
+  Richtungszeichen werden Leerzeichen),
   `fw-alarm state-bump [--config <datei>]` (nach dem Zurückspielen einer
   Sicherung, nur unter `server.lock` und nur als Besitzer des Datenordners –
   `sudo -u fwalarm fw-alarm state-bump`, als root abgelehnt: Rücksprung-Regel
@@ -222,10 +250,12 @@ ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
   [--drop-recipient <id>|@<Stelle>]… [--drop-config-key <name>]…
   [--send-guard-minutes <1–180>] [--scrub-keys]` bzw. `… --preflight`
   (einmalige Übernahme beim Umschalten, `internal/phpimport`, geht mit
-  Aufgabe 37: liest den alten Ordner nur; ein Empfänger, der sich nicht eins
-  zu eins übernehmen lässt, bricht ab, bevor etwas geschrieben ist; Nummern
-  über allem Bisherigen, kein Lebenszeichen; schreibt über `store.Import`
-  unter `server.lock`, nur als Besitzer des neuen Ordners; `state_dir` der
+  Aufgabe 37: liest den alten Ordner nur, und nur gewöhnliche Dateien – kein
+  Verweis, keine Pipe, kein Gerät; Verlauf höchstens 64 MiB, jede andere
+  Datei und `config.json` höchstens 4 MiB, sonst Abbruch vorab; ein
+  Empfänger, der sich nicht eins zu eins übernehmen lässt, bricht ab, bevor
+  etwas geschrieben ist; Nummern über allem Bisherigen, kein Lebenszeichen;
+  schreibt über `store.Import` unter `server.lock`, nur als Besitzer des neuen Ordners; `state_dir` der
   geschriebenen `config.toml` = der befüllte Ordner; `--force` =
   Rücksprung-Regel, `sessions.json` entfällt; `--preflight` nennt, was ein
   Umschalten verbietet, und die Offline-Schwelle; `--send-guard-minutes`
@@ -243,7 +273,9 @@ ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
   `ExecStopPost`: nach einem Absturz EINE Bark-Meldung an `bark_key_status`,
   höchstens eine je 30 min, Merker `crash-reported` neben dem Steuer-Socket,
   sonst im Datenordner, wenn er dem Aufrufer gehört – ohne schreibbaren
-  Merker keine Meldung) und die
+  Merker keine Meldung; nur eine gewöhnliche Datei, nie über einen Verweis
+  geöffnet oder angelegt; als root abgelehnt, ohne `SERVICE_RESULT` (von
+  Hand) nichts gemeldet – beides Rückgabe 1) und die
   Befehle an den laufenden Server über den Steuer-Socket `control_socket`:
   `health` (`running=1`, `version=`, `state=`, `save_ok=`, `config_ok=`, wen
   ein Alarm jetzt erreichte aus `dashapi.RecipientsNow` – `alarm_mode=`,
@@ -258,11 +290,14 @@ ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
   `tests/server/go-*.test.mjs`): `systemd/fw-alarm.service` (Benutzer
   `fwalarm`, Härtung, `Restart=always`, `WatchdogSec=180`, `MemoryMax=256M`,
   `ExecStopPost=-…report-failure` – das `-`, damit eine gescheiterte Meldung
-  nicht als Fehlschlag des Dienstes zählt), `systemd/fw-alarm-ballast.service`
+  nicht als Fehlschlag des Dienstes zählt; dazu `ProtectProc=invisible`,
+  `ProcSubset=pid`, `PrivateIPC=yes`, `RemoveIPC=yes` – Go liest unter
+  `/proc` nur `/proc/self`), `systemd/fw-alarm-ballast.service`
   (Oracles 20-%-Regel, eingeschaltet nur, wenn `/etc/fw-alarm/ballast`
   existiert), `setup.sh [--trial]` (Units und `/etc/fw-alarm`, schaltet
   nichts ein; `--trial`: Probe-Unit `fw-alarm-trial` aus derselben Datei –
-  nur Adressen der VM, Start nur mit `bark_host = "http://127.0.0.1:9"`,
+  nur Adressen der VM, Start nur mit `bark_host = "http://127.0.0.1:9"`
+  (die Zeile per grep UND `FW_ALARM_REQUIRE_BARK_HOST` in der Unit),
   nach 5 Starts in 10 min Schluss), `deploy.sh [--install-only] <rev>`,
   `backup.sh`, `check.sh local|public`, `cutover.sh preflight|stop-timer|
   switch [--force]|stage /var/lib/fw-alarm-trial` (Umschalten: Nginx und
@@ -270,10 +305,14 @@ ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
   `/root/fw-alarm-php-sicherung/`, `config.php` als JSON nur in
   `/var/lib/fw-alarm-cutover` (fwalarm 0700, in jedem Ausgang gelöscht),
   Übernahme IMMER mit `--send-guard-minutes 90`; scheitert etwas vor dem
-  Start von `fw-alarm`, läuft PHP wieder; `stage` nur in genau diesen Ordner
-  und immer mit `--scrub-keys`), `rollback.sh [--force]` (nur am Abend des
-  Umschaltens, nach 12 h nur mit `--force`; den alten Timer erst nach einem
-  Status-Push der Box und einem Aufruf des Außen-Wächters),
+  Start von `fw-alarm`, läuft PHP wieder – nach dem ersten Strg+C/TERM
+  überhört es jedes weitere, bis PHP läuft; ein Strg+C nach dem Einschalten
+  von `fw-alarm` sagt ACHTUNG mit Stand und `rollback.sh` (Rückgabe 3);
+  `stage` nur in genau diesen Ordner, immer mit `--scrub-keys`, geprüft mit
+  `check-config` unter `FW_ALARM_REQUIRE_BARK_HOST`), `rollback.sh [--force]`
+  (nur am Abend des Umschaltens, nach 12 h nur mit `--force`; Strg+C/TERM
+  überhört vom Anhalten von Go, bis PHP läuft; den alten Timer erst nach
+  einem Status-Push der Box und einem Aufruf des Außen-Wächters),
   `config.example.toml`, `cloudflared/config.yml.example` (Unix-Socket,
   Aufgabe 37).
 - Prüfen auf dem PC: `bash tools/check-go.sh` (nur Go: gofmt,

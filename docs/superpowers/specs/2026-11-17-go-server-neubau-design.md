@@ -1379,3 +1379,62 @@ Grund; diese Liste ist das Verzeichnis. Die Tests dazu nennt die Tabelle
 | `check.sh`: Nginx und PHP-FPM maskiert, alter Timer aus | ein Neustart der VM darf PHP nie zurückbringen | §13 |
 | Ausgabe des Gleichlaufs ohne persönliche Daten | die Kopie echter Daten trägt Namen, Telefonnummern, Tokens | §11.7 |
 | Feldnamen wie PHP (`phpVarName`), Merker mit Beginn 0, verlorener erster Push einer neuen Box | schon während des Baus eingetragen | §6.4, §7, §6.2 |
+
+### Sicherheits-Durchsicht (Aufgabe 33, Stand 03.12.2026)
+
+Drei Durchsichten – HTTP von außen (A), Rechner und Betrieb (B), Alarmweg,
+Daten und Lieferkette (C) – fanden keine kritische Lücke. Entschieden und
+umgesetzt:
+
+- **A-1 Sitzungen ohne Grenze:** je Konto höchstens 32 (Admin und Lese-Konto
+  getrennt); eine Anmeldung darüber beendet die am längsten unbenutzten
+  dieses Kontos, nie die neue; ein Start kürzt `sessions.json` ebenso – wer
+  das Lese-Passwort kennt, kann den Speicher nicht mehr füllen (§8).
+- **A-2 Untergeschobene Cookies:** bei HTTPS (dieselbe Regel wie `Secure`)
+  heißen beide Cookies `__Host-boss925_dashboard`/`__Host-boss925_device`
+  (`Path=/`, `Secure`, nie `Domain`) und nur diese zählen, über http die
+  Namen ohne Vorsilbe; unter mehreren Sitzungs-Cookies gilt eine lebende des
+  Admins vor einer des Lese-Kontos, angesehen werden 16 statt 4. Alle melden
+  sich beim Umschalten einmal neu an (§6.8, §8, §10).
+- **C-1 Rümpfe im Speicher:** zusammen höchstens 16 MiB, Lesen höchstens
+  10 s; große Rümpfe (über 8 kB) nie im Rückhalt von 4 MiB und ohne Warten
+  (sofort 503), kleine – jeder echte – dürfen ihn nehmen und warten bis
+  1 s. Ein eigener Rückhalt für Angemeldete geht nicht: Geprüft wird erst
+  nach dem Rumpf, das Token der Box steht darin (§6.4).
+- **C-5 Unvollständiges Formular:** fiel vom Rumpf etwas weg (über 1000
+  Paare, ein Teil ohne Feld, kaputtes multipart), senden „Alarm an alle“,
+  Entwarnung, Nachsendung und Demo-Alarm nichts (400) – eine verlorene
+  Auswahl wird nie still „an alle“ (anders als PHP; §6.4).
+- **B-01 Signale beim Umschalten:** nach dem ersten Strg+C/TERM überhört
+  `cutover.sh switch` jedes weitere, bis PHP wieder läuft; ein Strg+C nach
+  dem Einschalten von `fw-alarm` sagt ACHTUNG mit Stand und `rollback.sh`
+  (Rückgabe 3); `rollback.sh` überhört sie vom Anhalten von Go, bis PHP
+  läuft (§12.5).
+- **C-2 Probe-Sperre:** endet auch, sobald seit dem Laden der Fassung 3 h
+  vergangen sind, monoton gemessen; ohne monotone Ablesung endet sie, wenn
+  die Zeit rückwärts geht (§10).
+- **B-02 `report-failure`:** als root abgelehnt, ohne `SERVICE_RESULT`
+  nichts gemeldet, Merker nur als gewöhnliche Datei, nie über einen Verweis
+  (§6.7).
+- **B-04 Probe-Unit:** `FW_ALARM_REQUIRE_BARK_HOST` – ist sie gesetzt, ist
+  jede Fassung mit anderem wirksamem `bark_host` fehlerhaft, bei jedem Laden
+  und Neuladen; die Probe-Unit setzt sie, `stage` prüft damit (§10).
+- **C-4:** Bark nie über einen Proxy aus der Umgebung.
+- **C-3:** Der Prüfstand gibt auch `report-failure` seine Kopie
+  (`--last-good`).
+- **B-07 Unit:** dazu `ProtectProc=invisible`, `ProcSubset=pid`,
+  `PrivateIPC=yes`, `RemoveIPC=yes` (bestätigt bei der Probe auf der VM;
+  §13).
+- **B-11 Übernahme:** liest nur gewöhnliche Dateien, Verlauf höchstens
+  64 MiB, sonst höchstens 4 MiB – sonst Abbruch, bevor etwas geschrieben
+  ist (§9).
+- **A-3 Anmeldung:** Prüft schon ein Versuch aus der Lese-Ausweis-Reihe,
+  geht ein frei werdender Platz zuerst an die allgemeine Reihe – der Admin
+  an einem neuen Gerät wird nicht mehr ausgehungert (§6.8).
+- **B-12 Ausgaben ins Terminal:** auch C1- und Richtungszeichen werden
+  Leerzeichen (`textde.OneLine`).
+
+Bewusst nicht geändert: A-4 (Zeitunterschied bei verschieden teuren Hashes –
+beide aus `fw-alarm hash-password`), B-03 (lokale Benutzer als „Tunnel“ –
+der Unix-Socket kommt mit Aufgabe 37), B-05, B-06, B-08, B-09, B-10, C-6 und
+die übrigen Hinweise.
