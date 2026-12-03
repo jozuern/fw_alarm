@@ -42,22 +42,25 @@ type formPair struct {
 // ParseForm liest den Rumpf (höchstens 64 kB) und zerlegt ihn. false: Die
 // Anfrage ist schon beantwortet – 413, wenn der Rumpf zu groß ist (sofort,
 // ohne den Rest zu lesen; siehe answerTooLarge), 400, wenn er sich nicht
-// lesen ließ (eine abgebrochene Übertragung wird nie halb ausgewertet). Die
-// Grenze gilt für jede Methode; Felder hat nur ein POST. Ein Handler ruft
-// ParseForm höchstens einmal – der Rumpf ist danach gelesen.
+// lesen ließ (eine abgebrochene Übertragung wird nie halb ausgewertet, auch
+// keine, die länger als 10 s braucht), 503, wenn der Speicher für Rümpfe
+// gerade belegt ist (bodybudget.go). Die Grenze gilt für jede Methode;
+// Felder hat nur ein POST. Ein Handler ruft ParseForm höchstens einmal – der
+// Rumpf ist danach gelesen.
 func ParseForm(w http.ResponseWriter, r *http.Request) (*Form, bool) {
 	if r.ContentLength > maxBody {
 		answerTooLarge(w)
 		return nil, false
 	}
 	var body []byte
-	if r.Body != nil {
-		var err error
-		// Höchstens ein Byte mehr als erlaubt: daran erkennt man "zu groß",
-		// auch ohne angegebene Länge (chunked).
-		body, err = io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if r.Body != nil && r.Body != http.NoBody {
+		b, done, busy, err := readBody(w, r)
+		if busy {
+			return nil, false
+		}
+		defer done()
 		switch {
-		case len(body) > maxBody:
+		case len(b) > maxBody:
 			answerTooLarge(w)
 			return nil, false
 		case err != nil:
@@ -65,6 +68,7 @@ func ParseForm(w http.ResponseWriter, r *http.Request) (*Form, bool) {
 			w.WriteHeader(http.StatusBadRequest)
 			return nil, false
 		}
+		body = b
 	}
 	f := &Form{index: map[string]int{}}
 	if r.Method != http.MethodPost {

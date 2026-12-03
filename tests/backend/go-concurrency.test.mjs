@@ -4,6 +4,7 @@
 // PHP lässt sich das nicht prüfen (der Test-Server von PHP bedient nur eine
 // Anfrage zugleich, README). Nur Go.
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
   ADMIN, BACKEND_KIND, STATUS_KEY, box, rawLogin, request, session, sleep, startBackend, waitFor,
@@ -148,6 +149,46 @@ describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'n
       assert.equal(res.http, 200, `Abfrage ${i}: ${JSON.stringify(res).slice(0, 200)}`);
       assert.equal(res.ok, true);
       assert.equal(res.status.device_id, 'fw-box-1');
+    }
+  });
+
+  // Speicher für Rümpfe (Prüfung C-1): Jeder Rumpf wird vor jeder Prüfung
+  // gelesen. 300 Verbindungen kündigen 64 kB an, senden ein Byte weniger und
+  // schweigen - wer keinen Platz bekommt, erhält sofort 503; die kleinen
+  // Anfragen von Box und Dashboard kommen trotzdem durch.
+  it('300 festgehaltene 64-kB-Rümpfe: Status, Poll und Liste der Box und "Alarm an alle" kommen durch', async () => {
+    await admin.addKey('Anna', ANNA_KEY);
+    const url = new URL(backend.base);
+    const head = 'POST /api/status.php HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\n'
+      + 'Content-Length: 65536\r\n\r\n';
+    const body = 'a='.padEnd(65535, 'x');
+    const socks = [];
+    const firstLines = [];
+    try {
+      for (let i = 0; i < 300; i++) {
+        const sock = net.connect(Number(url.port), url.hostname);
+        sock.on('error', () => {});
+        sock.once('data', (d) => firstLines.push(String(d).split('\r\n')[0]));
+        sock.write(head + body);
+        socks.push(sock);
+      }
+      await waitFor(() => firstLines.filter((l) => l.startsWith('HTTP/1.1 503')).length >= 100,
+        '503 für die, die keinen Platz bekommen', 10000);
+      for (const [name, call, want] of [
+        ['Status-Push', () => b.status(), (r) => r.text === 'OK\n'],
+        ['Status-Push (alte Firmware)', () => b.oldStatus(), (r) => r.text === 'OK\n'],
+        ['Poll', () => b.poll(), (r) => r.status === 200 && r.text.startsWith('ok=1')],
+        ['Liste', () => b.keys(), (r) => r.status === 200 && r.text.startsWith('ok=1')],
+      ]) {
+        const { ms, value } = await timed(call);
+        assert.ok(want(value), `${name}: ${value.status} ${value.text.slice(0, 80)}`);
+        assert.ok(ms < 2 * QUICK_MS, `${name} brauchte ${Math.round(ms)} ms`);
+      }
+      const res = await alarm();
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.equal(res.message, '1/1 Empfänger erreicht.');
+    } finally {
+      for (const sock of socks) sock.destroy();
     }
   });
 
