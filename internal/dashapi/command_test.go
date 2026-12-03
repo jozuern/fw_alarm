@@ -363,3 +363,30 @@ func TestASCIIUpper(t *testing.T) {
 		}
 	}
 }
+
+// Der Demo-Alarm über die Box mit unvollständigem Formular (Prüfung C-5):
+// 400, kein Befehl angelegt.
+func TestEnqueueAlarmTruncatedForm(t *testing.T) {
+	b := commandBench(t)
+	b.demoReady()
+	admin := b.admin()
+	var filler strings.Builder
+	for i := range 999 {
+		fmt.Fprintf(&filler, "&f%d=1", i)
+	}
+	for what, a := range map[string]answer{
+		"1001 Paare": admin.callRaw("action=enqueue&type=ALARM&expect_demo=1" + filler.String()),
+		"Datei-Teil": admin.callMultipart("action", "enqueue", "type", "ALARM", "expect_demo", "1", "datei:x", "1"),
+	} {
+		if a.code != 400 || a.m["ok"] != false || a.str("message") != msgTruncated {
+			t.Errorf("%s: %d %s", what, a.code, a.raw)
+		}
+	}
+	if b.cur() != nil {
+		t.Errorf("Befehl angelegt: %+v", b.cur())
+	}
+	// Gegenprobe: vollständig – angelegt.
+	if a := admin.call("action", "enqueue", "type", "ALARM", "expect_demo", "1"); a.m["ok"] != true {
+		t.Errorf("vollständig: %d %s", a.code, a.raw)
+	}
+}

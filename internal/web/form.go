@@ -28,9 +28,18 @@ const maxFormPairs = 1000
 // seines ersten Auftretens, mit seinem letzten Auftreten (Text oder Liste).
 // Namen und Werte sind gültiges UTF-8.
 type Form struct {
-	pairs []formPair     // Einträge in der Reihenfolge des Rumpfs
-	index map[string]int // Name → Stelle in pairs
+	pairs     []formPair     // Einträge in der Reihenfolge des Rumpfs
+	index     map[string]int // Name → Stelle in pairs
+	truncated bool           // etwas aus dem Rumpf fiel weg (Truncated)
 }
+
+// Truncated sagt, ob vom Rumpf etwas nicht als Feld ankam: Paare über die
+// Grenze von 1000 hinaus, ein multipart-Teil, der kein Feld ist (Datei, ohne
+// Namen, ohne brauchbare Content-Disposition), oder ein kaputter
+// multipart-Rumpf. Wer sendet, lehnt so ein Formular ab (Prüfung C-5): Eine
+// Nachsendung, deren Auswahl (only_ids) wegfiel, würde sonst still zum
+// Versand an alle.
+func (f *Form) Truncated() bool { return f.truncated }
 
 // formPair: ein Eintrag; list = in PHP eine Liste (a[]=…, a[x]=…) – als
 // Feld nie lesbar, value bleibt dann leer.
@@ -219,6 +228,7 @@ func (f *Form) parseURLEncoded(body []byte) {
 		name, value, _ := strings.Cut(pair, "=")
 		f.add(phpURLDecode(name), phpURLDecode(value))
 	}
+	f.truncated = s != ""
 }
 
 // phpURLDecode entschlüsselt wie PHPs urldecode: "+" wird ein Leerzeichen,
@@ -267,28 +277,35 @@ func unhex(c byte) byte {
 func (f *Form) parseMultipart(ctype string, body []byte) {
 	_, params, err := mime.ParseMediaType(ctype)
 	if err != nil || params["boundary"] == "" {
+		f.truncated = len(body) > 0
 		return
 	}
 	mr := multipart.NewReader(bytes.NewReader(body), params["boundary"])
-	for n := 0; n < maxFormPairs; n++ {
+	for n := 0; ; n++ {
 		part, err := mr.NextRawPart()
-		if err != nil {
-			return // io.EOF: fertig; sonst kaputt – was vollständig war, gilt
+		switch {
+		case err == io.EOF:
+			return // fertig
+		case err != nil:
+			f.truncated = true // kaputt – was vollständig war, gilt
+			return
+		case n == maxFormPairs:
+			f.truncated = true // ein Teil über die Grenze hinaus
+			return
 		}
 		value, err := io.ReadAll(part)
 		if err != nil {
+			f.truncated = true
 			return
 		}
 		_, disp, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
-		if err != nil {
+		name, named := disp["name"]
+		_, isFile := disp["filename"]
+		if err != nil || isFile || !named {
+			f.truncated = true // kein Feld: übergangen
 			continue
 		}
-		if _, isFile := disp["filename"]; isFile {
-			continue
-		}
-		if name, ok := disp["name"]; ok {
-			f.add(name, string(value))
-		}
+		f.add(name, string(value))
 	}
 }
 

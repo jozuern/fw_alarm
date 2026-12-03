@@ -345,6 +345,18 @@ func TestFormMultipartParts(t *testing.T) {
 	if got := strings.Join(pairsOf(f), "&"); got != "anhang=Y&qp=a=3Db&a+b%20=x+y%20&a=1" {
 		t.Errorf("Felder %q", got)
 	}
+	// Teile, die keine Felder sind, fielen weg: unvollständig (Prüfung C-5).
+	if !f.Truncated() {
+		t.Error("übergangene Teile: nicht als unvollständig vermerkt")
+	}
+	mpType, mpBody := multipartBody(t, "a", "1", "b", "2")
+	if f := parse(t, postForm("/", mpType, mpBody)); f.Truncated() {
+		t.Error("vollständiger multipart-Rumpf als unvollständig vermerkt")
+	}
+	mpType, mpBody = multipartBody(t, "a", "1", "datei:only_ids", "2")
+	if f := parse(t, postForm("/", mpType, mpBody)); !f.Truncated() || f.Has("only_ids") {
+		t.Error("Datei-Teil: nicht als unvollständig vermerkt")
+	}
 }
 
 // Ein kaputter multipart-Rumpf: was vor dem Fehler vollständig war, gilt.
@@ -352,8 +364,8 @@ func TestFormBrokenMultipart(t *testing.T) {
 	mpType, mpBody := multipartBody(t, "a", "1", "b", "2")
 	cut := strings.LastIndex(mpBody, "\r\n--")
 	f := parse(t, postForm("/", mpType, mpBody[:cut]))
-	if !f.Has("a") || f.Has("b") {
-		t.Errorf("abgeschnittener Rumpf: %v", pairsOf(f))
+	if !f.Has("a") || f.Has("b") || !f.Truncated() {
+		t.Errorf("abgeschnittener Rumpf: %v, unvollständig %v", pairsOf(f), f.Truncated())
 	}
 	f = parse(t, postForm("/", mpType, "kein multipart"))
 	if len(pairsOf(f)) != 0 {
@@ -372,6 +384,18 @@ func TestFormMaxPairs(t *testing.T) {
 	if !f.Has("f999") || f.Has("f1000") || len(pairsOf(f)) != 1000 {
 		t.Errorf("%d Felder, f999 %v, f1000 %v", len(pairsOf(f)), f.Has("f999"), f.Has("f1000"))
 	}
+	// Was über die Grenze hinaus wegfiel, vermerkt Truncated (Prüfung C-5):
+	// Ein Versand darf so nie still zu "an alle" werden.
+	if !f.Truncated() {
+		t.Error("über 1000 Paare: nicht als unvollständig vermerkt")
+	}
+	b.Reset()
+	for i := range 1000 {
+		fmt.Fprintf(&b, "f%d=%d&", i, i)
+	}
+	if f := parse(t, postForm("/", formType, b.String())); f.Truncated() || len(pairsOf(f)) != 1000 {
+		t.Errorf("genau 1000 Paare: unvollständig %v, %d Felder", f.Truncated(), len(pairsOf(f)))
+	}
 	f = parse(t, postForm("/", formType, strings.Repeat("x[]=1&", 1000)+"spaet=1"))
 	if f.Has("spaet") {
 		t.Error("übergangene Paare zählen nicht mit")
@@ -383,8 +407,16 @@ func TestFormMaxPairs(t *testing.T) {
 	}
 	b.WriteString("--B--\r\n")
 	f = parse(t, postForm("/", "multipart/form-data; boundary=B", b.String()))
-	if !f.Has("m999") || f.Has("m1000") {
-		t.Errorf("multipart: m999 %v, m1000 %v", f.Has("m999"), f.Has("m1000"))
+	if !f.Has("m999") || f.Has("m1000") || !f.Truncated() {
+		t.Errorf("multipart: m999 %v, m1000 %v, unvollständig %v", f.Has("m999"), f.Has("m1000"), f.Truncated())
+	}
+	b.Reset()
+	for i := range 1000 {
+		fmt.Fprintf(&b, "--B\r\nContent-Disposition: form-data; name=m%d\r\n\r\nv\r\n", i)
+	}
+	b.WriteString("--B--\r\n")
+	if f := parse(t, postForm("/", "multipart/form-data; boundary=B", b.String())); f.Truncated() || !f.Has("m999") {
+		t.Errorf("multipart, genau 1000 Teile: unvollständig %v", f.Truncated())
 	}
 }
 

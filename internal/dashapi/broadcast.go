@@ -122,6 +122,7 @@ type broadcastKind struct {
 // Konfigurationsdatei heißt config.toml, Plan "Texts this plan fixes").
 const (
 	msgBadOnlyIDs   = "Ungültige Empfänger-Auswahl für die Nachsendung – es wurde NICHTS gesendet."
+	msgTruncated    = "Die Anfrage kam unvollständig an – es wurde NICHTS gesendet. Seite neu laden."
 	msgResendEmpty  = "Keiner der ausgewählten Empfänger steht (noch) in der aktuellen Empfängerliste – es wurde NICHTS gesendet."
 	msgMutedSuffix  = " %d davon stumm (Arbeitsmodus, leise/lautlos)."
 	msgFallbackUsed = " ACHTUNG: Fallback-Liste aus config.toml verwendet, die Dashboard-Liste ist leer!"
@@ -150,6 +151,8 @@ const (
 // run_nas_broadcast mit bark_send_*_all und bark_broadcast), in dieser
 // Reihenfolge:
 //
+//  0. Kam das Formular unvollständig an: 400, nichts gesendet
+//     (refuseTruncated).
 //  1. EINE Momentaufnahme: Konfiguration, Zeit und Zustand (Liste und
 //     Demo-Modus) – geprüft und gesendet wird mit genau ihr.
 //  2. Der bestätigte Modus (expect_demo, Pflicht): fehlt er oder weicht er
@@ -174,6 +177,9 @@ const (
 // Nichts davon braucht ein gelungenes Sichern; die Antwort bleibt dieselbe,
 // wenn Verlauf oder Rückschaltung nicht gesichert werden können.
 func runBroadcast(x *Ctx, kind broadcastKind) {
+	if refuseTruncated(x) {
+		return
+	}
 	c := x.Core
 	cfg, now, st := c.Cfg(), c.Clock.Now(), c.Store.State()
 	rcp := recipientsOf(c, st, cfg, now)
@@ -261,6 +267,20 @@ func runBroadcast(x *Ctx, kind broadcastKind) {
 			{Key: "demo", Value: rcp.Demo}}
 	}
 	web.JSON(x.W, http.StatusOK, append(answer, web.Member{Key: "started_at", Value: now.Unix()}))
+}
+
+// refuseTruncated: Kam das Formular unvollständig an (web.Form.Truncated –
+// mehr als 1000 Paare, ein Teil, der kein Feld ist, ein kaputter Rumpf),
+// antwortet es 400 und liefert true: Wer einen Alarm sendet, sendet dann
+// NICHTS (Prüfung C-5) – eine weggefallene Auswahl (only_ids) machte aus
+// einer Nachsendung sonst still einen Versand an alle. Das Dashboard
+// schickt nie so ein Formular. PHP sendete in diesem Fall an alle.
+func refuseTruncated(x *Ctx) bool {
+	if !x.Form.Truncated() {
+		return false
+	}
+	web.JSON(x.W, http.StatusBadRequest, web.Object{{Key: "ok", Value: false}, {Key: "message", Value: msgTruncated}})
+	return true
 }
 
 // requestedOnlyIDs liest die Auswahl einer Nachsendung (PHP:

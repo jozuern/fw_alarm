@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -861,5 +862,80 @@ func TestSendGuardHoldsBack(t *testing.T) {
 	}
 	if got := keysOf(b.barkTake()); !slices.Equal(got, []string{bert.Key, cara.Key}) {
 		t.Errorf("Nachsendung an %v", got)
+	}
+}
+
+// callMultipart: ein POST an dashboard_api.php als multipart/form-data;
+// ein Name "datei:x" wird ein Datei-Teil namens x.
+func (p person) callMultipart(kv ...string) answer {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for i := 0; i+1 < len(kv); i += 2 {
+		var w io.Writer
+		if file, ok := strings.CutPrefix(kv[i], "datei:"); ok {
+			w, _ = mw.CreateFormFile(file, "auswahl.txt")
+		} else {
+			w, _ = mw.CreateFormField(kv[i])
+		}
+		_, _ = io.WriteString(w, kv[i+1])
+	}
+	_ = mw.Close()
+	r := req("POST", "", url.Values{}, p.cookie, [2]string{"X-CSRF-Token", p.csrf})
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	r.Body = io.NopCloser(bytes.NewReader(buf.Bytes()))
+	r.ContentLength = int64(buf.Len())
+	rec := p.b.serve(r)
+	a := answer{code: rec.Code, raw: rec.Body.String()}
+	_ = json.Unmarshal(rec.Body.Bytes(), &a.m)
+	return a
+}
+
+// Kam das Formular unvollständig an (mehr als 1000 Paare, ein Datei-Teil,
+// ein kaputter multipart-Rumpf), senden „Alarm an alle“, Entwarnung und
+// Nachsendung NICHTS (400) – eine Auswahl (only_ids), die wegfiel, darf nie
+// still zum Versand an alle werden (Prüfung C-5). Nichts im Verlauf.
+func TestTruncatedFormSendsNothing(t *testing.T) {
+	b := alarmBench(t, storetest.New())
+	b.seed(3, anna, bert, cara)
+	admin := b.admin()
+	filler := func(n int) string {
+		var s strings.Builder
+		for i := range n {
+			fmt.Fprintf(&s, "&f%d=1", i)
+		}
+		return s.String()
+	}
+	for _, action := range []string{"alarm", "false_alarm"} {
+		for what, a := range map[string]answer{
+			"1001 Paare, Auswahl dahinter": admin.callRaw("action=" + action + "&expect_demo=0" + filler(998) + "&only_ids=1"),
+			"1001 Paare, ohne Auswahl":     admin.callRaw("action=" + action + "&expect_demo=0" + filler(999)),
+			"Auswahl als Datei-Teil":       admin.callMultipart("action", action, "expect_demo", "0", "datei:only_ids", "1"),
+		} {
+			if a.code != 400 || a.m["ok"] != false || a.str("message") != msgTruncated {
+				t.Errorf("%s, %s: %d %s", action, what, a.code, a.raw)
+			}
+		}
+	}
+	if got := b.barkTake(); len(got) != 0 {
+		t.Errorf("gesendet: %v", keysOf(got))
+	}
+	for _, ev := range []string{model.EvNasAlarmStarted, model.EvFalseAlarmStarted} {
+		if e := b.events(ev); len(e) != 0 {
+			t.Errorf("%s im Verlauf: %v", ev, e)
+		}
+	}
+	// Gegenprobe: genau 1000 Paare – die Auswahl gilt.
+	if a := admin.callRaw("action=alarm&expect_demo=0" + filler(997) + "&only_ids=1"); a.code != 200 || a.m["ok"] != true {
+		t.Errorf("1000 Paare: %d %s", a.code, a.raw)
+	}
+	if got := keysOf(b.barkTake()); !slices.Equal(got, []string{anna.Key}) {
+		t.Errorf("1000 Paare: an %v, erwartet nur Anna", got)
+	}
+	// multipart ohne Datei-Teil gilt ebenso.
+	if a := admin.callMultipart("action", "alarm", "expect_demo", "0", "only_ids", "2"); a.code != 200 || a.m["ok"] != true {
+		t.Errorf("multipart: %d %s", a.code, a.raw)
+	}
+	if got := keysOf(b.barkTake()); !slices.Equal(got, []string{bert.Key}) {
+		t.Errorf("multipart: an %v, erwartet nur Bert", got)
 	}
 }

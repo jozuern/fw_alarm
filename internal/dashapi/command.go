@@ -44,7 +44,8 @@ const (
 //
 //  1. Ein zu alter wartender Befehl verfällt (model.State.ExpirePending) –
 //     gesichert nur zusammen mit dem neuen Befehl.
-//  2. Nur ALARM: der bestätigte Modus (expect_demo, Pflicht – sonst 409
+//  2. Nur ALARM: ein vollständiges Formular (sonst 400, refuseTruncated),
+//     der bestätigte Modus (expect_demo, Pflicht – sonst 409
 //     mode_changed, checkExpectedMode) und die Sperre des Demo-Alarms
 //     (model.State.DemoBlockReason gegen den letzten Status der Box).
 //  3. model.State.Enqueue: kein anderer wartet, ein ausgelieferter ist
@@ -56,6 +57,9 @@ func handleEnqueue(x *Ctx) {
 	typ := asciiUpper(x.Form.Get("type"))
 	if typ != model.CommandTest && typ != model.CommandAlarm {
 		reply(x, model.MsgInvalidCommand)
+		return
+	}
+	if typ == model.CommandAlarm && refuseTruncated(x) {
 		return
 	}
 	cfg := x.Core.Cfg()
