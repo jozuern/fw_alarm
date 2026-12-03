@@ -172,11 +172,14 @@ ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
   ohne Vorsilbe. Unter mehreren Cookies eines Namens werden die ersten 16
   angesehen, beim Sitzungs-Cookie gilt eine lebende Sitzung des Admins vor
   einer des Lese-Kontos (eine untergeschobene Lese-Sitzung stuft ihn nie
-  zurück). Rümpfe: alle zusammen höchstens 16 MiB im Speicher (jeder seine
-  angekündigte Länge, ohne Angabe 64 kB, `bodybudget.go`), Lesen höchstens
-  10 s; große (über 8 kB) bekommen die letzten 4 MiB nie und sofort 503,
-  kleine – jeder echte Rumpf: Box, Alarm, Anmeldung, Kurzbefehl – dürfen sie
-  nehmen und warten bis 1 s. Fiel vom Formular etwas weg (über 1000 Paare,
+  zurück). Rümpfe (`bodybudget.go`): gezählt wird nur, was ankommt, nie die
+  angekündigte Länge, der Puffer wächst mit den Daten; die ersten 8 kB jedes
+  Rumpfs (Content-Length oder chunked) zählen nicht – jeder echte Rumpf (Box,
+  Alarm, Entwarnung, Anmeldung, Kurzbefehl) wartet so nie und bekommt nie 503;
+  erst was darüber hinaus ankommt, belegt in Stücken von 8 kB Platz aus
+  zusammen 16 MiB, ist keiner frei, sofort 503; Lesen höchstens 10 s. Was
+  bleibt, ist die Zahl offener Verbindungen (Cloudflare davor). Fiel vom
+  Formular etwas weg (über 1000 Paare,
   ein Teil, der kein Feld ist, kaputtes multipart – `web.Form.Truncated`),
   senden „Alarm an alle“, Entwarnung, Nachsendung und Demo-Alarm NICHTS
   (400). Anmeldung: Prüft schon ein Versuch aus der Lese-Ausweis-Reihe, geht
@@ -239,8 +242,9 @@ ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
   `fw-alarm check-state [--config <datei>] [--list]` (Rückgabe 0 nur bei
   lesbarer `state.json` – die Vorfassung zählt nicht; `--list` je Empfänger
   id, Name, Key maskiert, laut/stumm/dauerhaft, nie Key oder Token; Namen
-  wie alle Ausgaben ins Terminal über `textde.OneLine` – C0, DEL, C1 und
-  Richtungszeichen werden Leerzeichen),
+  wie alle Ausgaben ins Terminal – auch die von `import-php` – über
+  `textde.OneLine` bzw. `textde.Lines`: C0, DEL, C1, alle
+  `unicode.Bidi_Control`-Zeichen und U+2028/U+2029 werden Leerzeichen),
   `fw-alarm state-bump [--config <datei>]` (nach dem Zurückspielen einer
   Sicherung, nur unter `server.lock` und nur als Besitzer des Datenordners –
   `sudo -u fwalarm fw-alarm state-bump`, als root abgelehnt: Rücksprung-Regel
@@ -305,9 +309,11 @@ ruhige Tage (36), Aufräumen mit seiner Bestätigung (37: PHP, Nginx,
   `/root/fw-alarm-php-sicherung/`, `config.php` als JSON nur in
   `/var/lib/fw-alarm-cutover` (fwalarm 0700, in jedem Ausgang gelöscht),
   Übernahme IMMER mit `--send-guard-minutes 90`; scheitert etwas vor dem
-  Start von `fw-alarm`, läuft PHP wieder – nach dem ersten Strg+C/TERM
-  überhört es jedes weitere, bis PHP läuft; ein Strg+C nach dem Einschalten
-  von `fw-alarm` sagt ACHTUNG mit Stand und `rollback.sh` (Rückgabe 3);
+  Start von `fw-alarm` (auch beim Ballast), läuft PHP wieder und der Ballast
+  ist aus – nach dem ersten Strg+C/TERM überhört es jedes weitere, bis PHP
+  läuft; ein Strg+C beim Einschalten von `fw-alarm` sagt ACHTUNG mit dem
+  wirklichen Stand (`is-enabled`/`is-active` von fw-alarm, nginx,
+  php8.3-fpm) und `rollback.sh` (Rückgabe 3);
   `stage` nur in genau diesen Ordner, immer mit `--scrub-keys`, geprüft mit
   `check-config` unter `FW_ALARM_REQUIRE_BARK_HOST`), `rollback.sh [--force]`
   (nur am Abend des Umschaltens, nach 12 h nur mit `--force`; Strg+C/TERM

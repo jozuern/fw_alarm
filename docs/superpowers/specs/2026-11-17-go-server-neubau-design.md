@@ -1396,20 +1396,35 @@ umgesetzt:
   Namen ohne Vorsilbe; unter mehreren Sitzungs-Cookies gilt eine lebende des
   Admins vor einer des Lese-Kontos, angesehen werden 16 statt 4. Alle melden
   sich beim Umschalten einmal neu an (§6.8, §8, §10).
-- **C-1 Rümpfe im Speicher:** zusammen höchstens 16 MiB, Lesen höchstens
-  10 s; große Rümpfe (über 8 kB) nie im Rückhalt von 4 MiB und ohne Warten
-  (sofort 503), kleine – jeder echte – dürfen ihn nehmen und warten bis
-  1 s. Ein eigener Rückhalt für Angemeldete geht nicht: Geprüft wird erst
-  nach dem Rumpf, das Token der Box steht darin (§6.4).
+- **C-1 Rümpfe im Speicher (nach der Nachprüfung neu gefasst):** gezählt
+  wird nur, was wirklich ankommt, nie die angekündigte Länge, und der Puffer
+  wächst mit den Daten. Die ersten 8 kB jedes Rumpfs (mit Content-Length
+  oder chunked) zählen nicht – jeder echte Rumpf ist kleiner, wartet so nie
+  und bekommt nie 503; der Alarmweg berührt den Speicher für Rümpfe nicht.
+  Erst was darüber hinaus ankommt, belegt in Stücken von 8 kB Platz aus
+  zusammen 16 MiB; ist keiner frei, sofort 503 mit `Connection: close`.
+  Lesen höchstens 10 s, 64 kB/413 wie bisher. Die erste Fassung (jeder
+  Rumpf belegte seine angekündigte Länge, Rückhalt 4 MiB, kleine warteten
+  bis 1 s) ließ sich mit ein paar hundert Verbindungen ohne Rumpf füllen –
+  danach bekam jeder echte Rumpf 503 (RR-1). Was bleibt, ist die Zahl
+  offener Verbindungen (je bis zu 8 kB Rumpf) – davor steht Cloudflare.
+  Ein eigener Rückhalt für Angemeldete geht nicht: Geprüft wird erst nach
+  dem Rumpf, das Token der Box steht darin (§6.4).
 - **C-5 Unvollständiges Formular:** fiel vom Rumpf etwas weg (über 1000
   Paare, ein Teil ohne Feld, kaputtes multipart), senden „Alarm an alle“,
   Entwarnung, Nachsendung und Demo-Alarm nichts (400) – eine verlorene
   Auswahl wird nie still „an alle“ (anders als PHP; §6.4).
 - **B-01 Signale beim Umschalten:** nach dem ersten Strg+C/TERM überhört
-  `cutover.sh switch` jedes weitere, bis PHP wieder läuft; ein Strg+C nach
-  dem Einschalten von `fw-alarm` sagt ACHTUNG mit Stand und `rollback.sh`
+  `cutover.sh switch` jedes weitere, bis PHP wieder läuft; ein Strg+C beim
+  Einschalten von `fw-alarm` sagt ACHTUNG mit Stand und `rollback.sh`
   (Rückgabe 3); `rollback.sh` überhört sie vom Anhalten von Go, bis PHP
   läuft (§12.5).
+- **RR-3 (Nachprüfung) Stand nach Strg+C:** Das ACHTUNG nennt den
+  wirklichen Stand (`systemctl is-enabled`/`is-active` von fw-alarm, nginx,
+  php8.3-fpm) statt eines geratenen Satzes. Der Teil ohne Rückweg beginnt
+  erst direkt vor `systemctl enable --now fw-alarm`; der Ballast davor gehört
+  zum Teil mit Rückweg (Strg+C dort: Ballast wieder aus, PHP wieder an,
+  Rückgabe 1).
 - **C-2 Probe-Sperre:** endet auch, sobald seit dem Laden der Fassung 3 h
   vergangen sind, monoton gemessen; ohne monotone Ablesung endet sie, wenn
   die Zeit rückwärts geht (§10).
@@ -1433,6 +1448,12 @@ umgesetzt:
   an einem neuen Gerät wird nicht mehr ausgehungert (§6.8).
 - **B-12 Ausgaben ins Terminal:** auch C1- und Richtungszeichen werden
   Leerzeichen (`textde.OneLine`).
+- **RR-4 (Nachprüfung) Filter überall:** `textde.OneLine` ersetzt alle
+  `unicode.Bidi_Control`-Zeichen (auch U+200E/U+200F/U+061C) und
+  U+2028/U+2029; `import-php` filtert jede Zeile seiner Zusammenfassung,
+  jeden Punkt der Vorab-Prüfung und eines Abbruchs (Namen aus der
+  Empfängerliste schieben keine Zeile mehr ein), dazu stdout und stderr
+  über `textde.LineWriter`.
 
 Bewusst nicht geändert: A-4 (Zeitunterschied bei verschieden teuren Hashes –
 beide aus `fw-alarm hash-password`), B-03 (lokale Benutzer als „Tunnel“ –

@@ -565,11 +565,13 @@ Die Schritte – genau in dieser Reihenfolge:
      lässt es sich nicht gleich beheben: Rückweg (unten).
    - Bricht die SSH-Verbindung ab, läuft es trotzdem zu Ende (in `tmux`
      ohnehin); die ganze Ausgabe steht in `/root/fw-cutover-switch-<Zeit>.log`.
-   - Strg+C vor dem Start von `fw-alarm`: Es stellt PHP wieder her (wie bei
-     einem Fehler, Rückgabe 1) und überhört dabei jedes weitere Strg+C –
-     abwarten. Strg+C danach: `ACHTUNG` mit dem Stand (PHP aus und maskiert,
-     `fw-alarm` vielleicht schon an, Probe-Sperre nicht geprüft), Rückgabe 3 –
-     `health` ansehen, sonst Rückweg.
+   - Strg+C vor dem Start von `fw-alarm` (auch beim Ballast): Es stellt PHP
+     wieder her und schaltet den Ballast wieder aus (wie bei einem Fehler,
+     Rückgabe 1) und überhört dabei jedes weitere Strg+C – abwarten. Strg+C
+     beim Einschalten von `fw-alarm`: `ACHTUNG` mit dem Stand, wie `systemctl`
+     ihn meldet (eingeschaltet?/läuft? für `fw-alarm`, `nginx`, `php8.3-fpm`;
+     die Probe-Sperre ist nicht geprüft), Rückgabe 3 – `health` ansehen,
+     sonst Rückweg.
 6. **NAS, sofort danach:** Halt aufheben (`bridge_hold.php` löschen), die
    im Halt notierten Stumm/Laut-Aufrufe nachholen (`nas_bridge/README.md`).
 7. **Prüfen:** `sudo bash ~/fw-server-go/check.sh local` (VM) und

@@ -52,10 +52,10 @@ type formPair struct {
 // Anfrage ist schon beantwortet – 413, wenn der Rumpf zu groß ist (sofort,
 // ohne den Rest zu lesen; siehe answerTooLarge), 400, wenn er sich nicht
 // lesen ließ (eine abgebrochene Übertragung wird nie halb ausgewertet, auch
-// keine, die länger als 10 s braucht), 503, wenn der Speicher für Rümpfe
-// gerade belegt ist (bodybudget.go). Die Grenze gilt für jede Methode;
-// Felder hat nur ein POST. Ein Handler ruft ParseForm höchstens einmal – der
-// Rumpf ist danach gelesen.
+// keine, die länger als 10 s braucht), 503, wenn ein Rumpf über 8 kB hinaus
+// keinen Platz im Speicher für Rümpfe bekommt (bodybudget.go). Die Grenze
+// gilt für jede Methode; Felder hat nur ein POST. Ein Handler ruft
+// ParseForm höchstens einmal – der Rumpf ist danach gelesen.
 func ParseForm(w http.ResponseWriter, r *http.Request) (*Form, bool) {
 	if r.ContentLength > maxBody {
 		answerTooLarge(w)
