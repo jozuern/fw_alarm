@@ -94,7 +94,7 @@ const (
 //     inzwischen gesperrt → Blocked.
 //  5. Genau EINE Prüfung (passwordTarget), dann ist der Platz wieder frei.
 //  6. Erfolg: Zähler des Absenders zurück, neue Sitzung (Begin), und – wenn
-//     unter den ersten vier Ausweis-Cookies keiner für diese Rolle gilt – ein neuer
+//     unter den ersten 16 Ausweis-Cookies keiner für diese Rolle gilt – ein neuer
 //     Geräte-Ausweis → OK. Fehlschlag: hat er die Sperre ausgelöst,
 //     OnLockout; dann 1 s Pause (außerhalb der Plätze) → Failed.
 //
@@ -121,7 +121,7 @@ func Login(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form) (Login
 	if throttleBlocked(c, "login", who, limit, window) {
 		return LoginBlocked, shown
 	}
-	passes := devicePassesOf(r, cfg)
+	passes := devicePassesOf(c, r, cfg)
 	release, ok := slotsFor(c).acquire(r.Context(), c.Clock, who, passes)
 	if !ok {
 		return LoginBusy, shown

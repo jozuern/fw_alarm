@@ -112,4 +112,43 @@ describe('Sitzungen und Cookies (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur
     assert.equal((await status(readers.at(-1))).status, 200, 'die neueste Lese-Sitzung lebt');
     assert.equal(Object.keys(await storedSessions()).length, 33, 'gespeichert: 32 + Admin');
   });
+  it('eine lebende Lese-Sitzung vor der des Admins (untergeschoben) verdrängt sie nicht', async () => {
+    const login = async (account) => pairOf(setCookie(await rawLogin(backend, account.user, account.password), SESSION));
+    const admin = await login(ADMIN);
+    const reader = await login(READER);
+    const adminCsrf = JSON.parse((await status(admin)).text).csrf;
+    const both = `${reader}; ${admin}`;
+    const st = await status(both);
+    assert.equal(st.status, 200);
+    assert.equal(JSON.parse(st.text).csrf, adminCsrf, 'die Sitzung des Admins gilt');
+    assert.match((await index(both)).text, /<meta name="role" content="admin">/);
+    const notify = await request(`${backend.base}/dashboard_api.php?action=notify_list`, { headers: { cookie: both } });
+    assert.equal(notify.status, 200, 'Admin-Aktion geht');
+  });
+
+  it('bei HTTPS vom vertrauten Proxy heißen beide Cookies __Host-…, und nur diese zählen', async () => {
+    await backend.configure({ trusted_proxies: ['127.0.0.1', '::1'], proxy_client_ip_header: 'X-Forwarded-For' });
+    const https = { 'x-forwarded-proto': 'https' };
+    const login = await rawLogin(backend, ADMIN.user, ADMIN.password, https);
+    assert.equal(login.status, 302);
+    assert.deepEqual(setNames(login), [`__Host-${SESSION}`, `__Host-${DEVICE}`]);
+    for (const c of login.headers.getSetCookie()) {
+      assert.match(c, /;\s*Path=\/(;|$)/i, c);
+      assert.match(c, /;\s*Secure(;|$)/i, c);
+      assert.doesNotMatch(c, /domain/i, c);
+    }
+    const value = pairOf(setCookie(login, `__Host-${SESSION}`)).split('=')[1];
+    const get = (cookie, headers = {}) => request(`${backend.base}/dashboard_api.php?action=status`, { headers: { cookie, ...headers } });
+    assert.equal((await get(`__Host-${SESSION}=${value}`, https)).status, 200, 'HTTPS mit Vorsilbe');
+    assert.equal((await get(`${SESSION}=${value}`, https)).status, 401, 'HTTPS ohne Vorsilbe zählt nicht');
+    assert.equal((await get(`__Host-${SESSION}=${value}`)).status, 401, 'http mit Vorsilbe zählt nicht');
+    assert.equal((await get(`${SESSION}=${value}`)).status, 200, 'http ohne Vorsilbe');
+
+    const st = await get(`__Host-${SESSION}=${value}`, https);
+    const csrf = JSON.parse(st.text).csrf;
+    const out = await postForm(`${backend.base}/index.php`, { action: 'logout', csrf }, { cookie: `__Host-${SESSION}=${value}`, ...https });
+    assert.equal(out.status, 302);
+    assert.deepEqual(setNames(out), [`__Host-${SESSION}`], 'gelöscht wird das Cookie mit Vorsilbe');
+    assert.ok(maxAge(setCookie(out, `__Host-${SESSION}`)) <= 0);
+  });
 });

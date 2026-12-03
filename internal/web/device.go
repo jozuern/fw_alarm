@@ -28,8 +28,8 @@ import (
 // Konfiguration lassen ihn stehen.
 
 const (
-	deviceCookie  = "boss925_device"
-	deviceMaxAge  = 400 * 24 * 3600 // 400 Tage – länger nehmen Browser ein Cookie nicht an
+	deviceCookie  = "boss925_device" // bei HTTPS mit Vorsilbe __Host- (cookies.go)
+	deviceMaxAge  = 400 * 24 * 3600  // 400 Tage – länger nehmen Browser ein Cookie nicht an
 	deviceIDBytes = 16
 	deviceVersion = "v1"
 )
@@ -47,13 +47,14 @@ type devicePass struct {
 }
 
 // devicePassesOf liefert die Ausweise der Anfrage, die für ein Konto der
-// Fassung cfg gelten: unter den ersten vier Cookies dieses Namens
-// (cookies.go) die gültigen, in ihrer Reihenfolge – ein untergeschobenes
-// Cookie verdeckt so den echten Ausweis nicht. Kostet je Cookie höchstens
-// zwei HMAC (Schlüssel und Prüfsumme), nie eine Passwortprüfung.
-func devicePassesOf(r *http.Request, cfg *config.Config) []devicePass {
+// Fassung cfg gelten: unter den ersten 16 Cookies des Namens, der in der
+// Anfrage gilt (requestCookies: bei HTTPS __Host-boss925_device), die
+// gültigen, in ihrer Reihenfolge – ein untergeschobenes Cookie verdeckt so
+// den echten Ausweis nicht. Kostet je Cookie höchstens zwei HMAC (Schlüssel
+// und Prüfsumme), nie eine Passwortprüfung.
+func devicePassesOf(c *core.Core, r *http.Request, cfg *config.Config) []devicePass {
 	var passes []devicePass
-	for _, v := range firstCookies(r, deviceCookie) {
+	for _, v := range requestCookies(c, r, deviceCookie) {
 		if p, ok := parseDevicePass(v, cfg); ok {
 			passes = append(passes, p)
 		}

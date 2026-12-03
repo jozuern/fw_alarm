@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  ADMIN, MACHINE_TOKEN, OTHER_PASSWORD_HASH, READER, postForm, rawLogin, request, session, sha256, startBackend,
+  ADMIN, BACKEND_KIND, MACHINE_TOKEN, OTHER_PASSWORD_HASH, READER, postForm, rawLogin, request, session, sha256, startBackend,
 } from './harness.mjs';
 
 let backend;
@@ -19,6 +19,9 @@ after(async () => { await backend.stop(); });
 beforeEach(async () => { await backend.reset(); });
 
 const NAME = 'boss925_dashboard';
+// Bei HTTPS heißt das Cookie unter Go __Host-boss925_dashboard (keine
+// Nachbar-Adresse kann so eins unterschieben); PHP behielt den Namen.
+const HTTPS_NAME = BACKEND_KIND === 'go' ? `__Host-${NAME}` : NAME;
 const FAILED = 'Login fehlgeschlagen.';
 const IDLE_MAX = 43200;   // 12 Stunden
 
@@ -292,7 +295,8 @@ describe('Hinter einem Proxy', () => {
     const r = await rawLogin(backend, ADMIN.user, ADMIN.password,
       { 'x-forwarded-proto': 'https', 'x-forwarded-for': '198.51.100.7' });
     assert.equal(r.status, 302);
-    assert.equal(isSecure(find(r)), true, `Cookie mit Secure: ${find(r)}`);
+    const c = cookies(r).find((x) => x.startsWith(`${HTTPS_NAME}=`));
+    assert.equal(isSecure(c), true, `Cookie ${HTTPS_NAME} mit Secure: ${cookies(r)}`);
     assert.equal(r.headers.get('strict-transport-security'), 'max-age=31536000');
   });
 

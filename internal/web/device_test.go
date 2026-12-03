@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fwalarm/internal/config"
+	"fwalarm/internal/core"
 )
 
 // Bekannte Geräte zuerst (Spec §6.8, §10): Ausweis-Cookie boss925_device,
@@ -379,13 +380,27 @@ func TestKnownDeviceCookie(t *testing.T) {
 	}{{"direkt", false, false}, {"vertrauter Proxy mit https", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newAuthBench(t, nil, true)
+			// Bei HTTPS heißen beide Cookies __Host-… (Prüfung A-2).
+			pre := ""
+			if tc.secure {
+				pre = hostPrefix
+			}
+			dev := func(rec *httptest.ResponseRecorder) *http.Cookie {
+				t.Helper()
+				return cookieOf(t, rec, pre+deviceCookie)
+			}
+			sess := func(rec *httptest.ResponseRecorder) *http.Cookie {
+				t.Helper()
+				return cookieOf(t, rec, pre+sessionCookie)
+			}
+			withDev := func(pass string) [2]string { return [2]string{"Cookie", pre + deviceCookie + "=" + pass} }
 			hdr := [][2]string{}
 			if tc.proxy {
 				b.setCfg(func(c *config.Config) { c.TrustedProxies = []string{"192.0.2.1"} })
 				hdr = append(hdr, [2]string{"X-Forwarded-Proto", "https"})
 			}
 			a := b.login(adminUser, adminPass, "192.0.2.1", hdr...)
-			ck := deviceCookieOf(t, a.rec)
+			ck := dev(a.rec)
 			if a.res != LoginOK || ck == nil {
 				t.Fatalf("Anmeldung ohne Ausweis: %v, Ausweis %v", a.res, ck)
 			}
@@ -398,9 +413,17 @@ func TestKnownDeviceCookie(t *testing.T) {
 			}
 			first := ck.Value
 			// Mit gültigem Ausweis derselben Rolle: bleibt (keine neue id).
-			a = b.login(adminUser, adminPass, "192.0.2.1", append(hdr, withDevice(first))...)
-			if a.res != LoginOK || deviceCookieOf(t, a.rec) != nil || sessionCookieOf(t, a.rec) == nil {
+			a = b.login(adminUser, adminPass, "192.0.2.1", append(hdr, withDev(first))...)
+			if a.res != LoginOK || dev(a.rec) != nil || sess(a.rec) == nil {
 				t.Errorf("mit gültigem Ausweis: %v, %q", a.res, a.rec.Header()["Set-Cookie"])
+			}
+			if tc.secure {
+				// Bei HTTPS zählt ein Ausweis ohne Vorsilbe nicht (eine
+				// Nachbar-Adresse könnte ihn untergeschoben haben): neu.
+				a = b.login(adminUser, adminPass, "192.0.2.1", append(hdr, withDevice(first))...)
+				if ck := dev(a.rec); a.res != LoginOK || ck == nil || ck.Value == first {
+					t.Errorf("Ausweis ohne Vorsilbe bei HTTPS: %v, %q", a.res, a.rec.Header()["Set-Cookie"])
+				}
 			}
 			// Mit dem Ausweis der anderen Rolle oder einem ungültigen: neu.
 			for what, sent := range map[string]string{
@@ -411,8 +434,8 @@ func TestKnownDeviceCookie(t *testing.T) {
 				if strings.HasPrefix(what, "Lese") {
 					user, pw = readerUser, readerPass
 				}
-				a = b.login(user, pw, "192.0.2.1", append(hdr, withDevice(sent))...)
-				ck := deviceCookieOf(t, a.rec)
+				a = b.login(user, pw, "192.0.2.1", append(hdr, withDev(sent))...)
+				ck := dev(a.rec)
 				if a.res != LoginOK || ck == nil || ck.Value == first {
 					t.Errorf("%s: %v, Ausweis %v", what, a.res, ck)
 					continue
@@ -426,16 +449,19 @@ func TestKnownDeviceCookie(t *testing.T) {
 				}
 			}
 			// Abmelden und EndAll fassen ihn nicht an.
-			s := sessionCookieOf(t, a.rec).Value
-			req := b.request(http.MethodPost, "192.0.2.1", s, nil)
-			req.Header.Add("Cookie", deviceCookie+"="+first)
+			s := sess(a.rec).Value
+			req := b.request(http.MethodPost, "192.0.2.1", "", nil)
+			for _, h := range hdr {
+				req.Header.Set(h[0], h[1])
+			}
+			req.Header.Set("Cookie", pre+sessionCookie+"="+s+"; "+pre+deviceCookie+"="+first)
 			rec := httptest.NewRecorder()
 			if _, ok := Resume(b.c, rec, req); !ok {
 				t.Fatal("Resume")
 			}
 			End(b.c, rec, req)
 			EndAll(b.c)
-			if deviceCookieOf(t, rec) != nil {
+			if dev(rec) != nil {
 				t.Errorf("Abmelden setzt den Ausweis: %q", rec.Header()["Set-Cookie"])
 			}
 			// Fehlversuch und Sperre setzen ihn nicht.
@@ -543,7 +569,7 @@ func TestLoginQueueCaps(t *testing.T) {
 // Jeder Cookie-Wert: kein Absturz; als Ausweis gilt er nur, wenn er genau
 // die Form hat, die devicePassFor für seine id schreibt. Dieselbe Eingabe
 // auch als ganze Cookie-Kopfzeile (mehrere Ausweis-Cookies): Es gelten
-// höchstens die ersten vier, und jeder gültige ist einer von ihnen.
+// höchstens die ersten 16, und jeder gültige ist einer von ihnen.
 func FuzzDevicePass(f *testing.F) {
 	admin, reader := testHashes()
 	cfg := &config.Config{DashboardUser: adminUser, DashboardPasswordHash: admin,
@@ -584,14 +610,14 @@ func FuzzDevicePass(f *testing.F) {
 					first = append(first, ck.Value)
 				}
 			}
-			passes := devicePassesOf(req, cfg)
+			passes := devicePassesOf(&core.Core{Cfg: func() *config.Config { return cfg }}, req, cfg)
 			if len(passes) > maxSameNameCookies {
 				t.Fatalf("Kopfzeile %q: %d Ausweise", header, len(passes))
 			}
 			for _, q := range passes {
 				id, err := deviceText.DecodeString(q.id)
 				if err != nil || !slices.Contains(first, devicePassFor(cfg, q.role, id)) {
-					t.Fatalf("Kopfzeile %q: %+v ist keiner der ersten vier", header, q)
+					t.Fatalf("Kopfzeile %q: %+v ist keiner der ersten %d", header, q, maxSameNameCookies)
 				}
 			}
 		}
@@ -662,10 +688,10 @@ func TestAdminPassBeforeReaderPass(t *testing.T) {
 	b.drain(calls, all...)
 }
 
-// Mehrere Ausweis-Cookies: Unter den ersten 4 zählt ein GÜLTIGER – ein
-// untergeschobenes verdeckt den echten nicht; mehr als 4 werden nicht
+// Mehrere Ausweis-Cookies: Unter den ersten 16 zählt ein GÜLTIGER – ein
+// untergeschobenes verdeckt den echten nicht; mehr als 16 werden nicht
 // angesehen. Für die Regel "kam ein gültiger für diese Rolle mit" zählt
-// jeder der 4.
+// jeder der 16.
 func TestDeviceCookieAmongSeveral(t *testing.T) {
 	b := newAuthBench(t, nil, true)
 	calls := make(chan verifyCall, 64)
@@ -687,7 +713,8 @@ func TestDeviceCookieAmongSeveral(t *testing.T) {
 		prio   int
 	}{
 		{"Müll vor dem echten", several("x", admin[:70], admin), 1},
-		{"vier vor dem echten", several("x", "y", "z", admin[:70], admin), 0},
+		{"fünf vor dem echten", several("x", "y", "z", "w", admin[:70], admin), 1},
+		{"sechzehn vor dem echten", several(append(slices.Repeat([]string{"x"}, 15), admin[:70], admin)...), 0},
 	} {
 		ch := b.startLogin(adminUser, adminPass, fmt.Sprintf("192.0.2.%d", 60+i), tc.cookie)
 		b.expectWait(tc.name)
@@ -719,9 +746,14 @@ func TestDeviceCookieAmongSeveral(t *testing.T) {
 	if a.res != LoginOK || deviceCookieOf(t, a.rec) != nil {
 		t.Errorf("gültiger an zweiter Stelle: %v %q", a.res, a.rec.Header()["Set-Cookie"])
 	}
-	// … an fünfter Stelle zählt er nicht: neuer Ausweis.
-	a = b.login(adminUser, adminPass, "192.0.2.71", several("a", "b", "c", "d", admin))
+	// … an sechzehnter Stelle auch …
+	a = b.login(adminUser, adminPass, "192.0.2.71", several(append(slices.Repeat([]string{"a"}, 15), admin)...))
+	if a.res != LoginOK || deviceCookieOf(t, a.rec) != nil {
+		t.Errorf("gültiger an sechzehnter Stelle: %v %q", a.res, a.rec.Header()["Set-Cookie"])
+	}
+	// … an siebzehnter zählt er nicht: neuer Ausweis.
+	a = b.login(adminUser, adminPass, "192.0.2.72", several(append(slices.Repeat([]string{"a"}, 16), admin)...))
 	if a.res != LoginOK || deviceCookieOf(t, a.rec) == nil {
-		t.Errorf("gültiger an fünfter Stelle: %v %q", a.res, a.rec.Header()["Set-Cookie"])
+		t.Errorf("gültiger an siebzehnter Stelle: %v %q", a.res, a.rec.Header()["Set-Cookie"])
 	}
 }

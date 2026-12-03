@@ -158,3 +158,49 @@ test('listen auf einem Unix-Socket: auf 8080 darf dann niemand lauschen', () => 
   assert.equal(check({ FAKE_LISTEN: 'unix:/run/fw-alarm/http.sock', FAKE_SS: '' }).line('port'), 'PASS port');
   assert.match(check({ FAKE_LISTEN: 'unix:/run/fw-alarm/http.sock' }).line('port'), /^FAIL port: /);
 });
+
+// Die Anmeldung (CHECK_USER/CHECK_PASS) über die öffentliche Adresse: Bei
+// HTTPS muss das Sitzungs-Cookie __Host-boss925_dashboard heißen (Secure,
+// Path=/, ohne Domain). curl ist hier eine Attrappe, die nur die Anmeldung
+// und den Status-Abruf danach beantwortet.
+function publicLogin(setCookie) {
+  seq += 1;
+  const root = join(tmp, `pub${seq}`);
+  const fake = join(root, 'bin');
+  mkdirSync(fake, { recursive: true });
+  put(fake, 'curl', [
+    '#!/usr/bin/env bash',
+    'out=; hdr=; login=0; jar=0; url=',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) out=$2; shift ;;',
+    '    -D) hdr=$2; shift ;;',
+    '    --data-urlencode) [ "$2" = action=login ] && login=1; shift ;;',
+    '    -b) jar=1; shift ;;',
+    '    -w | -c | -H | -A | -d | --max-time | --tls-max) shift ;;',
+    '    -*) ;;',
+    '    *) url=$1 ;;',
+    '  esac',
+    '  shift',
+    'done',
+    'if [ $login = 1 ]; then',
+    '  printf \'HTTP/1.1 302 Found\r\nLocation: index.php\r\nSet-Cookie: %s\r\n\r\n\' "$FAKE_COOKIE" > "$hdr"; : > "$out"; printf 302; exit 0',
+    'fi',
+    'case "$url" in *action=status) if [ $jar = 1 ]; then printf \'HTTP/1.1 200 OK\r\n\r\n\' > "$hdr"; printf \'{"ok":true}\' > "$out"; printf 200; exit 0; fi ;; esac',
+    'exit 7',
+    '',
+  ].join('\n'));
+  const r = spawnSync('bash', [fwd(join(repo, 'server/go/check.sh')), 'public', 'https://alarm.example.org'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: fake + delimiter + process.env.PATH, HOME: fwd(root), CHECK_USER: 'admin', CHECK_PASS: 'x', FAKE_COOKIE: setCookie },
+  });
+  return r.stdout.split('\n').find((l) => /^(PASS|FAIL) login(:|$)/.test(l)) ?? r.stdout + r.stderr;
+}
+
+test('public: Anmeldung verlangt __Host-boss925_dashboard mit Secure, Path=/ und ohne Domain', () => {
+  const attrs = 'Path=/; Expires=Thu, 01 Jan 2099 00:00:00 GMT; Max-Age=43200; HttpOnly; Secure; SameSite=Strict';
+  assert.equal(publicLogin(`__Host-boss925_dashboard=abc; ${attrs}`), 'PASS login');
+  assert.match(publicLogin(`boss925_dashboard=abc; ${attrs}`), /^FAIL login: .*Cookie-__Host-boss925_dashboard-fehlt/);
+  assert.match(publicLogin(`__Host-boss925_dashboard=abc; ${attrs.replace('; Secure', '')}`), /^FAIL login: .*Secure/);
+  assert.match(publicLogin(`__Host-boss925_dashboard=abc; Domain=example.org; ${attrs}`), /^FAIL login: .*Domain/);
+});

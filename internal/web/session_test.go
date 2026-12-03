@@ -2,6 +2,7 @@ package web
 
 import (
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -259,8 +260,9 @@ func TestSessionRules(t *testing.T) {
 }
 
 // Cookie wie PHP dashboard_cookie_options() mit Pfad / : HttpOnly,
-// SameSite=Strict, Secure laut vertrautem Proxy, 12 h – beim Anmelden, bei
-// jeder Erneuerung und beim Löschen dieselben Eigenschaften.
+// SameSite=Strict, Secure laut vertrautem Proxy (dann mit der Vorsilbe
+// __Host-), nie Domain, 12 h – beim Anmelden, bei jeder Erneuerung und beim
+// Löschen dieselben Eigenschaften.
 func TestSessionCookie(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -278,8 +280,16 @@ func TestSessionCookie(t *testing.T) {
 			if tc.proxy {
 				b.setCfg(func(c *config.Config) { c.TrustedProxies = []string{"192.0.2.1"} })
 			}
+			// Bei HTTPS heißt das Cookie __Host-boss925_dashboard.
+			name := sessionCookie
+			if tc.secure {
+				name = hostPrefix + sessionCookie
+			}
 			req := func(cookie string) *http.Request {
-				r := b.request(http.MethodGet, "192.0.2.1", cookie, nil)
+				r := b.request(http.MethodGet, "192.0.2.1", "", nil)
+				if cookie != "" {
+					r.Header.Set("Cookie", name+"="+cookie)
+				}
 				if tc.proto != "" {
 					r.Header.Set("X-Forwarded-Proto", tc.proto)
 				}
@@ -288,7 +298,10 @@ func TestSessionCookie(t *testing.T) {
 			check := func(what string, rec *httptest.ResponseRecorder, maxAge int) {
 				t.Helper()
 				line := rec.Header().Get("Set-Cookie")
-				ck := sessionCookieOf(t, rec)
+				if len(rec.Header()["Set-Cookie"]) != 1 || strings.Contains(strings.ToLower(line), "domain") {
+					t.Errorf("%s: %q", what, rec.Header()["Set-Cookie"])
+				}
+				ck := cookieOf(t, rec, name)
 				if ck == nil {
 					t.Fatalf("%s: kein Cookie", what)
 				}
@@ -308,14 +321,14 @@ func TestSessionCookie(t *testing.T) {
 			rec := httptest.NewRecorder()
 			Begin(b.c, rec, req(""), adminUser, "admin")
 			check("Anmeldung", rec, 43200)
-			v := sessionCookieOf(t, rec).Value
+			v := cookieOf(t, rec, name).Value
 			b.clk.Advance(90 * time.Second)
 			rec = httptest.NewRecorder()
 			if _, ok := Resume(b.c, rec, req(v)); !ok {
 				t.Fatal("Resume")
 			}
 			check("Erneuerung", rec, 43200)
-			if sessionCookieOf(t, rec).Value != v {
+			if cookieOf(t, rec, name).Value != v {
 				t.Error("die Erneuerung trägt eine andere ID")
 			}
 			rec = httptest.NewRecorder()
@@ -450,7 +463,7 @@ func TestSessionCSRFMatches(t *testing.T) {
 }
 
 // Jede Cookie-Kopfzeile, auch mit mehreren Sitzungs-Cookies: kein Absturz;
-// angemeldet genau dann, wenn die echte ID unter den ersten vier
+// angemeldet genau dann, wenn die echte ID unter den ersten 16
 // Sitzungs-Cookies steht; sonst kein Set-Cookie; nie etwas geschrieben.
 func FuzzSessionCookie(f *testing.F) {
 	b := newAuthBench(f, nil, true)
@@ -498,10 +511,12 @@ func FuzzSessionCookie(f *testing.F) {
 	})
 }
 
-// Schickt der Browser mehrere Sitzungs-Cookies, zählt unter den ersten 4
-// das erste, das eine LEBENDE Sitzung nennt (Spec §6.8): Ein von einer
-// Nachbar-Adresse untergeschobenes verdeckt das echte nicht; mehr als 4
-// werden nicht angesehen; End entfernt genau die, die Resume fortsetzt.
+// Schickt der Browser mehrere Sitzungs-Cookies, zählt unter den ersten 16
+// eine LEBENDE Sitzung – die erste des Admins, sonst die erste des
+// Lese-Kontos (Spec §6.8, Prüfung A-2): Ein von einer Nachbar-Adresse
+// untergeschobenes (auch eine lebende Lese-Sitzung) verdeckt die echte des
+// Admins nicht; mehr als 16 werden nicht angesehen; End entfernt genau die,
+// die Resume fortsetzt.
 func TestSessionCookieAmongSeveral(t *testing.T) {
 	b := newAuthBench(t, nil, true)
 	admin, sa := b.begin(adminUser, "admin")
@@ -521,14 +536,31 @@ func TestSessionCookieAmongSeveral(t *testing.T) {
 	if !ok || s.CSRF != sa.CSRF || sessionCookieOf(t, rec) == nil || sessionCookieOf(t, rec).Value != admin {
 		t.Errorf("Müll davor: %v %q", ok, rec.Header()["Set-Cookie"])
 	}
-	// Vier davor: das fünfte wird nicht angesehen – und nichts gesetzt.
+	// Fünf davor (so viele kann eine Nachbar-Adresse mit Pfad und
+	// namenlosen Cookies unterschieben): gefunden.
+	junk := func(n int) []string {
+		var v []string
+		for i := range n {
+			v = append(v, sessionIDText.EncodeToString([]byte(strings.Repeat(string(rune('a'+i)), 32))))
+		}
+		return v
+	}
+	rec = httptest.NewRecorder()
+	if s, ok := Resume(b.c, rec, req(append(junk(5), admin)...)); !ok || s.CSRF != sa.CSRF {
+		t.Errorf("fünf davor: %v", ok)
+	}
+	// Sechzehn davor: das siebzehnte wird nicht angesehen – und nichts gesetzt.
 	before := b.c.Store.Sessions()
 	rec = httptest.NewRecorder()
-	if _, ok := Resume(b.c, rec, req("x", "y", forged, "z", admin)); ok || len(rec.Header()["Set-Cookie"]) != 0 {
-		t.Errorf("an fünfter Stelle gefunden: %v %q", ok, rec.Header()["Set-Cookie"])
+	if _, ok := Resume(b.c, rec, req(append(junk(16), admin)...)); ok || len(rec.Header()["Set-Cookie"]) != 0 {
+		t.Errorf("an siebzehnter Stelle gefunden: %v %q", ok, rec.Header()["Set-Cookie"])
 	}
 	if b.c.Store.Sessions() != before {
 		t.Error("Suche hat geschrieben")
+	}
+	rec = httptest.NewRecorder()
+	if _, ok := Resume(b.c, rec, req(append(junk(15), admin)...)); !ok {
+		t.Error("an sechzehnter Stelle nicht gefunden")
 	}
 	// Eine abgelaufene davor wird entfernt, die lebende dahinter gilt.
 	idle, _ := b.begin(adminUser, "admin")
@@ -547,21 +579,32 @@ func TestSessionCookieAmongSeveral(t *testing.T) {
 	if _, there := b.c.Store.Sessions().Sessions[keyOfValue(idle)]; there {
 		t.Error("die abgelaufene bleibt gespeichert")
 	}
-	// Zwei lebende: die erste gilt, End entfernt genau sie.
+	// Zwei lebende, die des Lese-Kontos zuerst (untergeschoben mit längerem
+	// Pfad): Die des Admins gilt, End entfernt genau sie.
 	r := req(reader, admin)
 	rec = httptest.NewRecorder()
-	if s, ok := Resume(b.c, rec, r); !ok || s.Role != "readonly" {
-		t.Fatalf("zwei lebende: %v %+v", ok, s)
+	if s, ok := Resume(b.c, rec, r); !ok || s.Role != "admin" || s.CSRF != sa.CSRF {
+		t.Fatalf("Lese- vor Admin-Sitzung: %v %+v", ok, s)
+	}
+	// (rec.Result() hielte den Stand fest – End schreibt in dieselbe Antwort.)
+	if got := rec.Header()["Set-Cookie"]; len(got) != 1 || !strings.HasPrefix(got[0], sessionCookie+"="+admin+";") {
+		t.Errorf("erneuert wird nicht die Admin-Sitzung: %q", got)
 	}
 	End(b.c, rec, r)
 	if ck := sessionCookieOf(t, rec); ck == nil || ck.MaxAge >= 0 {
 		t.Errorf("End: %q", rec.Header()["Set-Cookie"])
 	}
-	if _, there := b.c.Store.Sessions().Sessions[keyOfValue(reader)]; there {
+	if _, there := b.c.Store.Sessions().Sessions[keyOfValue(admin)]; there {
 		t.Error("End ließ die fortgesetzte Sitzung stehen")
 	}
-	if _, there := b.c.Store.Sessions().Sessions[keyOfValue(admin)]; !there {
+	if _, there := b.c.Store.Sessions().Sessions[keyOfValue(reader)]; !there {
 		t.Error("End entfernte auch die zweite Sitzung")
+	}
+	// Zwei lebende des Lese-Kontos: die erste gilt.
+	reader2, _ := b.begin(readerUser, "readonly")
+	rec = httptest.NewRecorder()
+	if s, ok := Resume(b.c, rec, req(reader2, reader)); !ok || s.Role != "readonly" || sessionCookieOf(t, rec).Value != reader2 {
+		t.Errorf("zwei Lese-Sitzungen: %v %+v", ok, s)
 	}
 }
 
@@ -625,5 +668,97 @@ func TestSessionCapPerAccount(t *testing.T) {
 	}
 	if n := count("readonly"); n != model.MaxSessionsPerAccount {
 		t.Errorf("Admin-Anmeldungen verdrängen Lese-Sitzungen: %d", n)
+	}
+}
+
+// Bei HTTPS (direkt TLS oder X-Forwarded-Proto https vom vertrauten Proxy)
+// heißen beide Cookies __Host-…: Path=/, Secure, ohne Domain – so ein Cookie
+// nimmt der Browser von einer Nachbar-Adresse nie an (Prüfung A-2). Gelesen
+// wird dann NUR dieser Name; eins ohne Vorsilbe (untergeschoben) zählt
+// nicht. Über http (der Prüfstand) gilt umgekehrt nur der Name ohne Vorsilbe.
+func TestHostPrefixCookies(t *testing.T) {
+	b := newAuthBench(t, nil, true)
+	b.setCfg(func(c *config.Config) { c.TrustedProxies = []string{"192.0.2.1"} })
+	hostName := hostPrefix + sessionCookie
+	req := func(https bool, cookie string) *http.Request {
+		r := b.request(http.MethodGet, "192.0.2.1", "", nil)
+		if https {
+			r.Header.Set("X-Forwarded-Proto", "https")
+		}
+		if cookie != "" {
+			r.Header.Set("Cookie", cookie)
+		}
+		return r
+	}
+	onlyCookie := func(what string, rec *httptest.ResponseRecorder, name string, secure bool) *http.Cookie {
+		t.Helper()
+		lines := rec.Header()["Set-Cookie"]
+		ck := cookieOf(t, rec, name)
+		if len(lines) != 1 || ck == nil || ck.Path != "/" || ck.Secure != secure || ck.Domain != "" ||
+			strings.Contains(strings.ToLower(lines[0]), "domain") {
+			t.Fatalf("%s: %q", what, lines)
+		}
+		return ck
+	}
+	rec := httptest.NewRecorder()
+	Begin(b.c, rec, req(true, ""), adminUser, "admin")
+	v := onlyCookie("Anmeldung über HTTPS", rec, hostName, true).Value
+
+	// Direkt per TLS: ebenso.
+	tlsReq := b.request(http.MethodGet, "203.0.113.5", "", nil)
+	tlsReq.TLS = &tls.ConnectionState{}
+	rec = httptest.NewRecorder()
+	Begin(b.c, rec, tlsReq, adminUser, "admin")
+	onlyCookie("Anmeldung über TLS", rec, hostName, true)
+
+	for _, tc := range []struct {
+		what   string
+		https  bool
+		cookie string
+		ok     bool
+	}{
+		{"HTTPS mit __Host-", true, hostName + "=" + v, true},
+		{"HTTPS ohne Vorsilbe", true, sessionCookie + "=" + v, false},
+		{"http mit __Host-", false, hostName + "=" + v, false},
+		{"http ohne Vorsilbe", false, sessionCookie + "=" + v, true},
+	} {
+		rec := httptest.NewRecorder()
+		_, ok := Resume(b.c, rec, req(tc.https, tc.cookie))
+		if ok != tc.ok {
+			t.Errorf("%s: angemeldet %v", tc.what, ok)
+			continue
+		}
+		if !ok {
+			if n := len(rec.Header()["Set-Cookie"]); n != 0 {
+				t.Errorf("%s: Set-Cookie %q", tc.what, rec.Header()["Set-Cookie"])
+			}
+			continue
+		}
+		name := sessionCookie
+		if tc.https {
+			name = hostName
+		}
+		if onlyCookie(tc.what, rec, name, tc.https).Value != v {
+			t.Errorf("%s: andere ID erneuert", tc.what)
+		}
+	}
+
+	// Eine lebende Lese-Sitzung ohne Vorsilbe davor (von einer
+	// Nachbar-Adresse mit längerem Pfad) zählt bei HTTPS gar nicht.
+	reader, _ := b.begin(readerUser, "readonly")
+	rec = httptest.NewRecorder()
+	if s, ok := Resume(b.c, rec, req(true, sessionCookie+"="+reader+"; "+hostName+"="+v)); !ok || s.Role != "admin" {
+		t.Errorf("untergeschobene Lese-Sitzung ohne Vorsilbe: %v %+v", ok, s)
+	}
+
+	// Abmelden über HTTPS löscht das Cookie mit Vorsilbe.
+	r := req(true, hostName+"="+v)
+	rec = httptest.NewRecorder()
+	if _, ok := Resume(b.c, rec, r); !ok {
+		t.Fatal("Resume")
+	}
+	End(b.c, rec, r)
+	if ck := onlyCookie("Abmelden", rec, hostName, true); ck.MaxAge >= 0 {
+		t.Errorf("Abmelden: %q", rec.Header()["Set-Cookie"])
 	}
 }

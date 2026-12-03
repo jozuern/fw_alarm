@@ -27,7 +27,8 @@ import (
 // einen Neustart.
 
 const (
-	// sessionCookie heißt das Cookie (PHP: DASHBOARD_SESSION_NAME).
+	// sessionCookie heißt das Cookie (PHP: DASHBOARD_SESSION_NAME) – bei
+	// HTTPS mit der Vorsilbe __Host- (cookies.go).
 	sessionCookie = "boss925_dashboard"
 	// sessionMaxIdle: Nach so vielen Sekunden ohne Anfrage ist die Sitzung
 	// fort (PHP: SESSION_MAX_IDLE_SECONDS, 12 h). Ebenso lange gilt das
@@ -71,8 +72,9 @@ func (s *Session) CSRFMatches(sent string) bool {
 // dann ist last_seen erneuert (höchstens einmal pro Minute geschrieben) und
 // das Cookie für weitere 12 h gesetzt.
 //
-// Bringt die Anfrage mehrere Sitzungs-Cookies, zählt unter den ersten vier
-// das erste, das eine lebende Sitzung nennt (cookies.go). Kein Cookie, eine
+// Bringt die Anfrage mehrere Sitzungs-Cookies, zählt unter den ersten 16
+// eine lebende Sitzung – die erste des Admins vor der ersten des
+// Lese-Kontos (liveSession, cookies.go). Kein Cookie, eine
 // ID ohne Sitzung (erfunden, abgemeldet, beendet) → false, es entsteht
 // nichts. Eine Sitzung, die nicht mehr gilt – 12 h ohne Anfrage,
 // Benutzername bzw. Passwort-Hash ihres Kontos haben sich geändert, oder ihr
@@ -81,7 +83,7 @@ func (s *Session) CSRFMatches(sent string) bool {
 // Lösch-Cookie: Trifft eine noch laufende Anfrage mit einer ALTEN ID erst
 // nach einer Neuanmeldung ein, überschriebe es das gerade vergebene neue.
 func Resume(c *core.Core, w http.ResponseWriter, r *http.Request) (*Session, bool) {
-	refs := sessionRefsOf(r)
+	refs := sessionRefsOf(c, r)
 	if len(refs) == 0 {
 		return nil, false
 	}
@@ -123,7 +125,7 @@ func Resume(c *core.Core, w http.ResponseWriter, r *http.Request) (*Session, boo
 // start_dashboard_session, session_regenerate_id(true), ensure_csrf): neue
 // ID, neues CSRF-Token, gebunden an die Zugangsdaten des Kontos in der
 // geltenden Konfiguration; das Cookie gilt 12 h. Die Sitzungen, deren Cookies
-// die Anfrage mitbringt (die ersten vier), enden dabei – eine mitgeschickte
+// die Anfrage mitbringt (die ersten 16), enden dabei – eine mitgeschickte
 // alte ID wird nie übernommen. Jede Rolle außer "admin" wird die Lese-Rolle.
 // Hat das Konto danach mehr als model.MaxSessionsPerAccount Sitzungen, enden
 // seine am längsten unbenutzten (nie die neue, nie eine des anderen Kontos).
@@ -140,7 +142,7 @@ func begin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *config.Con
 	csrf := hex.EncodeToString(randomBytes(csrfBytes))
 	now := c.Clock.Now().Unix()
 	s := model.Session{User: user, Role: role, CSRF: csrf, AuthStamp: cfg.AuthStamp(role), CreatedAt: now, LastSeen: now}
-	old := sessionRefsOf(r)
+	old := sessionRefsOf(c, r)
 	key := sessionKey(value)
 	c.Store.UpdateSessions(func(d *model.Sessions) {
 		for _, ref := range old {
@@ -157,13 +159,12 @@ func begin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *config.Con
 // geprüft, dass die Anfrage eine gültige Sitzung hat (Resume → true) und
 // das mitgeschickte Token passt (Session.CSRFMatches) – sonst ruft er End
 // nicht (ein fremdes Formular soll niemanden abmelden). End löscht die
-// Sitzung, die Resume fortsetzt (die erste lebende unter den ersten vier
-// Cookies); nur wenn es sie dabei tatsächlich entfernt hat, geht das
+// Sitzung, die Resume fortsetzt (liveSession); nur wenn es sie dabei tatsächlich entfernt hat, geht das
 // Lösch-Cookie hinaus – statt der Erneuerung, die Resume vorher gesetzt hat.
 // Gab es sie nicht (mehr), setzt End nichts (PHP schickt ohne lebende
 // Sitzung nie ein Lösch-Cookie). Den Geräte-Ausweis lässt End stehen.
 func End(c *core.Core, w http.ResponseWriter, r *http.Request) {
-	ref, _, ok, _ := liveSession(c.Store.Sessions(), sessionRefsOf(r), c.Cfg(), c.Clock.Now().Unix())
+	ref, _, ok, _ := liveSession(c.Store.Sessions(), sessionRefsOf(c, r), c.Cfg(), c.Clock.Now().Unix())
 	if !ok {
 		return
 	}
@@ -262,12 +263,13 @@ func sessionRole(role string) string {
 // sessions.json (SHA-256 hex der ID).
 type sessionRef struct{ key, value string }
 
-// sessionRefsOf: die IDs unter den ersten vier Sitzungs-Cookies der Anfrage,
-// die die Form einer von Begin vergebenen ID haben (andere nennen keine
-// Sitzung), in ihrer Reihenfolge.
-func sessionRefsOf(r *http.Request) []sessionRef {
+// sessionRefsOf: die IDs unter den ersten 16 Sitzungs-Cookies der Anfrage
+// (requestCookies: bei HTTPS nur __Host-boss925_dashboard), die die Form
+// einer von Begin vergebenen ID haben (andere nennen keine Sitzung), in
+// ihrer Reihenfolge.
+func sessionRefsOf(c *core.Core, r *http.Request) []sessionRef {
 	var refs []sessionRef
-	for _, v := range firstCookies(r, sessionCookie) {
+	for _, v := range requestCookies(c, r, sessionCookie) {
 		if validSessionID(v) {
 			refs = append(refs, sessionRef{key: sessionKey(v), value: v})
 		}
@@ -275,21 +277,26 @@ func sessionRefsOf(r *http.Request) []sessionRef {
 	return refs
 }
 
-// liveSession: unter refs die erste, die im Schnappschuss eine lebende
-// Sitzung nennt (ok), und die Schlüssel der toten Sitzungen, die davor
-// gefunden wurden (Resume entfernt sie).
+// liveSession: unter refs die Sitzung, die gilt (ok) – die erste lebende des
+// Admins, sonst die erste lebende des Lese-Kontos (wie beim Geräte-Ausweis:
+// eine von einer Nachbar-Adresse untergeschobene Lese-Sitzung, die der
+// Browser vor dem echten Cookie schickt, stuft den Admin nicht zurück,
+// Prüfung A-2) –, und die Schlüssel der toten Sitzungen unter refs (Resume
+// entfernt sie).
 func liveSession(snap *model.Sessions, refs []sessionRef, cfg *config.Config, now int64) (ref sessionRef, s model.Session, ok bool, dead []string) {
-	for _, ref := range refs {
-		s, found := snap.Sessions[ref.key]
+	for _, r := range refs {
+		e, found := snap.Sessions[r.key]
 		switch {
 		case !found:
-		case sessionLive(s, cfg, now):
-			return ref, s, true, dead
+		case sessionLive(e, cfg, now):
+			if !ok || (sessionRole(s.Role) != "admin" && sessionRole(e.Role) == "admin") {
+				ref, s, ok = r, e, true
+			}
 		default:
-			dead = append(dead, ref.key)
+			dead = append(dead, r.key)
 		}
 	}
-	return sessionRef{}, model.Session{}, false, dead
+	return ref, s, ok, dead
 }
 
 func validSessionID(v string) bool {

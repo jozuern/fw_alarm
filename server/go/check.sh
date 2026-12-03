@@ -283,9 +283,15 @@ if [ -n "${CHECK_USER:-}" ]; then
         --data-urlencode 'action=login' --data-urlencode "user=$CHECK_USER" \
         --data-urlencode "password@$ftmp/p" "$base/"
     rm -f "$tmp/p"
-    cookie="$(grep -i '^Set-Cookie:' "$tmp/h" | grep -i 'boss925_dashboard=' | grep -vi 'deleted' | tail -n 1 | tr -d '\r')"
+    # Über HTTPS heißt das Sitzungs-Cookie __Host-boss925_dashboard (nur so
+    # kann keine Seite unter einer Nachbar-Adresse eins unterschieben), direkt
+    # auf der VM über http boss925_dashboard.
+    name=boss925_dashboard
+    [ "$mode" = public ] && name=__Host-boss925_dashboard
+    cookie="$(grep -i '^Set-Cookie:' "$tmp/h" | grep "^[^:]*:[[:space:]]*$name=" | grep -vi 'deleted' | tail -n 1 | tr -d '\r')"
     bad=""
     [ "$code" = 302 ] || bad="$bad HTTP=$code"
+    [ -n "$cookie" ] || bad="$bad Cookie-$name-fehlt"
     [ "$(hdr 'Location')" = "index.php" ] || bad="$bad Location=$(hdr 'Location')"
     grep -qi 'HttpOnly' <<< "$cookie" || bad="$bad HttpOnly"
     grep -qiE 'path=/(;|$)' <<< "$cookie" || bad="$bad Path=/"
@@ -293,6 +299,7 @@ if [ -n "${CHECK_USER:-}" ]; then
     if [ "$mode" = public ]; then
         grep -qiE '; *secure' <<< "$cookie" || bad="$bad Secure"
     fi
+    ! grep -qi 'domain=' <<< "$cookie" || bad="$bad Domain"
     if [ -z "$bad" ]; then
         req -b "$ftmp/jar" "$base/dashboard_api.php?action=status"
         if [ "$code" != 200 ] || [ "$(head -c 1 "$tmp/b")" != "{" ]; then
