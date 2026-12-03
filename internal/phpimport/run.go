@@ -18,6 +18,7 @@ import (
 	"fwalarm/internal/model"
 	"fwalarm/internal/notify"
 	"fwalarm/internal/store"
+	"fwalarm/internal/textde"
 )
 
 // Options sind die Angaben eines Laufs (fw-alarm import-php).
@@ -272,8 +273,10 @@ func defaults(o Options) Options {
 // Temp-Datei, der Zustand über store.Import (unter server.lock, mit
 // Zurücklesen), die config.toml an ihren Platz; am Ende liest Run sein
 // Ergebnis mit dem strengen Leser (check-state) und schreibt die
-// Zusammenfassung nach out – nie ein Key, ein Token oder ein Hash.
+// Zusammenfassung nach out – nie ein Key, ein Token oder ein Hash; Texte
+// aus den alten Dateien (Namen, Felder) durch textde.Lines gefiltert.
 func Run(o Options, out io.Writer) error {
+	out = textde.LineWriter(out)
 	o = defaults(o)
 	if o.SendGuardMinutes < 0 || o.SendGuardMinutes > 180 {
 		return errors.New("--send-guard-minutes: 1 bis 180")
@@ -416,7 +419,9 @@ func Run(o Options, out io.Writer) error {
 // summary: die Zusammenfassung – Anzahlen, was angepasst wurde und warum;
 // nie ein Key, Token oder Hash.
 func summary(w io.Writer, o Options, im *imported, res store.ImportResult, cfg *config.Config, scrubLine string, st *model.State) {
-	p := func(format string, a ...any) { fmt.Fprintf(w, format+"\n", a...) }
+	// Jede Zeile durch OneLine: Namen und Felder aus den alten Dateien
+	// schieben so keine Zeile ein.
+	p := func(format string, a ...any) { fmt.Fprintln(w, textde.OneLine(fmt.Sprintf(format, a...))) }
 	loc := cfg.Location()
 	at := func(t int64) string { return time.Unix(t, 0).In(loc).Format("02.01.2006 15:04") }
 
@@ -536,8 +541,9 @@ func summary(w io.Writer, o Options, im *imported, res store.ImportResult, cfg *
 // (die Probe-Sperre braucht ihn); alles, woran die Übernahme selbst
 // abbräche. Dazu die geltende Offline-Schwelle: So lange nach dem Start von
 // fw-alarm muss der Halt der Brücke spätestens aufgehoben sein. true = etwas
-// verbietet.
+// verbietet. Die Ausgabe geht wie bei Run gefiltert nach out.
 func Preflight(o Options, out io.Writer) (bool, error) {
+	out = textde.LineWriter(out)
 	o = defaults(o)
 	var bad, hints []string
 	now := o.Now
@@ -607,10 +613,10 @@ func Preflight(o Options, out io.Writer) (bool, error) {
 
 	fmt.Fprintf(out, "Vorab-Prüfung der PHP-Daten (%s, nur gelesen):\n", o.DataDir)
 	for _, b := range bad {
-		fmt.Fprintf(out, "VERBIETET: %s\n", b)
+		fmt.Fprintf(out, "VERBIETET: %s\n", textde.OneLine(b))
 	}
 	for _, h := range hints {
-		fmt.Fprintf(out, "Hinweis: %s\n", h)
+		fmt.Fprintf(out, "Hinweis: %s\n", textde.OneLine(h))
 	}
 	fmt.Fprintf(out, "Offline-Schwelle: %d s (%s) – den Halt der Brücke spätestens %s nach dem Start von fw-alarm aufheben (sonst meldet der Server „Box OFFLINE“).\n",
 		threshold, durationText(threshold), durationText(threshold))
@@ -643,8 +649,10 @@ ohne etwas zu schreiben, wenn sich ein Empfänger nicht eins zu eins
 `
 
 // Main ist fw-alarm import-php: Rückgabe 0 = übernommen bzw. nichts
-// verbietet; 1 = Abbruch bzw. etwas verbietet; 2 = Aufruffehler.
+// verbietet; 1 = Abbruch bzw. etwas verbietet; 2 = Aufruffehler. Auch
+// stderr ist gefiltert: Abbruch-Meldungen nennen Namen aus den alten Dateien.
 func Main(args []string, env Env, stdout, stderr io.Writer) int {
+	stderr = textde.LineWriter(stderr)
 	fs := flag.NewFlagSet("import-php", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
@@ -697,7 +705,7 @@ func Main(args []string, env Env, stdout, stderr io.Writer) int {
 	if *preflight {
 		forbidden, err := Preflight(o, stdout)
 		if err != nil {
-			fmt.Fprintf(stderr, "Fehler: %v\n", err)
+			fmt.Fprintf(stderr, "Fehler: %s\n", errorText(err))
 			return 1
 		}
 		if forbidden {
@@ -706,8 +714,19 @@ func Main(args []string, env Env, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if err := Run(o, stdout); err != nil {
-		fmt.Fprintf(stderr, "Fehler: %v\n", err)
+		fmt.Fprintf(stderr, "Fehler: %s\n", errorText(err))
 		return 1
 	}
 	return 0
+}
+
+// errorText: die Fehlermeldung fürs Terminal. Nur eine RefusalError ist
+// mehrzeilig (ihre Punkte filtert sie selbst); jede andere geht ganz durch
+// OneLine – auch sie kann Texte aus den alten Dateien enthalten.
+func errorText(err error) string {
+	var re *RefusalError
+	if errors.As(err, &re) && re.Error() == err.Error() {
+		return re.Error()
+	}
+	return textde.OneLine(err.Error())
 }

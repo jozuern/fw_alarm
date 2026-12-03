@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"fwalarm/internal/clock"
 	"fwalarm/internal/config"
@@ -1219,4 +1220,85 @@ func maxConfigJSONSize(t *testing.T, b *bench) int64 {
 		t.Fatal(err)
 	}
 	return max(m, fi.Size())
+}
+
+// TestOutputIsTerminalSafe: Was import-php ausgibt (Zusammenfassung,
+// Vorab-Prüfung, Abbruch), liest root im Terminal. Namen aus der
+// Empfängerliste und andere Texte aus den alten Dateien kommen dort ohne
+// Steuerzeichen, C1, Richtungszeichen und Zeilentrenner an – und schieben
+// keine eigene Zeile ein (Nachprüfung RR-4).
+func TestOutputIsTerminalSafe(t *testing.T) {
+	const evil = "Anna\U0000202e\x1b[31m\nEINGESCHOBEN\U00002028x\U0000200f\U0000061c\U00000085\U00002066"
+	unsafe := func(what, s string) {
+		t.Helper()
+		for _, r := range s {
+			if (r < 0x20 && r != '\n') || r == 0x7f || (r >= 0x80 && r <= 0x9f) ||
+				unicode.Is(unicode.Bidi_Control, r) || r == 0x2028 || r == 0x2029 {
+				t.Errorf("%s: Zeichen %U in der Ausgabe:\n%q", what, r, s)
+				return
+			}
+		}
+		for _, l := range strings.Split(s, "\n") {
+			if strings.HasPrefix(l, "EINGESCHOBEN") {
+				t.Errorf("%s: eingeschobene Zeile:\n%s", what, s)
+			}
+		}
+		if !strings.Contains(s, "Anna") {
+			t.Errorf("%s: der Name fehlt:\n%s", what, s)
+		}
+	}
+	env := Env{Now: func() time.Time { return fixtureNow }}
+	demoOn := func(b *bench) {
+		b.edit("alarm_keys.json", func(m map[string]any) {
+			keyEntry(m, 0)["label"] = evil
+			delete(keyEntry(m, 0), "mute_token")
+		})
+		b.writeJSON("demo_mode.json", map[string]any{"enabled": true, "key_id": 1, "key": "annakey0001erfunden",
+			"label": evil, "changed_at": 1, "by": "admin"})
+	}
+
+	// Zusammenfassung: Demo-Empfänger und neues Stumm-Token mit Namen.
+	b := newBench(t)
+	demoOn(b)
+	var stdout, stderr bytes.Buffer
+	if code := Main([]string{"--data", b.data, "--config-json", b.cfgJSON, "--out-state", b.out, "--out-config", b.outCfg},
+		env, &stdout, &stderr); code != 0 {
+		t.Fatalf("Main: Rückgabe %d\n%s%s", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Demo-Modus: an (id 1") {
+		t.Errorf("Zusammenfassung ohne Demo-Empfänger:\n%s", stdout.String())
+	}
+	unsafe("Zusammenfassung", stdout.String())
+	// Ebenso, wenn Run selbst aufgerufen wird (ohne Main davor).
+	b = newBench(t)
+	demoOn(b)
+	unsafe("Zusammenfassung über Run", b.mustRun())
+
+	// Vorab-Prüfung: der Demo-Modus verbietet, mit Namen.
+	b = newBench(t)
+	demoOn(b)
+	stdout.Reset()
+	stderr.Reset()
+	if code := Main([]string{"--preflight", "--data", b.data, "--config-json", b.cfgJSON}, env, &stdout, &stderr); code != 1 {
+		t.Fatalf("Vorab-Prüfung: Rückgabe %d\n%s%s", code, stdout.String(), stderr.String())
+	}
+	unsafe("Vorab-Prüfung", stdout.String())
+
+	// Abbruch: ein ungültiger Key, der Name steht in der Meldung (stderr).
+	b = newBench(t)
+	b.edit("alarm_keys.json", func(m map[string]any) {
+		keyEntry(m, 0)["label"] = evil
+		keyEntry(m, 0)["key"] = "kurz"
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if code := Main([]string{"--data", b.data, "--config-json", b.cfgJSON, "--out-state", b.out, "--out-config", b.outCfg},
+		env, &stdout, &stderr); code != 1 {
+		t.Fatalf("Abbruch: Rückgabe %d\n%s%s", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "Bark-Key ungültig") {
+		t.Errorf("Abbruch ohne Grund:\n%s", stderr.String())
+	}
+	unsafe("Abbruch", stderr.String())
+	b.nothingWritten()
 }

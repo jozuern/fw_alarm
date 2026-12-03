@@ -1,6 +1,7 @@
 package textde
 
 import (
+	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata" // Zeitzonen unabhängig vom Rechner, auf dem der Test läuft
@@ -88,10 +89,35 @@ func TestOneLine(t *testing.T) {
 		"x\u0085y\u009bz\u0080":                      "x y z ",
 		"\u202eetsiL\u202c":                          " etsiL ",
 		"\u202a\u202b\u202d\u2066\u2067\u2068\u2069": "       ",
-		"\u200f\u00a0ok":                             "\u200f\u00a0ok", // kein Steuerzeichen im Sinne eines Terminals
+		// alle Bidi_Control-Zeichen, auch die Richtungsmarken
+		"a\u200eb\u200fc\u061cd": "a b c d",
+		// Zeilen- und Absatztrenner
+		"a\u2028b\u2029c": "a b c",
+		// kein Steuerzeichen: geschütztes Leerzeichen, Bindestrich, Umlaute
+		"\u00a0ok\u2011\u00e4": "\u00a0ok\u2011\u00e4",
 	} {
 		if got := OneLine(in); got != want {
 			t.Errorf("OneLine(%q) = %q, erwartet %q", in, got, want)
+		}
+	}
+}
+
+// Lines und LineWriter: wie OneLine, aber Zeilenumbrüche (\n) bleiben – für
+// mehrzeilige Ausgaben, deren Zeilen das Programm selbst setzt.
+func TestLines(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                "",
+		"eins\nzwei\n":                    "eins\nzwei\n",
+		"a\rb\x1b[31mc\n\u202ed\u2028e\n": "a b [31mc\n d e\n",
+		"x\u0085y\n\n":                    "x y\n\n",
+	} {
+		if got := Lines(in); got != want {
+			t.Errorf("Lines(%q) = %q, erwartet %q", in, got, want)
+		}
+		var b strings.Builder
+		n, err := LineWriter(&b).Write([]byte(in))
+		if err != nil || n != len(in) || b.String() != want {
+			t.Errorf("LineWriter(%q): %q, %d, %v", in, b.String(), n, err)
 		}
 	}
 }

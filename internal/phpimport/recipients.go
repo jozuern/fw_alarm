@@ -6,18 +6,20 @@ import (
 	"strings"
 
 	"fwalarm/internal/model"
+	"fwalarm/internal/textde"
 )
 
 // RefusalError: Die Übernahme ginge nicht verlustfrei – nichts geschrieben.
 // Problems nennt jeden Fall (Einträge mit Stelle, id und Name, nie Key oder
-// Token).
+// Token). Error gibt jeden Fall als eine Zeile aus (textde.OneLine: Namen
+// aus den alten Dateien schieben keine Zeile ein).
 type RefusalError struct{ Problems []string }
 
 func (e *RefusalError) Error() string {
 	var b strings.Builder
 	b.WriteString("Abgebrochen – nichts geschrieben. Nicht verlustfrei übernehmbar:")
 	for _, p := range e.Problems {
-		b.WriteString("\n  - " + p)
+		b.WriteString("\n  - " + textde.OneLine(p))
 	}
 	return b.String()
 }
