@@ -29,8 +29,11 @@
 #             /etc/fw-alarm/ballast existiert) → fw-alarm einschalten und
 #             starten → fw-alarm health.
 #             Scheitert ein Schritt VOR dem Start von fw-alarm (auch Strg+C):
-#             Nginx und PHP-FPM wieder freigeben und starten, Rückgabe 1.
-#             Danach nicht mehr – dann ist der Rückweg rollback.sh.
+#             Ballast wieder aus, Nginx und PHP-FPM wieder freigeben und
+#             starten, Rückgabe 1.
+#             Danach nicht mehr – dann ist der Rückweg rollback.sh; ein
+#             Strg+C beim Einschalten von fw-alarm nennt den wirklichen
+#             Stand (systemctl) und gibt 3 zurück.
 #             --force nur für ein zweites Umschalten (nach rollback.sh).
 # stage       Übernahme für die Probe in /var/lib/fw-alarm-trial (nur dieser
 #             Ordner, kein Verweis – er gehört der Probe-Unit): fasst keinen Dienst an,
@@ -49,8 +52,8 @@
 #
 # Rückgabe: 0 = erledigt; 1 = abgebrochen (switch: nichts geändert bzw. PHP
 # läuft wieder); 2 = falscher Aufruf; 3 = ACHTUNG, von Hand nachsehen
-# (switch: fw-alarm läuft nicht gesund, oder PHP ließ sich nicht wieder
-# starten).
+# (switch: fw-alarm läuft nicht gesund, Strg+C beim Einschalten von
+# fw-alarm, oder PHP ließ sich nicht wieder starten).
 #
 # Jeder Lauf schreibt seine Ausgabe zusätzlich nach /root/fw-cutover-*.log.
 # Ein Abbruch der SSH-Verbindung hält switch nicht an (HUP wird ignoriert) –
@@ -265,6 +268,7 @@ cmd_stop_timer() {
 
 # ---------------------------------------------------------------------------
 php_touched=0
+ballast_touched=0
 phase=before
 
 restore_php() {
@@ -288,6 +292,10 @@ restore_php() {
 fail_before_start() {
     say ""
     say "ABBRUCH: $*"
+    if [ "$ballast_touched" = 1 ]; then
+        step "Ballast wieder ausschalten"
+        systemctl disable --now fw-alarm-ballast || say "WARNUNG: fw-alarm-ballast ließ sich nicht ausschalten (systemctl status fw-alarm-ballast)."
+    fi
     if [ "$php_touched" = 1 ]; then
         restore_php
         say "Der Wächter-Timer bleibt aus. Erst den Halt der Brücke auf dem NAS aufheben"
@@ -312,9 +320,13 @@ on_signal() {
         fail_before_start "abgebrochen (Signal)"
     fi
     say ""
-    say "ACHTUNG: abgebrochen (Signal), nachdem fw-alarm eingeschaltet wurde – kein Rückweg von selbst."
-    say "Stand: Nginx und PHP-FPM sind aus und maskiert; fw-alarm ist eingeschaltet und läuft vielleicht"
-    say "schon – ob es gesund ist und unter der Probe-Sperre läuft, wurde NICHT mehr geprüft."
+    say "ACHTUNG: abgebrochen (Signal) beim Einschalten von fw-alarm – kein Rückweg von selbst."
+    say "Stand jetzt (systemctl is-enabled, is-active):"
+    local u
+    for u in fw-alarm nginx php8.3-fpm; do
+        say "$(printf '    %-11s %s, %s' "$u:" "$(unit_enabled "$u" || true)" "$(unit_active "$u" || true)")"
+    done
+    say "Ob fw-alarm gesund ist und unter der Probe-Sperre läuft, wurde NICHT mehr geprüft."
     say "Nachsehen: sudo -u fwalarm $bin health --config $conf (send_guard=aktiv bis …?); journalctl -u fw-alarm -n 50"
     say "Zurück auf PHP: sudo bash ~/fw-server-go/rollback.sh"
     exit 3
@@ -427,15 +439,15 @@ cmd_switch() {
     remove_work
     [ ! -e "$work" ] || fail_before_start "$work ließ sich nicht löschen (enthält die Geheimnisse aus config.php)"
 
-    # Ab hier kein selbsttätiger Rückweg mehr: Der Rückweg ist rollback.sh.
-    phase=started
-    date +%s > "$switch_marker"
-
     if [ -e "$ballast_flag" ]; then
         step "Ballast einschalten ($ballast_flag existiert)"
+        ballast_touched=1
         systemctl enable --now fw-alarm-ballast || say "WARNUNG: fw-alarm-ballast ließ sich nicht starten (systemctl status fw-alarm-ballast) – das Dashboard betrifft das nicht."
     fi
 
+    # Ab hier kein selbsttätiger Rückweg mehr: Der Rückweg ist rollback.sh.
+    phase=started
+    date +%s > "$switch_marker"
     step "fw-alarm einschalten und starten"
     systemctl enable --now fw-alarm || say "WARNUNG: systemctl enable --now fw-alarm meldet einen Fehler."
 
