@@ -445,6 +445,7 @@ sudo chown -R fwalarm:fwalarm /var/lib/fw-alarm && sudo chmod 700 /var/lib/fw-al
 #   sudo install -o root -g fwalarm -m 0640 ~/fw-restore/aus/etc/fw-alarm/config.toml /etc/fw-alarm/config.toml
 sudo -u fwalarm fw-alarm check-state --list   # Empfänger der Sicherung
 sudo -u fwalarm fw-alarm state-bump           # Pflicht: Nummern +1000, offener Befehl abgebrochen
+sudo rm -f /var/lib/fw-alarm/sessions.json    # Sitzungen der Sicherung weg (doppelt hält besser)
 sudo systemctl start fw-alarm
 sudo -u fwalarm fw-alarm health
 sudo rm -rf ~/fw-restore
@@ -456,7 +457,10 @@ Empfänger-ids und Befehlsnummern noch einmal, die die Box schon mit anderem
 Inhalt kennt. Der nächste Start meldet „Dashboard: Stand zurueckgesetzt“ –
 das ist hier erwartet. Dieser Start beendet auch alle Sitzungen (sonst
 kämen mit `sessions.json` die zurück, die nach der Sicherung abgemeldet
-wurden) – jeder meldet sich einmal neu an. Wurde auch `config.toml`
+wurden) – jeder meldet sich einmal neu an. Das Löschen von
+`sessions.json` davor sichert das zusätzlich ab: Scheiterte genau bei
+diesem Start das Sichern der geleerten Datei, kämen die Sitzungen der
+Sicherung sonst beim nächsten Start zurück. Wurde auch `config.toml`
 zurückgespielt, gilt wieder das Passwort der Sicherung: ein seitdem
 geändertes Passwort danach erneut ändern. Danach im Dashboard Empfänger und
 Stumm-Zustände ansehen. `/var/lib/fw-alarm.alt-*` löschen, wenn alles stimmt.
