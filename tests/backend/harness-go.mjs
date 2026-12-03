@@ -91,7 +91,7 @@ const LOG_KEEP = 200000;
 const FIXED_KEYS = ['state_dir', 'listen', 'control_socket'];
 
 // Befehle, die --last-good kennen (die übrigen lehnen es ab).
-const SERVER_COMMANDS = new Set(['serve', 'health', 'check', 'flush', 'reload', 'stop']);
+const SERVER_COMMANDS = new Set(['serve', 'health', 'check', 'flush', 'reload', 'stop', 'report-failure']);
 
 // Die neuen Merker der Go-Fassung neben den PHP-Namen (MARK_KINDS).
 const NEW_WATCH_FIELDS = () => ({

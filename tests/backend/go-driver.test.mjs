@@ -180,6 +180,18 @@ describe('Treiber für den Go-Server', { skip: BACKEND_KIND !== 'go' && 'nur Go'
       assert.equal(same.config_ok, '1', same.text);
       assert.ok(took < work + 1000, `${took} ms, die Aufrufe allein ${work} ms`);
     });
+
+    it('report-failure läuft mit den Schaltern des Prüfstands und meldet von Hand nichts', async () => {
+      // --last-good des Prüfstands (sonst läse es bei kaputter config.toml
+      // die Kopie am Standardort, die der Wächter nie sah); ohne
+      // SERVICE_RESULT (nicht unter systemd) meldet es gar nichts.
+      const mark = backend.bark.mark();
+      const r = await backend.cli(['report-failure']);
+      assert.equal(r.code, 1, r.stdout + r.stderr);
+      assert.match(r.stderr, /SERVICE_RESULT fehlt/);
+      assert.doesNotMatch(r.stderr, /flag provided but not defined/);
+      assert.equal(backend.bark.since(mark).length, 0);
+    });
   });
 
   // Eine Konfiguration, die der Server liest, darf nie auf einen fremden
