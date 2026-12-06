@@ -152,18 +152,10 @@ func ParseSPKI(alg int, der []byte) (PublicKey, error) {
 }
 
 // SPKI liefert den Schlüssel als SubjectPublicKeyInfo (DER) zum Speichern;
-// nil bei einem leeren oder unbrauchbaren Schlüssel.
+// nil bei einem leeren oder unbrauchbaren Schlüssel und wenn Alg nicht zur
+// Art des Schlüssels passt.
 func (k PublicKey) SPKI() []byte {
-	switch key := k.Key.(type) {
-	case *ecdsa.PublicKey:
-		if key == nil {
-			return nil
-		}
-	case *rsa.PublicKey:
-		if key == nil {
-			return nil
-		}
-	default:
+	if !k.usable() {
 		return nil
 	}
 	der, err := x509.MarshalPKIXPublicKey(k.Key)
@@ -176,16 +168,38 @@ func (k PublicKey) SPKI() []byte {
 // Verify prüft die Signatur sig über signed (bei WebAuthn
 // authenticatorData ‖ SHA-256(clientDataJSON)): ES256 als ASN.1-DER über
 // SHA-256, RS256 als PKCS #1 v1.5 mit SHA-256. Ein leerer oder unpassender
-// Schlüssel nimmt nie etwas an.
+// Schlüssel nimmt nie etwas an und läuft nie in einen Laufzeitfehler.
 func (k PublicKey) Verify(signed, sig []byte) bool {
+	if !k.usable() {
+		return false
+	}
 	h := sha256.Sum256(signed)
+	switch key := k.Key.(type) {
+	case *ecdsa.PublicKey:
+		return ecdsa.VerifyASN1(key, h[:], sig)
+	case *rsa.PublicKey:
+		return rsa.VerifyPKCS1v15(key, crypto.SHA256, h[:], sig) == nil
+	}
+	return false
+}
+
+// usable sagt, ob Alg und Art des Schlüssels zusammenpassen und der
+// Schlüssel nicht leer ist: ES256 nur mit P-256 und beiden Koordinaten
+// (ecdsa.VerifyASN1 liefe sonst in einen Laufzeitfehler), RS256 nur mit
+// positivem Modulus und Exponent 65537. Ob der Punkt auf der Kurve liegt,
+// prüfen VerifyASN1 und MarshalPKIXPublicKey selbst.
+func (k PublicKey) usable() bool {
 	switch k.Alg {
 	case AlgES256:
 		key, ok := k.Key.(*ecdsa.PublicKey)
-		return ok && key != nil && ecdsa.VerifyASN1(key, h[:], sig)
+		if !ok || key == nil || key.Curve != elliptic.P256() {
+			return false
+		}
+		//lint:ignore SA1019 nur auf nil geprüft, nie geändert – jeder andere Weg (Bytes, VerifyASN1, MarshalPKIXPublicKey) liefe dabei in einen Laufzeitfehler
+		return key.X != nil && key.Y != nil
 	case AlgRS256:
 		key, ok := k.Key.(*rsa.PublicKey)
-		return ok && key != nil && rsa.VerifyPKCS1v15(key, crypto.SHA256, h[:], sig) == nil
+		return ok && key != nil && key.N != nil && key.N.Sign() > 0 && key.E == 65537
 	}
 	return false
 }

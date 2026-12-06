@@ -167,13 +167,36 @@ func TestCOSERoundTrip(t *testing.T) {
 	if es.Verify(msg, rsSig) {
 		t.Error("ES256 nimmt eine RS256-Signatur an")
 	}
-	for _, k := range []PublicKey{{}, {Alg: AlgES256}, {Alg: AlgRS256}, {Alg: AlgES256, Key: &rs.PublicKey},
-		{Alg: AlgES256, Key: (*ecdsa.PublicKey)(nil)}, {Alg: AlgRS256, Key: (*rsa.PublicKey)(nil)}} {
-		if k.Verify(msg, esSig) || k.Verify(msg, rsSig) {
-			t.Errorf("%#v: Signatur angenommen", k)
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		k    PublicKey
+	}{
+		{"leer", PublicKey{}},
+		{"ES256 ohne Schlüssel", PublicKey{Alg: AlgES256}},
+		{"RS256 ohne Schlüssel", PublicKey{Alg: AlgRS256}},
+		{"ES256 typisiertes nil", PublicKey{Alg: AlgES256, Key: (*ecdsa.PublicKey)(nil)}},
+		{"RS256 typisiertes nil", PublicKey{Alg: AlgRS256, Key: (*rsa.PublicKey)(nil)}},
+		{"ES256 mit RSA-Schlüssel", PublicKey{Alg: AlgES256, Key: &rs.PublicKey}},
+		{"RS256 mit EC-Schlüssel", PublicKey{Alg: AlgRS256, Key: &ec.PublicKey}},
+		{"alg 0 mit EC-Schlüssel", PublicKey{Key: &ec.PublicKey}},
+		{"alg −8 mit RSA-Schlüssel", PublicKey{Alg: -8, Key: &rs.PublicKey}},
+		{"ES256 leerer EC-Schlüssel", PublicKey{Alg: AlgES256, Key: &ecdsa.PublicKey{}}},
+		{"ES256 P-256 ohne Punkt", PublicKey{Alg: AlgES256, Key: &ecdsa.PublicKey{Curve: elliptic.P256()}}},
+		{"ES256 P-384", PublicKey{Alg: AlgES256, Key: &p384.PublicKey}},
+		{"RS256 leerer RSA-Schlüssel", PublicKey{Alg: AlgRS256, Key: &rsa.PublicKey{}}},
+		{"RS256 ohne Modulus", PublicKey{Alg: AlgRS256, Key: &rsa.PublicKey{E: 65537}}},
+		{"RS256 Modulus 0", PublicKey{Alg: AlgRS256, Key: &rsa.PublicKey{N: new(big.Int), E: 65537}}},
+		{"RS256 Exponent 0", PublicKey{Alg: AlgRS256, Key: &rsa.PublicKey{N: rs.N}}},
+	} {
+		if tc.k.Verify(msg, esSig) || tc.k.Verify(msg, rsSig) {
+			t.Errorf("%s: Signatur angenommen", tc.name)
 		}
-		if k.SPKI() != nil && k.Key == nil {
-			t.Errorf("%#v: SPKI ohne Schlüssel", k)
+		if spki := tc.k.SPKI(); spki != nil {
+			t.Errorf("%s: SPKI %x", tc.name, spki)
 		}
 	}
 }
