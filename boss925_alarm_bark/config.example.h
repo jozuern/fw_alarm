@@ -33,7 +33,7 @@
 // Device-Keys der Alarm-Empfänger (bis zu 10). Jede Person sieht ihren Key
 // in der Bark-App. Leere Einträge ("") werden übersprungen.
 // HINWEIS: Das ist nur die STARTLISTE für den allerersten Boot. Sobald im
-// NAS-Dashboard eine Empfängerliste gepflegt wird, übernimmt der ESP32 diese
+// Dashboard eine Empfängerliste gepflegt wird, übernimmt der ESP32 diese
 // per Sync und speichert sie im NVS-Flash - die Dashboard-Liste ist dann
 // führend und diese Einträge hier werden ignoriert.
 // WICHTIG: Pro Gerät die iOS-Funktion "Kritische Hinweise" erlauben
@@ -75,22 +75,23 @@ static const char* BARK_KEYS_ALARM[] = {
 #define STATUS_VOLUME   3
 
 // ===========================================================================
-//  4) NAS-DASHBOARD / FERNÜBERWACHUNG  (optional, aber empfohlen)
+//  4) DASHBOARD / FERNÜBERWACHUNG  (optional, aber empfohlen)
 // ===========================================================================
-// Die Box bleibt outbound-only: Status wird zum NAS gepusht, Kommandos werden
-// gepollt. Basis-URL OHNE abschließenden Slash, zeigt auf den api-Ordner.
-// TIPP: Wenn ESP32 und NAS im selben LAN sind, die lokale IP des NAS nutzen
-// (z.B. "https://192.168.1.50/fw_alarm/api") - funktioniert dank
-// setInsecure() trotz Zertifikat-Mismatch und auch ohne Internet/Hairpin-NAT.
+// Die Box bleibt outbound-only: Status wird zum Server des Dashboards
+// gepusht, Kommandos werden gepollt. Basis-URL OHNE abschließenden Slash,
+// zeigt auf den api-Ordner des Dashboards (Adresse über den Cloudflare
+// Tunnel, z.B. "https://<Server>/api" - die echte Adresse nur in config.h).
 #define REMOTE_MONITOR_ENABLED       true
-#define REMOTE_BASE_URL              "https://dein-name.synology.me/fw_alarm/api"
-#define REMOTE_MACHINE_TOKEN         "LANGER_ZUFAELLIGER_TOKEN_AUS_CONFIG_PHP"
+#define REMOTE_BASE_URL              "https://<Server>/api"
+// Langes Zufalls-Token der Box. Auf dem Server steht nur sein SHA-256-Hash
+// (machine_token_sha256 in der config.toml) - das Token selbst nur hier.
+#define REMOTE_MACHINE_TOKEN         "LANGES_ZUFAELLIGES_MASCHINEN_TOKEN"
 #define REMOTE_DEVICE_ID             "boss925-01"
 // Frei wählbare Kennung fürs Dashboard; die Firmware hängt automatisch Datum
 // und Uhrzeit des Kompilierens an.
-#define FW_BUILD_MARKER              "boss925-monitor-2026-11-15"
+#define FW_BUILD_MARKER              "boss925-monitor-2026-12-06"
 
-// Status alle 60 s: schnell genug für "lebt noch", aber sparsam für NAS/ESP32.
+// Status alle 60 s: schnell genug für "lebt noch", aber sparsam für Server/ESP32.
 // Ereignisse (Alarm, WLAN-Reconnect, Heartbeat-Ergebnis) werden zusätzlich
 // zeitnah geschickt, aber per MIN_EVENT_GAP entprellt.
 #define REMOTE_STATUS_INTERVAL_MS     (60UL*1000UL)
@@ -99,21 +100,21 @@ static const char* BARK_KEYS_ALARM[] = {
 // Poll alle 10 s: Jeder Poll ist ein voller TLS-Handshake, der loop() 1-2 s
 // blockiert (Relais-Impulse fängt derweil das ISR-Latch). Über den Poll laufen
 // nur der TEST-Befehl und im Demo-Modus der DEMO-ALARM - der manuelle REAL
-// ALARM geht direkt vom NAS an Bark. Fehler bekommen Backoff (Status-Push
-// getrennt von Poll/ACK), damit ein unerreichbares NAS nicht bremst.
+// ALARM geht direkt vom Server an Bark. Fehler bekommen Backoff (Status-Push
+// getrennt von Poll/ACK), damit ein unerreichbarer Server nicht bremst.
 #define REMOTE_POLL_INTERVAL_MS       (10UL*1000UL)
 #define REMOTE_ERROR_BACKOFF_MS       (30UL*1000UL)
-// Nicht zu knapp: TLS-Handshake ESP32<->Synology dauert typischerweise 1-3 s.
+// Nicht zu knapp: Der TLS-Handshake der Box dauert typischerweise 1-3 s.
 // Bei 1,5 s würde fast jeder Request abbrechen und im Backoff landen.
 // Gilt auch als Limit für den TLS-Handshake (aufgerundet, mindestens 4 s).
 #define REMOTE_HTTP_TIMEOUT_MS        4000UL
 // Kommt die Quittung (ACK) eines Dashboard-Befehls so oft hintereinander nicht
-// beim NAS an, wird sie verworfen - sonst bliebe das Polling (und damit der
+// beim Server an, wird sie verworfen - sonst bliebe das Polling (und damit der
 // Abgleich der Empfängerliste) dauerhaft stehen. Das Dashboard zeigt den
 // Befehl dann als "ausgeliefert, Bestätigung fehlt"; er wird NICHT erneut
 // ausgeführt. Fehlt der Wert in einer älteren config.h, gilt 10.
 #define REMOTE_ACK_MAX_TRIES          10
-// Verwirft die Box eine Empfängerliste vom NAS (unplausible Antwort), fragt
+// Verwirft die Box eine Empfängerliste vom Server (unplausible Antwort), fragt
 // sie frühestens nach dieser Pause erneut nach (und meldet das EINMAL an
 // BARK_KEY_STATUS). Fehlt der Wert in einer älteren config.h, gilt 60 s.
 #define KEY_SYNC_REJECT_BACKOFF_MS    (60UL*1000UL)
@@ -163,7 +164,10 @@ static const char* BARK_KEYS_ALARM[] = {
 // übernommen ...) gelten erst als erledigt, wenn Bark sie angenommen hat.
 // Schlägt der Versand fehl, neuer Versuch nach dieser Wartezeit (nie während
 // einer laufenden Alarm-Zustellung). Fehlt der Wert in einer älteren
-// config.h, gilt 5 min.
+// config.h, gilt 5 min. Warnungen zu einer Alarm-Zustellung ("ALARM ohne
+// Empfaenger", "Alarm-Empfaenger abgelehnt", "evtl. abgelehnt", "Zustellung unvollstaendig")
+// gehen als timeSensitive raus (durchbrechen einen Fokus-Modus) und
+// überstehen einen Neustart der Box; alle anderen bleiben leise.
 #define STATUS_RETRY_MS        (5UL*60UL*1000UL)
 
 // ===========================================================================
@@ -201,3 +205,16 @@ static const char* BARK_KEYS_ALARM[] = {
 // fort (Zustand im RTC-Speicher).
 #define WDT_ENABLED     true
 #define WDT_TIMEOUT_S   60          // Sekunden ohne "Futter" -> Reboot
+
+// ===========================================================================
+//  10) SPEICHER-SELBSTHEILUNG  (Neustart bei zerstückeltem Speicher)
+// ===========================================================================
+// Ist der größte freie Speicherblock (im Dashboard "größter Block") so lange
+// durchgehend kleiner als HEAP_SELFHEAL_MIN_BLOCK, scheitern bald die
+// HTTPS-Verbindungen zu Bark. Dann startet die Box neu - aber NUR in Ruhe
+// (kein offener Alarm, kein Cooldown/Warten auf Öffnen, Kontakt offen, keine
+// offene Warnung) und frühestens 1 h nach dem letzten Start. Alarmzähler und
+// Zustand bleiben erhalten (RTC); die Start-Meldung nennt den Grund.
+// 0 = abgeschaltet. Fehlen die Werte in einer älteren config.h, gelten diese.
+#define HEAP_SELFHEAL_MIN_BLOCK  45000UL                // Bytes
+#define HEAP_SELFHEAL_AFTER_MS   (10UL*60UL*1000UL)     // 10 min
