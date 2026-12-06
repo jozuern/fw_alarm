@@ -364,7 +364,9 @@
     const raise = ui.useDerived((d) => !!d.verdict.raiseActions);
     const readOnly = store.useStore((s) => s.readOnly);
     const actions = html`<${Part} key="actions" text=${readOnly ? undefined : ACTIONS_BROKEN}><${Actions}/></${Part}>`;
-    return html`<${ui.Page} title="Übersicht" class="ov">
+    // is-raised: rotes Urteil - auf sehr schmalen Geräten rückt die Seite
+    // enger zusammen (app.css), damit der Alarm-Knopf sicher sichtbar bleibt.
+    return html`<${ui.Page} title="Übersicht" class=${cx('ov', raise && 'is-raised')}>
       <div class=${cx('ov-cols', wide && 'cols')}>
         <div class="ov-main">
           ${[

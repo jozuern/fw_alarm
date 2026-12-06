@@ -148,6 +148,16 @@ jobs:
             echo "::endgroup::"
           done
           exit "$rc"
+      # Schlägt ein Szenario fehl, die Screenshots behalten (7 Tage) - so
+      # lässt sich der nächste Fehlschlag ohne erneuten Lauf ansehen.
+      - name: Screenshots bei Fehlschlag sichern
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-screenshots
+          path: ${{ runner.temp }}/e2e-shots
+          if-no-files-found: warn
+          retention-days: 7
 
   # Firmware: PlatformIO wie im Projekt (platformio.ini, Core 2.0.17) und
   # zusätzlich mit dem Arduino-ESP32-Core 3.x (die Firmware soll mit beiden

@@ -44,10 +44,15 @@ class Page {
     return new Promise((resolve) => this.waiters.push({ method, resolve }));
   }
 
+  // mobile: auch Touch (wie ein iPhone). Ohne Touch-Emulation bewegen
+  // Input.dispatchTouchEvent-Gesten auf einem Rechner ohne Touch-Hardware
+  // (Linux-Runner der CI) z.B. keinen Regler - auf einem PC mit Touchscreen
+  // aber schon; so verhalten sich beide gleich.
   async viewport({ width, height, mobile = false, scale = 1 }) {
     await this.send('Emulation.setDeviceMetricsOverride', {
       width, height, mobile, deviceScaleFactor: scale,
     });
+    await this.send('Emulation.setTouchEmulationEnabled', mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
   }
 
   async goto(url) {

@@ -1211,7 +1211,10 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   (Alarm an alle, Entwarnung, Test, im Demo-Modus Demo-Alarm über die Box)
   steht normal unter der Prüfliste und rückt bei ROTEM Urteil direkt unter die
   Status-Karte – der Alarm-Knopf muss bei „Box offline“ auch auf kleinen
-  iPhones ohne Scrollen sichtbar sein. Die Lese-Rolle hat keine Gruppe
+  iPhones ohne Scrollen sichtbar sein (unter 360 px rückt die Übersicht bei
+  rotem Urteil enger zusammen, Klasse `is-raised`; `overview.mjs` verlangt
+  bei 320×568 mit beiden Bändern auch mit einer breiten Ersatzschrift
+  mindestens 24 px Spielraum). Die Lese-Rolle hat keine Gruppe
   „Auslösen“ (nur den Satz, einen Admin zu verständigen). Badge am Eintrag
   Übersicht und Status-Symbol im Seitentitel, solange das Urteil nicht grün
   ist; im Demo-Modus ein oranges Band auf jeder Seite. Das Ergebnis von Alarm/

@@ -1862,6 +1862,30 @@ a.band-inner:focus-visible {
     font-size: 19px;
     line-height: 28px;
   }
+
+  /* Rotes Urteil („Auslösen“ direkt unter der Karte): kleinerer Titel,
+     engere Abstände und Zeilen - Spielraum gegen breitere Schriften (z.B.
+     die Ersatzschrift unter Linux; overview.mjs misst ihn mit einer bewusst
+     breiten Schrift und verlangt mindestens 24 px). */
+  .ov.is-raised .page-head {
+    margin: 0 4px 10px;
+  }
+
+  .ov.is-raised .large-title {
+    font-size: 26px;
+  }
+
+  .ov.is-raised .status-card {
+    margin-bottom: 10px;
+  }
+
+  .ov.is-raised .status-sub {
+    line-height: 1.3;
+  }
+
+  .ov.is-raised .ov-actions .group-head {
+    margin-bottom: 4px;
+  }
 }
 
 /* Hinweise: lange Sätze, die Kachel bleibt oben stehen. */

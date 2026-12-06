@@ -416,6 +416,22 @@ export default async function ({ browser, base, backend, assert, shot }) {
     assert(fit.bottom <= fit.bar, `320×568 mit Demo-Band und Server-Störung: Alarm-Knopf endet bei ${fit.bottom} px, Tab-Leiste beginnt bei ${fit.bar} px`);
     assert(fit.width <= 320, '320 px: kein waagrechtes Scrollen (' + fit.width + ')');
     await shot(page, 'nas-red-small-demo');
+    // Spielraum gegen andere Schrift-Maße (z.B. die Ersatzschrift unter
+    // Linux): dieselbe Lage mit einer bewusst breiten Schrift (nur im Test,
+    // als Stylesheet über CSSOM - die CSP der Seite bleibt unberührt).
+    await page.eval(`(() => { const sh = new CSSStyleSheet();
+      sh.replaceSync(':root { --font: "DejaVu Sans", Verdana, sans-serif !important; }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sh]; window.__wideFont = sh; })()`);
+    await sleep(200);
+    const wide = await page.eval(`(() => { const b = document.querySelector('.ov-alarm').getBoundingClientRect();
+      const bar = document.querySelector('.tabbar').getBoundingClientRect();
+      return { bottom: Math.round(b.bottom), bar: Math.round(bar.top), width: document.documentElement.scrollWidth,
+        font: getComputedStyle(document.body).fontFamily }; })()`);
+    console.log(`Spielraum 320×568 (rot, zwei Bänder): Schrift der Seite ${fit.bar - fit.bottom} px, breite Schrift ${wide.bar - wide.bottom} px (${wide.font})`);
+    assert(wide.bar - wide.bottom >= 24, `breite Schrift: Alarm-Knopf endet bei ${wide.bottom} px, Tab-Leiste beginnt bei ${wide.bar} px (Spielraum unter 24 px)`);
+    assert(wide.width <= 320, 'breite Schrift: kein waagrechtes Scrollen (' + wide.width + ')');
+    await shot(page, 'nas-red-small-demo-widefont');
+    await page.eval(`document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== window.__wideFont)`);
     await page.viewport({ width: 390, height: 844, mobile: true, scale: 2 });
     await page.eval('scrollTo(0, 0)');
     await shot(page, 'nas-red');
