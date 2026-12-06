@@ -5,18 +5,16 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"regexp"
 	"strings"
 	"testing"
 
 	"fwalarm/internal/config"
 )
 
-// Die Sicherheits-Kopfzeilen, Buchstabe für Buchstabe aus dem Kopf von
-// nas_dashboard/lib/common.php (Strict-Transport-Security aus
+// Die Sicherheits-Kopfzeilen, Buchstabe für Buchstabe wie in der
+// PHP-Fassung (Kopf von lib/common.php, Strict-Transport-Security aus
 // load_config()).
-var phpSecurityHeaders = map[string]string{
+var wantSecurityHeaders = map[string]string{
 	"X-Frame-Options":         "DENY",
 	"Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 	"Cache-Control":           "no-store",
@@ -26,21 +24,21 @@ var phpSecurityHeaders = map[string]string{
 	"X-Robots-Tag":            "noindex, nofollow",
 }
 
-const phpHSTS = "max-age=31536000"
+const wantHSTS = "max-age=31536000"
 
 // checkSecurityHeaders verlangt jede Sicherheits-Kopfzeile genau einmal
 // mit genau dem Wert aus PHP; HSTS genau dann, wenn hsts.
 func checkSecurityHeaders(t *testing.T, what string, h http.Header, hsts bool) {
 	t.Helper()
-	for name, want := range phpSecurityHeaders {
+	for name, want := range wantSecurityHeaders {
 		if got := h.Values(name); len(got) != 1 || got[0] != want {
 			t.Errorf("%s: %s = %q, erwartet %q", what, name, got, want)
 		}
 	}
 	got := h.Values("Strict-Transport-Security")
 	switch {
-	case hsts && (len(got) != 1 || got[0] != phpHSTS):
-		t.Errorf("%s: Strict-Transport-Security = %q, erwartet %q", what, got, phpHSTS)
+	case hsts && (len(got) != 1 || got[0] != wantHSTS):
+		t.Errorf("%s: Strict-Transport-Security = %q, erwartet %q", what, got, wantHSTS)
 	case !hsts && len(got) != 0:
 		t.Errorf("%s: Strict-Transport-Security ohne HTTPS: %q", what, got)
 	}
@@ -129,66 +127,5 @@ func TestSecurityHeadersSurvivePanic(t *testing.T) {
 	}
 	if log := out.String(); strings.Count(log, "Laufzeitfehler in einer Anfrage abgefangen") != 2 || strings.Contains(log, "geheim") {
 		t.Errorf("Journal: %s", log)
-	}
-}
-
-// Die Kopfzeilen sind genau die aus dem Block "if (!headers_sent()) { … }"
-// ganz oben in common.php – dieselben Namen (keine mehr, keine weniger),
-// dieselben Werte –, dazu Strict-Transport-Security aus load_config().
-// Solange es die PHP-Fassung gibt: Aufgabe 37 entfernt sie, dann entfällt
-// dieser Vergleich (der Test meldet sich dann als übersprungen).
-func TestSecurityHeadersMatchPHP(t *testing.T) {
-	data, err := os.ReadFile("../../nas_dashboard/lib/common.php")
-	if os.IsNotExist(err) {
-		t.Skip("PHP-Fassung nicht mehr da")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := strings.ReplaceAll(string(data), "\r\n", "\n") // unter Windows mit CRLF ausgecheckt
-	// header('Name: Wert'); oder header("Name: Wert"); – der Wert der CSP
-	// steht in doppelten Anführungszeichen und enthält einfache.
-	re := regexp.MustCompile(`header\((?:'([A-Za-z-]+): ([^']*)'|"([A-Za-z-]+): ([^"]*)")\);`)
-
-	const open = "\nif (!headers_sent()) {\n"
-	start := strings.Index(src, open)
-	if start < 0 {
-		t.Fatal("Block if (!headers_sent()) { … } nicht gefunden")
-	}
-	length := strings.Index(src[start+len(open):], "\n}\n")
-	if length < 0 {
-		t.Fatal("Ende des Blocks nicht gefunden")
-	}
-	block := src[start+len(open) : start+len(open)+length]
-	found := map[string]string{}
-	matches := re.FindAllStringSubmatch(block, -1)
-	for _, m := range matches {
-		name, value := m[1]+m[3], m[2]+m[4]
-		if _, dup := found[name]; dup {
-			t.Errorf("%s zweimal im Block", name)
-		}
-		found[name] = value
-	}
-	if calls := strings.Count(block, "header("); calls != len(matches) {
-		t.Errorf("%d Aufrufe von header() im Block, %d davon lesbar", calls, len(matches))
-	}
-	if len(found) != len(phpSecurityHeaders) {
-		t.Errorf("im Block: %q, in Go: %q", found, phpSecurityHeaders)
-	}
-	for name, value := range phpSecurityHeaders {
-		if got, ok := found[name]; !ok || got != value {
-			t.Errorf("%s: PHP %q, Go %q", name, got, value)
-		}
-	}
-
-	// HSTS steht in load_config(), nur bei HTTPS.
-	var hsts []string
-	for _, m := range re.FindAllStringSubmatch(src, -1) {
-		if m[1]+m[3] == "Strict-Transport-Security" {
-			hsts = append(hsts, m[2]+m[4])
-		}
-	}
-	if len(hsts) != 1 || hsts[0] != phpHSTS {
-		t.Errorf("Strict-Transport-Security in common.php: %q, Go %q", hsts, phpHSTS)
 	}
 }

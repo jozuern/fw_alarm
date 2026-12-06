@@ -14,19 +14,20 @@ import (
 
 // Die Zeile eines vollen Laufs: dieselben Abschnitte in derselben
 // Reihenfolge und mit denselben Kennwörtern wie PHP. Die Zeilen in
-// testdata/line-*.txt sind Ausgaben von cron/check_offline.php für dieselbe
-// vorbereitete Lage (gewonnen mit dem Prüfstand tests/backend/harness.mjs
-// unter FW_BACKEND=php: reset, Empfänger/Demo/Einstellungen über das
-// Dashboard, Zeiten über backend.state, dann runWatchdog). Der Selbsttest
-// scheiterte unter PHP über eine falsche health_check_url (blockiert keine
-// Pushs, wie in Go), unter Go über die Probe-Datei.
+// testdata/line-*.txt waren Ausgaben von cron/check_offline.php der
+// PHP-Fassung für dieselbe vorbereitete Lage (Empfänger, Demo-Modus,
+// Einstellungen und Zeiten wie hier; der Selbsttest scheiterte dort über eine
+// falsche health_check_url – blockiert keine Pushs, wie hier die
+// Probe-Datei). Seit die PHP-Fassung fort ist (Aufgabe 37), sind sie die
+// Vorgabe; neu schreiben aus Go mit FW_WRITE_GOLDEN=1 (goldenOf).
 func TestSectionOrderAndTokens(t *testing.T) {
 	t.Run("ruhig", func(t *testing.T) {
 		b, w, _ := newChecked(t)
 		b.withWatcher()
 		b.boxSeen(0, false)
 		b.watcherSeen(60 * time.Second)
-		if got, want := b.full(w), golden(t, "line-quiet.txt"); got != want {
+		got := b.full(w)
+		if want := goldenOf(t, "line-quiet.txt", got); got != want {
 			t.Errorf("Zeile\n got %q\nwant %q", got, want)
 		}
 	})
@@ -61,7 +62,7 @@ func TestSectionOrderAndTokens(t *testing.T) {
 	}
 	t.Run("laut", func(t *testing.T) {
 		b, got := loud(t, false)
-		if want := golden(t, "line-loud.txt"); got != want {
+		if want := goldenOf(t, "line-loud.txt", got); got != want {
 			t.Errorf("Zeile\n got %q\nwant %q", got, want)
 		}
 		want := []string{"Dashboard DEFEKT", "Alarm-Box OFFLINE", "Empfaenger stummgeschaltet",
@@ -72,7 +73,7 @@ func TestSectionOrderAndTokens(t *testing.T) {
 	})
 	t.Run("scheiternd", func(t *testing.T) {
 		_, got := loud(t, true)
-		if want := golden(t, "line-failing.txt"); got != want {
+		if want := goldenOf(t, "line-failing.txt", got); got != want {
 			t.Errorf("Zeile\n got %q\nwant %q", got, want)
 		}
 	})
@@ -84,7 +85,8 @@ func TestSectionOrderAndTokens(t *testing.T) {
 		b.watcherSeen(60 * time.Second)
 		b.setNotify("box_health", "enabled", "1")
 		b.runtime(func(d *model.Runtime) { d.Watch.HealthBadRuns = 1 })
-		if got, want := b.full(w), golden(t, "line-health.txt"); got != want {
+		got := b.full(w)
+		if want := goldenOf(t, "line-health.txt", got); got != want {
 			t.Errorf("Zeile\n got %q\nwant %q", got, want)
 		}
 	})

@@ -13,7 +13,7 @@ import (
 // Die Seiten (PHP: index.php, classic.php, lib/shell.php): die Anmeldeseite
 // und die App-Hülle der Oberfläche, beide über html/template aus
 // eingebetteten Vorlagen (templates/) – Byte für Byte wie PHP sie schreibt
-// (TestPagesEqualPHP). Alles kommt aus dem Speicher: Vorlagen, Versionen der
+// (TestPagesEqualGolden). Alles kommt aus dem Speicher: Vorlagen, Versionen der
 // Dateien, Konfiguration, Zustand.
 
 //go:embed templates/*.html

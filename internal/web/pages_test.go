@@ -17,23 +17,16 @@ import (
 	"fwalarm/internal/model"
 )
 
-// Die Vergleichsdateien in testdata/ sind die Ausgabe von PHP selbst
-// (render_login_page/render_app_page in nas_dashboard/lib/shell.php), einmal
-// aufgenommen im Repo (Git Bash oder Linux, PHP 8.3) mit:
-//
-//	inc='require "nas_dashboard/lib/common.php"; require "nas_dashboard/lib/shell.php";'
-//	cfg='$d = "/" . ltrim(strtr(preg_replace("/^[A-Za-z]:/", "", sys_get_temp_dir()), "\\", "/"), "/") . "/fw-golden-leer";
-//	     $c = ["data_dir" => $d, "public_base_url" => "https://alarm.example.org", "mute_max_seconds" => 14400];'
-//	php -r "$inc"' render_login_page("", "");' > internal/web/testdata/login.html
-//	php -r "$inc"' render_login_page("Login fehlgeschlagen.", "admin");' > internal/web/testdata/login-error.html
-//	php -r "$inc$cfg"' render_app_page($c, "0123456789abcdef0123456789abcdef0123456789abcdef", "admin", "admin");' > internal/web/testdata/app-admin.html
-//	php -r "$inc$cfg"' render_app_page($c, "fedcba9876543210fedcba9876543210fedcba9876543210", "readonly", "leser");' > internal/web/testdata/app-reader.html
-//
-// (data_dir: ein leerer Ordner – mute_max_seconds liest dort app_settings,
-// findet nichts und nimmt den Wert der Konfiguration; data_dir() legt ihn
-// an.) Verglichen wird Byte für Byte, nachdem ?v=<Ziffern> zu ?v=N wurde
-// (PHP nimmt die Dateizeit, Go AssetVersion). Die Eingaben enthalten keine
-// Zeichen, die html/template anders maskiert als htmlspecialchars (" ' +).
+// Die Vergleichsdateien in testdata/ sind die Ausgabe der PHP-Fassung
+// (render_login_page/render_app_page in lib/shell.php, PHP 8.3), einmal
+// aufgenommen mit public_base_url "https://alarm.example.org",
+// mute_max_seconds 14400 und den CSRF-Tokens, Rollen und Namen der Tests
+// unten; seit die PHP-Fassung fort ist (Aufgabe 37), sind sie die Vorgabe
+// (neu schreiben aus Go: FW_WRITE_GOLDEN=1 go test ./internal/web -run
+// TestPagesEqualGolden). Verglichen wird Byte für Byte, nachdem
+// ?v=<Ziffern> zu ?v=N wurde (PHP nahm die Dateizeit, Go AssetVersion). Die
+// Eingaben enthalten keine Zeichen, die html/template anders maskiert als
+// htmlspecialchars (" ' +).
 
 var versionParam = regexp.MustCompile(`\?v=[0-9]+`)
 
@@ -48,6 +41,24 @@ func golden(t *testing.T, name string) string {
 	return string(b)
 }
 
+// matchesGolden: got gleich testdata/name (nach normalizeVersions)? Mit
+// FW_WRITE_GOLDEN=1 schreibt es eine abweichende Datei aus got neu (mit
+// ?v=N); eine gleiche bleibt Byte für Byte, wie sie ist.
+func matchesGolden(t *testing.T, name, got string) bool {
+	t.Helper()
+	if normalizeVersions(got) == normalizeVersions(golden(t, name)) {
+		return true
+	}
+	if os.Getenv("FW_WRITE_GOLDEN") != "1" {
+		return false
+	}
+	if err := os.WriteFile(filepath.Join("testdata", name), []byte(normalizeVersions(got)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("testdata/%s neu geschrieben", name)
+	return true
+}
+
 // pageBench: Prüfstand der Anmeldung mit den Werten der Vergleichsdateien.
 func pageBench(t *testing.T) *authBench {
 	b := newAuthBench(t, nil, true)
@@ -58,7 +69,7 @@ func pageBench(t *testing.T) *authBench {
 	return b
 }
 
-func TestPagesEqualPHP(t *testing.T) {
+func TestPagesEqualGolden(t *testing.T) {
 	b := pageBench(t)
 	cases := []struct {
 		file   string
@@ -76,10 +87,9 @@ func TestPagesEqualPHP(t *testing.T) {
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
 		tc.render(rec)
-		want := normalizeVersions(golden(t, tc.file))
 		got := rec.Body.String()
-		if normalizeVersions(got) != want {
-			t.Errorf("%s: weicht von PHP ab\n--- Go ---\n%s\n--- PHP ---\n%s", tc.file, got, want)
+		if !matchesGolden(t, tc.file, got) {
+			t.Errorf("%s: weicht von testdata/%s ab\n--- Go ---\n%s\n--- Datei ---\n%s", tc.file, tc.file, got, golden(t, tc.file))
 		}
 		if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=UTF-8" {
 			t.Errorf("%s: Content-Type %q", tc.file, ct)
@@ -226,7 +236,7 @@ func TestLoginPageStatuses(t *testing.T) {
 			t.Errorf("unbekannter Name und falsches Passwort unterscheiden sich:\n%s\n---\n%s", a, u)
 		}
 		if got := normalizeVersions(wrong.Body.String()); got != normalizeVersions(golden(t, "login-error.html")) {
-			t.Errorf("Fehlerseite weicht von PHP ab:\n%s", got)
+			t.Errorf("Fehlerseite weicht von testdata/login-error.html ab:\n%s", got)
 		}
 	})
 

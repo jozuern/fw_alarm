@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -58,26 +57,6 @@ func TestStatusKeySet(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v["csrf"] != s.CSRF {
 			t.Errorf("%s: csrf %v, erwartet das der Sitzung", role, v["csrf"])
 		}
-	}
-
-	// Dieselben Schlüssel, in derselben Reihenfolge, stehen im PHP-Code.
-	src := phpSource(t, "dashboard_api.php")
-	start := strings.Index(src, "if ($action === 'status') {")
-	if start < 0 {
-		t.Fatal("Zweig status nicht gefunden")
-	}
-	rest := src[start:]
-	open := strings.Index(rest, "    json_response([\n")
-	end := strings.Index(rest, "\n    ]);\n")
-	if open < 0 || end < open {
-		t.Fatal("json_response im Zweig status nicht gefunden")
-	}
-	var php []string
-	for _, m := range regexp.MustCompile(`(?m)^        '([a-z_]+)' =>`).FindAllStringSubmatch(rest[open:end], -1) {
-		php = append(php, m[1])
-	}
-	if !slices.Equal(php, statusKeys) {
-		t.Errorf("PHP: %v\nGo:  %v", php, statusKeys)
 	}
 }
 

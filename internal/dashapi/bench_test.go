@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -219,20 +218,6 @@ func withHandle(t *testing.T, name string, fn func(x *Ctx)) {
 		row.Handle = old
 		actions.mu.Unlock()
 	})
-}
-
-// phpSource liest eine Datei des PHP-Dashboards (CRLF wie LF); ohne sie wird
-// der Test übersprungen (die PHP-Fassung geht mit Aufgabe 37).
-func phpSource(t *testing.T, name string) string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "nas_dashboard", name))
-	if os.IsNotExist(err) {
-		t.Skip("PHP-Fassung nicht mehr da")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.ReplaceAll(string(raw), "\r\n", "\n")
 }
 
 // multipartRequest: ein POST an dashboard_api.php als multipart/form-data.

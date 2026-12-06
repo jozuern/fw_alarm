@@ -14,12 +14,12 @@ import (
 	"fwalarm/internal/web"
 )
 
-// Die Vergleichsdateien in testdata/ sind die Ausgabe von PHP selbst: Ein
-// kleines Skript liest nas_dashboard/api/mute.php, nimmt daraus die
-// Funktionen mute_answer, mute_page, mute_storage_failed und den Zweig
-// "done=…" (vom "$done = strtolower" bis vor "$token = trim"), setzt die
-// Zeitzone Europe/Berlin, MUTE_WANTS_HTML = true und $_GET, und führt sie aus
-// (PHP 8.3, einmal aufgenommen):
+// Die Vergleichsdateien in testdata/ sind die Ausgabe der PHP-Fassung (seit
+// sie fort ist, Aufgabe 37, die Vorgabe): Ein kleines Skript las
+// api/mute.php, nahm daraus die Funktionen mute_answer, mute_page,
+// mute_storage_failed und den Zweig "done=…" (vom "$done = strtolower" bis
+// vor "$token = trim"), setzte die Zeitzone Europe/Berlin, MUTE_WANTS_HTML =
+// true und $_GET, und führte sie aus (PHP 8.3, einmal aufgenommen):
 //
 //	mute-ok.html          done=off at=1794834300
 //	mute-ok-same.html     done=off same=1 at=0
@@ -29,7 +29,9 @@ import (
 //
 // (1794834300 = 16.11.2026 14:05 in Berlin.) Die Adressen der Dateien tragen
 // dort ?v=0 (das Skript lag woanders, filemtime fand nichts); verglichen wird
-// nach ?v=<Ziffern> → ?v=N.
+// nach ?v=<Ziffern> → ?v=N. Neu schreiben aus Go: FW_WRITE_GOLDEN=1 go test
+// ./internal/mutelink -run TestPageEqualsGolden (nur abweichende Dateien,
+// dann mit ?v=N).
 
 var versionParam = regexp.MustCompile(`\?v=[0-9]+`)
 
@@ -42,7 +44,25 @@ func golden(t *testing.T, name string) string {
 	return string(b)
 }
 
-func TestPageEqualsPHP(t *testing.T) {
+// matchesGolden: got gleich testdata/name (nach ?v=<Ziffern> → ?v=N)? Mit
+// FW_WRITE_GOLDEN=1 schreibt es eine abweichende Datei aus got neu.
+func matchesGolden(t *testing.T, name, got string) bool {
+	t.Helper()
+	norm := func(s string) string { return versionParam.ReplaceAllString(s, "?v=N") }
+	if norm(got) == norm(golden(t, name)) {
+		return true
+	}
+	if os.Getenv("FW_WRITE_GOLDEN") != "1" {
+		return false
+	}
+	if err := os.WriteFile(filepath.Join("testdata", name), []byte(norm(got)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("testdata/%s neu geschrieben", name)
+	return true
+}
+
+func TestPageEqualsGolden(t *testing.T) {
 	b := newBench(t)
 	b.seedAnna()
 	cases := []struct {
@@ -71,9 +91,8 @@ func TestPageEqualsPHP(t *testing.T) {
 	for _, tc := range cases {
 		rec := tc.do()
 		got := rec.Body.String()
-		want := versionParam.ReplaceAllString(golden(t, tc.file), "?v=N")
-		if versionParam.ReplaceAllString(got, "?v=N") != want {
-			t.Errorf("%s: weicht von PHP ab\n--- Go ---\n%s\n--- PHP ---\n%s", tc.file, got, want)
+		if !matchesGolden(t, tc.file, got) {
+			t.Errorf("%s: weicht von testdata/%s ab\n--- Go ---\n%s\n--- Datei ---\n%s", tc.file, tc.file, got, golden(t, tc.file))
 		}
 		if rec.Code != tc.status {
 			t.Errorf("%s: Status %d, erwartet %d", tc.file, rec.Code, tc.status)

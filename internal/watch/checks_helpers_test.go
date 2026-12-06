@@ -172,7 +172,7 @@ func (b *bench) breakSelfTest() { b.fs.Fail(selftestPath, errors.New("Platte vol
 
 func (b *bench) repairSelfTest() { b.fs.Fail(selftestPath, nil) }
 
-// golden: der Inhalt von testdata/name (aus PHP gewonnen, siehe dort).
+// golden: der Inhalt von testdata/name (einst aus PHP gewonnen, siehe dort).
 func golden(t *testing.T, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", name))
@@ -180,4 +180,23 @@ func golden(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// goldenOf: wie golden, aber mit FW_WRITE_GOLDEN=1 schreibt es got nach
+// testdata/name, wenn die Datei davon abweicht (Go ist dann die Vorgabe):
+//
+//	FW_WRITE_GOLDEN=1 go test ./internal/watch -run 'TestSectionOrderAndTokens|TestNoticeTexts'
+//
+// Eine gleiche Datei bleibt Byte für Byte, wie sie ist.
+func goldenOf(t *testing.T, name, got string) string {
+	t.Helper()
+	want := golden(t, name)
+	if want != got && os.Getenv("FW_WRITE_GOLDEN") == "1" {
+		if err := os.WriteFile(filepath.Join("testdata", name), []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("testdata/%s neu geschrieben", name)
+		return got
+	}
+	return want
 }

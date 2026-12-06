@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -284,29 +282,11 @@ func TestInFilter(t *testing.T) {
 	}
 }
 
-// Die Namen der Filter stehen an EINER Stelle (Filters) – dieselben wie in
-// dashboard_api.php (Zweig log_view); log_view macht jeden anderen zu all.
+// Die Namen der Filter stehen an EINER Stelle (Filters); log_view macht
+// jeden anderen zu all.
 func TestFilters(t *testing.T) {
 	if want := []string{"alarm", "alarm_core", "keys", "system"}; !slices.Equal(Filters, want) {
 		t.Errorf("Filters %v, erwartet %v", Filters, want)
-	}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "nas_dashboard", "dashboard_api.php"))
-	if os.IsNotExist(err) {
-		t.Skip("PHP-Fassung nicht mehr da")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := regexp.MustCompile(`in_array\(\$filter, \[([^\]]*)\], true\)`).FindSubmatch(raw)
-	if m == nil {
-		t.Fatal("Liste der Filter in dashboard_api.php nicht gefunden")
-	}
-	var php []string
-	for _, q := range regexp.MustCompile(`'([a-z_]+)'`).FindAllSubmatch(m[1], -1) {
-		php = append(php, string(q[1]))
-	}
-	if !slices.Equal(php, Filters) {
-		t.Errorf("PHP %v, Go %v", php, Filters)
 	}
 }
 

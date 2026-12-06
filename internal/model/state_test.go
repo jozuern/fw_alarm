@@ -1,17 +1,15 @@
 package model
 
 import (
-	"os"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// Die Felder eines Befehls laut Plan ("File formats") – genau die, die PHP
-// in api/poll.php, api/ack.php und dashboard_api.php schreibt.
+// Die Felder eines Befehls laut Plan ("File formats") – dieselben, die die
+// PHP-Fassung schrieb.
 var commandFields = []string{
 	"id", "type", "state", "created_at", "created_by", "demo_changed_at", "delivered_at", "delivered_to",
 	"acked_at", "acked_by", "ack_result", "ack_message", "cancelled_at", "cancelled_by", "cancel_reason",
@@ -27,49 +25,14 @@ func jsonNames(t reflect.Type) []string {
 	return out
 }
 
-func TestCommandFieldsMatchPHP(t *testing.T) {
+func TestCommandFields(t *testing.T) {
 	if got := jsonNames(reflect.TypeFor[Command]()); !slices.Equal(got, commandFields) {
 		t.Errorf("Felder von Command:\n%v\nerwartet:\n%v", got, commandFields)
 	}
-	// Gegenprobe an den PHP-Quellen, solange es sie gibt (Aufgabe 37
-	// entfernt sie): jedes Feld, das PHP einem Befehl zuweist, steht in der
-	// Liste – und jedes der Liste kommt dort vor.
-	var src strings.Builder
-	for _, name := range []string{"api/poll.php", "api/ack.php", "dashboard_api.php", "lib/common.php"} {
-		b, err := os.ReadFile("../../nas_dashboard/" + name)
-		if os.IsNotExist(err) {
-			t.Skip("PHP-Quellen nicht mehr vorhanden")
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		src.Write(b)
-	}
-	php := map[string]bool{}
-	for _, m := range regexp.MustCompile(`\$(?:current|command)\['([a-z_]+)'\]\s*=`).FindAllStringSubmatch(src.String(), -1) {
-		php[m[1]] = true
-	}
-	block := regexp.MustCompile(`(?s)\$command = \[(.*?)\];`).FindStringSubmatch(src.String())
-	if block == nil {
-		t.Fatal("enqueue-Block in dashboard_api.php nicht gefunden")
-	}
-	for _, m := range regexp.MustCompile(`'([a-z_]+)' =>`).FindAllStringSubmatch(block[1], -1) {
-		php[m[1]] = true
-	}
-	for name := range php {
-		if !slices.Contains(commandFields, name) {
-			t.Errorf("PHP schreibt %q, der Plan kennt es nicht", name)
-		}
-	}
-	for _, name := range commandFields {
-		if !php[name] {
-			t.Errorf("%q schreibt PHP nicht", name)
-		}
-	}
 }
 
-// Eine Konstante je Ereignis aus PHP log_event_types(), plus die zwei neuen.
-func TestEventsMatchPHP(t *testing.T) {
+// Eine Konstante je Ereignis der PHP-Fassung (34), plus die zwei neuen.
+func TestEvents(t *testing.T) {
 	seen := map[string]bool{}
 	for _, ev := range AllEvents {
 		if seen[ev] {
@@ -82,25 +45,6 @@ func TestEventsMatchPHP(t *testing.T) {
 	}
 	if !seen[EvStateRewound] || !seen[EvSendInterrupted] {
 		t.Error("die neuen Ereignisse fehlen")
-	}
-	b, err := os.ReadFile("../../nas_dashboard/lib/common.php")
-	if os.IsNotExist(err) {
-		t.Skip("PHP-Quellen nicht mehr vorhanden")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	block := regexp.MustCompile(`(?s)\r?\n    \$types = \[\r?\n(.*?)\r?\n    \];`).FindSubmatch(b)
-	if block == nil {
-		t.Fatal("log_event_types() nicht gefunden")
-	}
-	var php []string
-	for _, m := range regexp.MustCompile(`(?m)^ {8}'([a-z_]+)' =>`).FindAllSubmatch(block[1], -1) {
-		php = append(php, string(m[1]))
-	}
-	want := append(slices.Clone(php), EvStateRewound, EvSendInterrupted)
-	if !slices.Equal(AllEvents, want) {
-		t.Errorf("AllEvents:\n%v\nPHP (+ neue):\n%v", AllEvents, want)
 	}
 }
 

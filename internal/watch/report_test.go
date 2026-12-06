@@ -13,7 +13,8 @@ import (
 // testdata/weekly-*.txt aus weekly_report_text – gewonnen mit PHP 8.3 auf
 // der Kommandozeile (lib/common.php eingebunden, die Funktionen mit genau
 // diesen Eingaben bzw. einem Datenordner mit genau diesen Einträgen
-// aufgerufen).
+// aufgerufen). Seit die PHP-Fassung fort ist (Aufgabe 37), sind sie die
+// Vorgabe; neu schreiben aus Go mit FW_WRITE_GOLDEN=1 (goldenOf).
 func TestNoticeTexts(t *testing.T) {
 	offline := []struct {
 		golden   string
@@ -32,7 +33,7 @@ func TestNoticeTexts(t *testing.T) {
 	}
 	for _, tc := range offline {
 		got := boxOfflineText(durationOf(tc.minutes), tc.bridge, tc.silent, tc.watching)
-		if want := golden(t, tc.golden); got != want {
+		if want := goldenOf(t, tc.golden, got); got != want {
 			t.Errorf("%s\n got %q\nwant %q", tc.golden, got, want)
 		}
 	}
@@ -70,7 +71,7 @@ func TestNoticeTexts(t *testing.T) {
 	}
 	for _, tc := range weekly {
 		got := weeklyReportText(now, tc.history, tc.online, tc.total, tc.muted, tc.demo)
-		if want := golden(t, tc.golden); got != want {
+		if want := goldenOf(t, tc.golden, got); got != want {
 			t.Errorf("%s\n got %q\nwant %q", tc.golden, got, want)
 		}
 	}

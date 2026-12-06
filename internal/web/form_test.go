@@ -3,7 +3,6 @@ package web
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -238,8 +236,8 @@ func allOf(f *Form) string {
 }
 
 // Feldnamen wie PHP (Aufgabe 20b): only.ids=3 kommt in PHP als only_ids an
-// – eine Nachsendung, die Go überginge, ginge an alle. Solange php im PATH
-// ist, wird die Tabelle zusätzlich mit PHP selbst verglichen.
+// – eine Nachsendung, die Go überginge, ginge an alle. Die Tabelle wurde
+// gegen PHP selbst (parse_str) geprüft, solange es die PHP-Fassung gab.
 func TestFormNamesLikePHP(t *testing.T) {
 	for _, tc := range phpNameCases {
 		f := parse(t, postForm("/", formType, tc.body))
@@ -268,34 +266,6 @@ func TestFormNamesLikePHP(t *testing.T) {
 		t.Errorf("multipart: %q", got)
 	}
 
-	php, err := exec.LookPath("php")
-	if err != nil {
-		t.Skip("php nicht im PATH – verglichen wird nur mit der Tabelle")
-	}
-	script := `<?php foreach (json_decode(stream_get_contents(STDIN), true) as $q) {
-		parse_str($q, $o); $out = [];
-		foreach ($o as $k => $v) { $out[] = is_array($v) ? $k . '[]' : $k . '=' . $v; }
-		echo implode('&', $out), "\n"; }`
-	bodies := make([]string, len(phpNameCases))
-	for i, tc := range phpNameCases {
-		bodies[i] = tc.body
-	}
-	in, _ := json.Marshal(bodies)
-	cmd := exec.Command(php, "-n", "-r", strings.TrimPrefix(script, "<?php "))
-	cmd.Stdin = bytes.NewReader(in)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("php: %v", err)
-	}
-	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
-	if len(lines) != len(phpNameCases) {
-		t.Fatalf("php lieferte %d Zeilen für %d Fälle: %q", len(lines), len(phpNameCases), out)
-	}
-	for i, tc := range phpNameCases {
-		if lines[i] != tc.want {
-			t.Errorf("PHP macht aus %q %q – die Tabelle sagt %q", tc.body, lines[i], tc.want)
-		}
-	}
 }
 
 // Ein Rumpf mit anderem Inhaltstyp hat keine Felder; Datei-Teile und Teile
