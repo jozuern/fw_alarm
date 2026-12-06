@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 	"unicode/utf8"
+
+	"fwalarm/internal/webauthn/cbortest"
 )
 
 // FuzzCBOR wirft beliebige Bytes auf den CBOR-Leser (Entwurf §4 Bedingung 3,
@@ -45,6 +47,56 @@ func FuzzCBOR(f *testing.F) {
 			t.Fatalf("gelesener Teil ergibt anderen Wert:\n %#v\n %#v", again, v)
 		}
 		checkSubset(t, v, 0)
+	})
+}
+
+// FuzzCOSEKey wirft beliebige CBOR-Bytes auf die Prüfung des COSE-Schlüssels
+// (Entwurf §6.1 `algAllowed`); länger:
+// go test ./internal/webauthn -run '^$' -fuzz=FuzzCOSEKey.
+//
+// Eigenschaften: nie ein Laufzeitfehler; ein angenommener Schlüssel lässt
+// sich als SPKI speichern und mit denselben Regeln zurücklesen – derselbe
+// Algorithmus, derselbe Schlüssel.
+func FuzzCOSEKey(f *testing.F) {
+	ec, rs := coseTestKeys()
+	es := es256Map(&ec.PublicKey)
+	rsm := rs256Map(rs.N.Bytes(), rs.E)
+	for _, m := range []cbortest.Map{
+		es, rsm,
+		rs256Map(fakeModulus(256), 65537),
+		rs256Map(fakeModulus(512), 65537),
+		with(es, 3, AlgRS256),
+		with(rsm, 3, AlgES256),
+		with(es, -1, 2),
+		with(rsm, -2, []byte{3}),
+		with(es, 3, drop),
+		{{1, 1}, {3, -8}, {-1, 6}, {-2, make([]byte, 32)}},
+	} {
+		f.Add(cbortest.Encode(m))
+	}
+	f.Fuzz(func(t *testing.T, in []byte) {
+		v, _, err := decodeCBOR(in)
+		if err != nil {
+			return
+		}
+		k, err := parseCOSEKey(v)
+		if err != nil {
+			if k != (PublicKey{}) {
+				t.Fatalf("Fehler %v mit Schlüssel %#v", err, k)
+			}
+			return
+		}
+		spki := k.SPKI()
+		if spki == nil {
+			t.Fatalf("angenommener Schlüssel ohne SPKI: %#v", k)
+		}
+		back, err := ParseSPKI(k.Alg, spki)
+		if err != nil {
+			t.Fatalf("ParseSPKI(%d) lehnt den eigenen SPKI ab: %v", k.Alg, err)
+		}
+		if back.Alg != k.Alg || !keysEqual(back.Key, k.Key) {
+			t.Fatalf("SPKI ergibt anderen Schlüssel:\n %#v\n %#v", back, k)
+		}
 	})
 }
 
