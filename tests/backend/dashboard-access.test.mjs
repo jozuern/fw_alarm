@@ -28,7 +28,8 @@ beforeEach(async () => {
   reader = await session(backend, READER);
 });
 
-// Abschrift der Tabelle DASHBOARD_ACTIONS (nas_dashboard/dashboard_api.php).
+// Abschrift der Zugangstabelle (internal/dashapi/actions.go, früher
+// DASHBOARD_ACTIONS in dashboard_api.php).
 const ACTIONS = {
   // Lesen (auch per GET)
   status:                  { post: false, csrf: false, admin: false },

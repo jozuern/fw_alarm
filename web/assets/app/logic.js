@@ -149,8 +149,8 @@
   // (ein zerstückelter Heap lässt TLS-Verbindungen scheitern, obwohl in Summe
   // noch genug frei ist).
   // ACHTUNG, doppelt gepflegt: Dieselben Schwellen (HEAP_WARN, MAX_ALLOC_WARN,
-  // weakWifi -80 dBm, heartbeatFailed) prüft der Wächter-Cron für die Meldung
-  // "box_health" (nas_dashboard/cron/check_offline.php) - Änderungen immer an
+  // weakWifi -80 dBm, heartbeatFailed) prüft der Prüf-Lauf des Servers für die
+  // Meldung "box_health" (internal/watch/health.go) - Änderungen immer an
   // BEIDEN Stellen nachziehen.
   const HEAP_WARN = 50000;
   const MAX_ALLOC_WARN = 30000;

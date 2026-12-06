@@ -7,7 +7,7 @@ import (
 )
 
 // securityHeaders sind die Sicherheits-Kopfzeilen jeder dynamischen
-// Antwort, wörtlich aus dem Kopf von nas_dashboard/lib/common.php: gegen
+// Antwort, wörtlich aus dem Kopf der früheren PHP-Datei lib/common.php: gegen
 // Clickjacking (das Dashboard in einem fremden iframe) und MIME-Sniffing,
 // eine CSP ohne unsafe-inline, kein Zwischenspeichern (ein gespeichertes
 // "ok=1" des Kurzbefehl-Links hieße: der Kollege glaubt, er sei wieder

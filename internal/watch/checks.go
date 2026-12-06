@@ -13,8 +13,8 @@ import (
 	"fwalarm/internal/textde"
 )
 
-// Die Abschnitte des vollen Laufs – dieselben wie in
-// nas_dashboard/cron/check_offline.php, in derselben Reihenfolge und mit
+// Die Abschnitte des vollen Laufs – dieselben wie im
+// früheren PHP-Wächter cron/check_offline.php, in derselben Reihenfolge und mit
 // denselben Kennwörtern: Selbsttest des Speichers → Box offline/wieder da →
 // Demo-Modus → Stumme (täglich) → dauerhaft Stumme (wöchentlich) →
 // Auffälligkeiten an der Box → Wochenbericht → Außen-Wächter; danach die

@@ -6,7 +6,7 @@ Das Dashboard läuft auf einer kostenlosen Oracle-VM und ist unter
 Oberfläche unter `web/`), als Dienst `fw-alarm.service`. Dieser Ordner
 enthält alles, um die VM einzurichten, einen Stand einzuspielen, zu sichern
 und den Aufbau zu prüfen. (Bis 11/2026 lief das Dashboard als PHP auf dem
-NAS, danach bis 12/2026 als PHP mit Nginx auf dieser VM – beides ist
+NAS, danach bis 03.12.2026 als PHP mit Nginx auf dieser VM – beides ist
 abgelöst; der PHP-Code steht nur noch in der Git-Geschichte.)
 
 ```

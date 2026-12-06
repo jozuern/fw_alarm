@@ -40,7 +40,7 @@ if (isset($_GET['redirect'])) {
     exit;
 }
 if (isset($_GET['forbidden'])) {
-    // Wie require_machine_auth() in nas_dashboard/lib/common.php.
+    // Wie die Prüfung des Maschinen-Tokens im Server (internal/web/machine.go).
     http_response_code(403);
     exit('FORBIDDEN');
 }

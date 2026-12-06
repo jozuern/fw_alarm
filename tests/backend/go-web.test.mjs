@@ -1,10 +1,8 @@
-// Die Adressen und Rümpfe der Go-Fassung (Entwurf §6.4): Es antwortet nur,
+// Die Adressen und Rümpfe des Servers (Entwurf §6.4): Es antwortet nur,
 // was in der Tabelle der Adressen steht - alles andere 404 ohne Rumpf und
 // ohne Umleitung; mehrfache Schrägstriche werden zusammengezogen, nie
 // umgeleitet (eine Umleitung machte aus dem POST der Box ein GET); ein Rumpf
-// über 64 kB bekommt 413. Unter PHP antwortet hier der Test-Server von PHP
-// (php -S), nicht Nginx - der Gleichlauf führt die Unterschiede als
-// webserver-des-pruefstands. Nur Go.
+// über 64 kB bekommt 413.
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import { after, before, beforeEach, describe, it } from 'node:test';

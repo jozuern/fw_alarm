@@ -11,7 +11,7 @@ import (
 )
 
 // Texte der Meldungen des Prüf-Laufs (Bark, ASCII) – wörtlich aus
-// nas_dashboard/cron/check_offline.php und lib/common.php, bis auf die
+// der früheren PHP-Fassung (cron/check_offline.php, lib/common.php), bis auf die
 // Ausnahmen, die der Plan festlegt (Spec §7): "Dashboard DEFEKT" hat einen
 // festen Text, und "Box OFFLINE" gibt nie dem Server die Schuld (Status-Pushs
 // kommen auch bei kaputter Platte an).

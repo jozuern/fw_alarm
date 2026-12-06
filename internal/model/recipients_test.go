@@ -62,7 +62,8 @@ func TestNewMuteToken(t *testing.T) {
 }
 
 // MaskKey ist PHP mask_bark_key; die Beispiele hat PHP selbst berechnet:
-// php -r "require 'nas_dashboard/lib/common.php'; echo mask_bark_key(…);"
+// php -r "require 'lib/common.php'; echo mask_bark_key(…);" (PHP-Fassung,
+// heute nur noch in der Git-Geschichte).
 func TestMaskKey(t *testing.T) {
 	for in, want := range map[string]string{"abcdefgh12345": "abcd...", "ab": "ab...", "": "...", "äbcdef": "äbc..."} {
 		if got := MaskKey(in); got != want {

@@ -13,20 +13,21 @@ dekodiert** – einziger Eingang ist der trockene Relaiskontakt.
 
 Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den Melder.
 
-## Wo was läuft (seit dem Umzug 11/2026)
+## Wo was läuft
 
 - **Dashboard**: auf der Oracle-VM (Always Free, Frankfurt, 1 OCPU / 1 GB +
   Auslagerungsdatei), erreichbar nur über den Cloudflare Tunnel als
-  `https://alarm.tunero.dev/`. **Seit dem 03.12.2026 die Go-Fassung**: der
-  Dienst `fw-alarm.service` (`fw-alarm serve`, Benutzer `fwalarm`) hört auf
-  `127.0.0.1:8080`, Zustand `/var/lib/fw-alarm`, Konfiguration
-  `/etc/fw-alarm/config.toml` (nur auf der VM); den Wächter erledigt das
-  Programm selbst. Die PHP-Fassung (`nas_dashboard/` als Webroot
-  `/srv/fw-alarm/app`, Daten `/srv/fw-alarm/data`, `config.php`, Nginx,
-  PHP-FPM, `fw-alarm-cron.timer`) ist abgeschaltet, Nginx und PHP-FPM
-  maskiert; sie bleibt bis zum Aufräumen (Aufgabe 37) für den Rückweg
-  installiert. Einrichtung, Deploy, Prüfungen, Betrieb: `server/README.md`,
-  Teil „Go-Fassung“.
+  `https://alarm.tunero.dev/`. Seit dem 03.12.2026 ist es EIN Go-Programm,
+  `fw-alarm`: der Dienst `fw-alarm.service` (`fw-alarm serve`, Benutzer
+  `fwalarm`) hört auf `127.0.0.1:8080` (Umzug auf einen Unix-Socket ist
+  geplant, Schritt und Rückweg in `server/README.md`), Zustand
+  `/var/lib/fw-alarm`, Konfiguration `/etc/fw-alarm/config.toml` (nur auf
+  der VM); den Wächter erledigt das Programm selbst. Bis 11/2026 lief das
+  Dashboard als PHP auf dem NAS, bis 03.12.2026 als PHP auf der VM; der
+  PHP-Code steht nur noch in der Git-Geschichte, Reste auf der VM (Nginx und
+  PHP-FPM maskiert, alter Datenordner) beschreibt `server/README.md`
+  („Reste der PHP-Fassung“). Einrichtung, Einspielen, Prüfungen, Betrieb:
+  `server/README.md`.
 - **NAS (zu Hause)**: hält keine Daten des Dashboards mehr. Es ist (a) die
   **Brücke** (`nas_bridge/`): reicht die Aufrufe der Box (bis sie neu
   geflasht ist) und alte Kurzbefehl-Links serverseitig an die VM weiter, und
@@ -34,59 +35,54 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
   DSM-Aufgabe aus und prüft die VM von außen.
 - **Box**: unverändert; sie ruft bis zum Flashen weiter die alte NAS-Adresse
   auf. Ihre Bark-Alarme hängen an nichts davon.
-- **Namen im Code** sind historisch geblieben (`nas_dashboard/`, `nas_web`,
-  `nas_alarm`, `NAS_ALIVE_URL`, Kommentare mit „NAS“): Wo unten „NAS“ den Ort
-  des Dashboards meint, ist heute der Server gemeint. **Sichtbare** Texte
-  sagen „Server“; „NAS“ steht dort nur noch für den Außen-Wächter
+- **Namen im Code** sind historisch geblieben (`nas_web`, `nas_alarm`,
+  `NAS_ALIVE_URL`, die Adressen `api/*.php` und `dashboard_api.php`,
+  Kommentare mit „NAS“ und Verweise der Go-Kommentare auf die frühere
+  PHP-Fassung): Wo unten „NAS“ den Ort des Dashboards meint, ist heute der
+  Server gemeint. Die Adressen samt `.php` bleiben – Box, Brücke,
+  Kurzbefehle und Lesezeichen kennen sie. **Sichtbare** Texte sagen
+  „Server“; „NAS“ steht dort nur noch für den Außen-Wächter
   (`tests/dashboard/wording.test.mjs` prüft das).
-- **Deploy**: `git push origin main`, dann `bash server/go/deploy.sh HEAD`
-  (sichert zuerst mit `server/go/backup.sh`, spielt das Programm ein, altes
+- **Einspielen**: `git push origin main`, dann `bash server/deploy.sh HEAD`
+  (sichert zuerst mit `server/backup.sh`, spielt das Programm ein, altes
   Programm als `fw-alarm.prev`, Rückweg bei ungesundem `fw-alarm health`) und
-  `bash server/go/check.sh public https://alarm.tunero.dev`. Die Oberfläche
-  steckt im Programm (`nas_dashboard/webassets.go`). Die Brücke wird per
-  SMB auf das NAS kopiert (`nas_bridge/README.md`). Die alten
-  `server/deploy.sh`/`backup.sh` (PHP) verweigern sich, solange
-  `fw-alarm.service` eingeschaltet ist oder läuft. Umschalten und Rückweg
-  (`server/go/cutover.sh`, `rollback.sh`, nur am Abend des Umschaltens):
-  `server/README.md`, Teil „Go-Fassung“.
+  `bash server/check.sh public https://alarm.tunero.dev`. Die Oberfläche
+  steckt im Programm (`web/webassets.go`). Die Skripte für root liegen auf
+  der VM in `~/fw-server` (Kopie per `git archive HEAD server`, ohne die
+  nicht versionierte `server/deploy.local`; `server/README.md`). Die Brücke
+  wird per SMB auf das NAS kopiert (`nas_bridge/README.md`).
 - **Sicherung**: Empfängerliste (Bark-Keys, Kurzbefehl-Tokens), Verlauf und
-  Konfiguration gibt es nur auf der VM. `server/go/backup.sh` ruft vorher
+  Konfiguration gibt es nur auf der VM. `server/backup.sh` ruft vorher
   `fw-alarm flush` und `check-state` und holt `/var/lib/fw-alarm` samt
   `config.toml` als ein Archiv auf den PC (`~/fw-alarm-backups`,
   `fw-alarm-go-<Zeit>.tgz`, die letzten 30); `deploy.sh` ruft es VOR jeder
   Änderung auf dem Server auf und spielt auch dann ein, wenn die Sicherung
   scheitert (Warnung, Rückgabe 3). Die Archive enthalten Geheimnisse: nie im
-  Repo (das Skript bricht dann ab), in keinem Cloud-Ordner. Ein Archiv gilt
-  erst nach der Prüfung als Sicherung (lesbar, `state.json` und
+  Repo (das Skript bricht dann ab; `.gitignore` sperrt `*.tgz`,
+  `config.toml` und die Zustandsdateien), in keinem Cloud-Ordner. Ein Archiv
+  gilt erst nach der Prüfung als Sicherung (lesbar, `state.json` und
   `config.toml` enthalten, mit gebautem `bin/fw-alarm` auch `check-state`) –
   eine gescheiterte löscht keine älteren. Zurückspielen: `server/README.md`.
-  Die PHP-Sicherungen (`fw-alarm-<Zeit>.tgz` von `server/backup.sh`, zuletzt
-  die vom Umschalten am 03.12.2026) bleiben daneben liegen.
+  Die PHP-Sicherungen (`fw-alarm-<Zeit>.tgz`, zuletzt die vom Umschalten am
+  03.12.2026) bleiben daneben liegen.
   Tests: `node --test "tests/server/*.test.mjs"` (ssh als Attrappe).
 - **Das Repo ist öffentlich**: keine echten Adressen (NAS, VM) in
   versionierten Dateien, nur Platzhalter (`dein-name.synology.me`, `<NAS>`,
   `<IP der VM>`); die VM-Adresse für `deploy.sh` steht in der nicht
   versionierten `server/deploy.local`.
 
-## Go-Fassung (in Betrieb seit dem 03.12.2026)
+## Der Server: `fw-alarm` (Go)
 
-Der Server des Dashboards ist EIN Go-Programm `fw-alarm` – innen neu, außen
-gleich wie die PHP-Fassung. Aufgaben 1–32 des Plans sind fertig, durchgesehen
-und grün (GitHub, alle Test-Suiten gegen PHP und Go, die sieben
-Chrome-Szenarien auf beiden, Gleichlauf auf der Fixture und auf einer Kopie
-der echten Daten mit ersetzten Bark-Keys). Entwurf (bindend; §18 nennt, was
-der Bau anders entschied):
-`docs/superpowers/specs/2026-11-17-go-server-neubau-design.md`, Plan samt
-Tabelle „Rule → test“: `docs/superpowers/plans/2026-11-17-go-server-neubau.md`.
-Phase C: Sicherheits-Durchsicht (33) samt zwei Runden Nachbesserung, Probe
-auf der VM (34) und Umschalten (35, am 03.12.2026 um 20:01, Halt der Brücke
-20 s) sind erledigt; **offen sind drei ruhige Tage (36, tägliche Prüfung)
-und das Aufräumen (37: PHP, Nginx, `phpimport`, Gleichlauf und PHP-Tests
-gehen, `server/go/` → `server/`, `nas_dashboard/` → `web/`, Umzug auf den
-Unix-Socket)**. Bis dahin bleibt der PHP-Code im Repo die Vorlage, deren
-Regeln die Go-Fassung nachbildet (die Beschreibungen unten nennen oft die
-PHP-Funktion); eine geänderte Server-Regel gehört bis zum Aufräumen in
-beide Fassungen samt Test in `tests/backend/`.
+Der Server des Dashboards ist EIN Go-Programm `fw-alarm`. Es löste am
+03.12.2026 die PHP-Fassung ab – innen neu gebaut, außen gleich (dieselben
+Adressen, Antworten, Oberfläche und Regeln). Entwurf (§18 nennt, was der Bau
+anders entschied): `docs/superpowers/specs/2026-11-17-go-server-neubau-design.md`,
+Plan samt Tabelle „Rule → test“: `docs/superpowers/plans/2026-11-17-go-server-neubau.md`
+(beide mit den Pfaden ihrer Zeit). Eine neue oder geänderte Server-Regel
+gehört in den Go-Code samt Test in `tests/backend/` (siehe „Server-Tests“
+unter „Architektur“). Kommentare im Go-Code nennen oft noch die PHP-Funktion,
+deren Regel sie übernommen haben – das ist Geschichte, maßgeblich ist der
+Go-Code.
 - Aufbau: Modul `fwalarm` (`go.mod`, Go-Version festgeschrieben);
   `cmd/fw-alarm/` verteilt nur auf die Unterbefehle (einzige Stelle mit
   `os.Exit`), alles andere liegt in `internal/`: `clock`, `bg` (Arbeit
@@ -94,17 +90,16 @@ beide Fassungen samt Test in `tests/backend/`.
   und reine Regeln), `store` (Ablage), `bark`, `core`, `notify`, `logview`,
   `mutes`, `web` (Adressen, Formulare, Kopfzeilen, Proxy, Bremsen,
   Sitzungen, Anmeldung, Seiten), `box` (`api/{status,poll,ack,keys}.php`),
-  `mutelink` (Kurzbefehl-Link), `dashapi` (`dashboard_api.php`), `alive`
-  (`api/alive.php`), `watch` (Prüf-Lauf), `control` (Steuer-Socket), `app`
-  (Verdrahtung von `serve` und alle Unterbefehle, systemd, Zugriffsprotokoll,
-  geordnetes Beenden) und `phpimport` (einmalige Übernahme, geht mit
-  Aufgabe 37). Die Zugangsregeln aller
-  Dashboard-Aktionen stehen als EINE Tabelle in `internal/dashapi/actions.go`
-  (wie `DASHBOARD_ACTIONS`), die Arten der Meldungen an den Admin samt
-  Möglichkeiten in `internal/notify/types.go` (wie `admin_notify_types()`/
-  `admin_notify_global_specs()`; `TestTablesMatchPHP` vergleicht sie immer mit
-  `internal/notify/testdata/tables.golden.json` und, solange `php` und die
-  PHP-Fassung da sind, die Datei mit PHP – neu schreiben mit
+  `mutelink` (Kurzbefehl-Link `api/mute.php`), `dashapi`
+  (`dashboard_api.php`), `alive` (`api/alive.php`), `watch` (Prüf-Lauf),
+  `control` (Steuer-Socket) und `app` (Verdrahtung von `serve` und alle
+  Unterbefehle, systemd, Zugriffsprotokoll, geordnetes Beenden). Die
+  Oberfläche liegt unter `web/` und wird über `web/webassets.go` (Paket
+  `fwalarm/web`) ins Programm eingebettet. Die Zugangsregeln aller
+  Dashboard-Aktionen stehen als EINE Tabelle in `internal/dashapi/actions.go`,
+  die Arten der Meldungen an den Admin samt Möglichkeiten in
+  `internal/notify/types.go` (`TestTablesMatchGolden` vergleicht sie mit
+  `internal/notify/testdata/tables.golden.json` – neu schreiben mit
   `FW_WRITE_GOLDEN=1`; jede Meldung an den Admin geht durch `notify.Send`),
   das Zurückschalten überfälliger Stummschaltungen samt Meldungen danach in
   `mutes.Expire` (Meldungen, die erst nach dem Sichern hinausdürfen, hängen
@@ -126,22 +121,20 @@ beide Fassungen samt Test in `tests/backend/`.
   `api/ack.php` antwortet immer `OK`; ein `late_ack` sichert nichts Festes,
   `State.Ack` liefert den Eintrag mit, er geht nur über den flüchtigen
   Verlauf; Journal-Zeilen zu gescheitertem Sichern höchstens einmal pro
-  Minute und Art über `Core.WarnRarely`), die Verlaufs-Ereignisse (Kategorie, nur Admin,
-  freigegebene Felder) in `internal/logview/events.go` (wie
-  `log_event_types()`; ein neues Ereignis braucht dort eine Zeile, in
-  `internal/model` seinen Namen samt Eintrag in `AllEvents` und in
-  `logic.js` einen Text), an wen Alarm und Entwarnung jetzt gingen (Liste,
-  Not-Kopie, Not-Liste) in `dashapi.RecipientsNow`, der Demo-Modus, den
-  Status und Prüfung von `expect_demo` sehen, in `dashapi.modeOf` (im
-  Notbetrieb aus der Not-Kopie – so sagt der Bildschirm, wen der Alarm
-  erreicht; `web.Form` legt Feldnamen ab wie PHP: `only.ids` = `only_ids`,
-  das letzte Auftreten zählt); Anmeldeseite und App-Hülle kommen aus
-  `internal/web/templates/` (Byte für Byte wie `lib/shell.php`, Vergleich mit
-  `internal/web/testdata/`). Abhängigkeiten nur
+  Minute und Art über `Core.WarnRarely`), die Verlaufs-Ereignisse
+  (Kategorie, nur Admin, freigegebene Felder) in `internal/logview/events.go`
+  (ein neues Ereignis braucht dort eine Zeile, in `internal/model` seinen
+  Namen samt Eintrag in `AllEvents` und in `logic.js` einen Text), an wen
+  Alarm und Entwarnung jetzt gingen (Liste, Not-Kopie, Not-Liste) in
+  `dashapi.RecipientsNow`, der Demo-Modus, den Status und Prüfung von
+  `expect_demo` sehen, in `dashapi.modeOf` (im Notbetrieb aus der Not-Kopie –
+  so sagt der Bildschirm, wen der Alarm erreicht; `web.Form` legt Feldnamen
+  ab wie früher PHP: `only.ids` = `only_ids`, das letzte Auftreten zählt);
+  Anmeldeseite und App-Hülle kommen aus `internal/web/templates/` (Byte für
+  Byte festgehalten in `internal/web/testdata/`). Abhängigkeiten nur
   Standardbibliothek plus `golang.org/x/crypto`, `x/sys`, `x/term` und
   `github.com/BurntSushi/toml`, mitgeliefert in `vendor/` (gebaut wird mit
-  `-mod=vendor`, ohne CGO). `nas_dashboard/webassets.go` bettet die
-  Oberfläche ein; `server/deploy.sh` spielt diese Datei nicht ein.
+  `-mod=vendor`, ohne CGO).
 - Ablage (`internal/store`, Entwurf §6.2/§6.3; Pfade auf der VM:
   `server/README.md`): Der Zustand liegt als unveränderlicher Schnappschuss
   im Speicher, Anfragen lesen nie von der Platte; geändert wird nur über
@@ -159,17 +152,19 @@ beide Fassungen samt Test in `tests/backend/`.
   Befehlsnummer +1000, offener Befehl abgebrochen, `state_rewound`);
   nichts da und keine Spur → Neuanfang; sonst **Notbetrieb** (Alarm an die
   Not-Kopie, sonst an `bark_keys_alarm`; Änderungen abgelehnt; heraus nur
-  über eine zurückgespielte Sicherung). Ein Start nach `state-bump` oder
-  erneuter Übernahme beendet alle Sitzungen; je Konto höchstens 32
+  über eine zurückgespielte Sicherung). Ein Start nach `state-bump` beendet
+  alle Sitzungen (ebenso ein Start mit einem Rücksprung-Vermerk älterer
+  Herkunft, etwa `import` von der Übernahme aus PHP – er wird als
+  „zurückgesetzter Stand“ gemeldet); je Konto höchstens 32
   Sitzungen (Admin und Lese-Konto getrennt, `model.MaxSessionsPerAccount`):
   eine Anmeldung darüber beendet die am längsten unbenutzten dieses Kontos,
   nie die neue; ein Start kürzt eine größere `sessions.json` ebenso. Nummern,
   die die Box meldet (`keys_version`, Befehlsnummer), zählen nur bis 2^30;
   einen Zustand mit Version oder Befehlsnummer über 2^31−1 sichert die
-  Ablage nicht. Eine Änderung, die eine Regel des Zustands verletzt (Fehler im Programm), steht
-  im Journal und wird mit `code: invalid` abgelehnt. Ein Programm pro
-  Datenordner (`server.lock`); wer dort schreibt (`serve`, `state-bump`,
-  `import-php`), muss Besitzer des Ordners sein – als root abgelehnt.
+  Ablage nicht. Eine Änderung, die eine Regel des Zustands verletzt (Fehler
+  im Programm), steht im Journal und wird mit `code: invalid` abgelehnt. Ein
+  Programm pro Datenordner (`server.lock`); wer dort schreibt (`serve`,
+  `state-bump`), muss Besitzer des Ordners sein – als root abgelehnt.
 - HTTP-Regeln aus der Sicherheits-Durchsicht (Aufgabe 33, `internal/web`):
   Cookies bei HTTPS (direkt TLS oder `X-Forwarded-Proto: https` vom
   vertrauten Proxy – dieselbe Regel wie `Secure`) heißen
@@ -190,11 +185,11 @@ beide Fassungen samt Test in `tests/backend/`.
   senden „Alarm an alle“, Entwarnung, Nachsendung und Demo-Alarm NICHTS
   (400). Anmeldung: Prüft schon ein Versuch aus der Lese-Ausweis-Reihe, geht
   ein frei werdender Platz zuerst an die allgemeine Reihe.
-- Prüf-Lauf im Server (`internal/watch`, ersetzt den Timer): voller Lauf
-  60 s nach dem Start, dann alle `check_interval_seconds` (900) und bei
-  `fw-alarm check` – Abschnitte, Reihenfolge (Außen-Wächter zuletzt) und
-  Kennwörter wie `cron/check_offline.php`, die drei Ausfall-Abläufe getrennt
-  in `selfcheck.go`/`offline.go`/`outside.go`; jede Minute nur „Box
+- Prüf-Lauf im Server (`internal/watch`, früher `cron/check_offline.php`
+  per Timer): voller Lauf 60 s nach dem Start, dann alle
+  `check_interval_seconds` (900) und bei `fw-alarm check` – Abschnitte in
+  fester Reihenfolge (Außen-Wächter zuletzt), die drei Ausfall-Abläufe
+  getrennt in `selfcheck.go`/`offline.go`/`outside.go`; jede Minute nur „Box
   offline/wieder da“; nach gescheitertem Versand frühestens 15 min später;
   Lebenszeichen jede Minute in `runtime.json`, nach einer Auszeit > 90 s
   zählt die Stille von Box und Außen-Wächter ab dem Wiederanlauf. Störungen
@@ -203,30 +198,30 @@ beide Fassungen samt Test in `tests/backend/`.
   unter der Art `nas_web`; einmalige in `watch.pending` vorgemerkt, bis Bark
   annimmt. Im Notbetrieb gelten die Meldungs-Einstellungen der Not-Kopie,
   Erinnerungen und Wochenbericht entfallen.
-- Konfiguration: `config.toml`, Vorlage `server/go/config.example.toml` (sie
+- Konfiguration: `config.toml`, Vorlage `server/config.example.toml` (sie
   ist genau die Ausgabe von `config.Write` – Erklärungen nur dort ändern,
   dann `FW_WRITE_EXAMPLE=1 go test ./internal/config -run
-  TestExampleIsWriteOutput`). Dieselben Schlüssel wie `config.php` ohne
-  `data_dir`/`health_check_url`, dazu `state_dir`, `listen`,
-  `control_socket`, `check_interval_seconds` und die Probe-Sperre
-  `send_guard_keys`/`send_guard_until`; fehlt ein Schlüssel, gilt der Wert,
-  den der PHP-Code dafür nimmt; eine Datei ohne einen einzigen Wert ist
+  TestExampleIsWriteOutput`). Die Schlüssel sind die der früheren
+  `config.php` ohne `data_dir`/`health_check_url`, dazu `state_dir`,
+  `listen`, `control_socket`, `check_interval_seconds` und die Probe-Sperre
+  `send_guard_keys`/`send_guard_until`; fehlt ein Schlüssel, gilt der
+  Standard aus `defaults()` in `internal/config/config.go`; eine Datei ohne einen einzigen Wert ist
   fehlerhaft, ebenso `listen = "unix:…"` ohne brauchbares
   `proxy_client_ip_header` (über den Socket gilt jede Anfrage als vom
   Tunnel – ohne Absender-Adresse teilten sich alle eine Login-Bremse;
   brauchbar ist nur `CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP` oder
   `True-Client-IP`, über TCP mit `trusted_proxies` ist ein anderer Name ein
   Hinweis), eine Probe-Sperre mehr als 3 h voraus ebenso; `bark_max_tries`
-  gilt höchstens mit 5 (darüber ein Hinweis – PHP kannte keine Obergrenze),
-  und `config.Write` schreibt die Probe-Sperre als Erstes
-  (`send_guard_keys`, `timezone`, `send_guard_until`). Die Probe-Sperre
+  gilt höchstens mit 5 (darüber ein Hinweis), und `config.Write` schreibt
+  die Probe-Sperre als Erstes (`send_guard_keys`, `timezone`,
+  `send_guard_until`). Die Probe-Sperre
   (`send_guard_keys`/`send_guard_until`, Entwurf §10) setzt die EINE
   Funktion durch, über die jeder Versand geht: Bis zur Zeit geht nichts an
   andere Keys; sie endet von selbst – spätestens 3 h nach dem Laden der
   Fassung, gemessen als vergangene Zeit (monoton; ein Rücksprung der Uhr
   verlängert sie nie, ohne monotone Ablesung endet sie dann). Ist die
-  Umgebungsvariable `FW_ALARM_REQUIRE_BARK_HOST` gesetzt (die Probe-Unit
-  setzt `http://127.0.0.1:9`), ist jede Fassung mit anderem wirksamem
+  Umgebungsvariable `FW_ALARM_REQUIRE_BARK_HOST` gesetzt (für eine Probe
+  etwa `http://127.0.0.1:9`), ist jede Fassung mit anderem wirksamem
   `bark_host` fehlerhaft – bei jedem Laden, Neuladen, für die Kopie und
   `check-config`. Bark nie über einen Proxy der Umgebung (`Proxy: nil`). Im
   laufenden Server prüft ein Hintergrund-Prüfer die Datei alle 2 s; eine
@@ -248,32 +243,15 @@ beide Fassungen samt Test in `tests/backend/`.
   `fw-alarm check-state [--config <datei>] [--list]` (Rückgabe 0 nur bei
   lesbarer `state.json` – die Vorfassung zählt nicht; `--list` je Empfänger
   id, Name, Key maskiert, laut/stumm/dauerhaft, nie Key oder Token; Namen
-  wie alle Ausgaben ins Terminal – auch die von `import-php` – über
-  `textde.OneLine` bzw. `textde.Lines`: C0, DEL, C1, alle
-  `unicode.Bidi_Control`-Zeichen und U+2028/U+2029 werden Leerzeichen),
+  wie alle Ausgaben ins Terminal über `textde.OneLine` bzw. `textde.Lines`:
+  C0, DEL, C1, alle `unicode.Bidi_Control`-Zeichen und U+2028/U+2029 werden
+  Leerzeichen),
   `fw-alarm state-bump [--config <datei>]` (nach dem Zurückspielen einer
   Sicherung, nur unter `server.lock` und nur als Besitzer des Datenordners –
   `sudo -u fwalarm fw-alarm state-bump`, als root abgelehnt: Rücksprung-Regel
   +1000, offener Befehl abgebrochen; der nächste Start meldet den Rücksprung),
-  `fw-alarm import-php --data <alter Ordner> --config-json <config.php als
-  JSON> --out-state <neuer Ordner> --out-config <config.toml> [--force]
-  [--drop-recipient <id>|@<Stelle>]… [--drop-config-key <name>]…
-  [--send-guard-minutes <1–180>] [--scrub-keys]` bzw. `… --preflight`
-  (einmalige Übernahme beim Umschalten, `internal/phpimport`, geht mit
-  Aufgabe 37: liest den alten Ordner nur, und nur gewöhnliche Dateien – kein
-  Verweis, keine Pipe, kein Gerät; Verlauf höchstens 64 MiB, jede andere
-  Datei und `config.json` höchstens 4 MiB, sonst Abbruch vorab; ein
-  Empfänger, der sich nicht eins zu eins übernehmen lässt, bricht ab, bevor
-  etwas geschrieben ist; Nummern über allem Bisherigen, kein Lebenszeichen;
-  schreibt über `store.Import` unter `server.lock`, nur als Besitzer des neuen Ordners; `state_dir` der
-  geschriebenen `config.toml` = der befüllte Ordner; `--force` =
-  Rücksprung-Regel, `sessions.json` entfällt; `--preflight` nennt, was ein
-  Umschalten verbietet, und die Offline-Schwelle; `--send-guard-minutes`
-  schreibt die Probe-Sperre auf `bark_key_status`; `--scrub-keys` ersetzt
-  jeden Bark-Key und beweist `verblieben: 0`; die Zusammenfassung nennt
-  weder Key noch Token; Fixture `tests/backend/fixtures/php-data/`, erzeugt
-  von `make.php` darin),
-  `fw-alarm hash-password` (Argon2id), `fw-alarm serve` (beim Beenden nimmt
+  `fw-alarm hash-password` (Argon2id; ältere bcrypt-Hashes gelten weiter),
+  `fw-alarm serve` (beim Beenden nimmt
   HTTP sofort nichts Neues mehr an, offene Anfragen, ein „Alarm an alle“ und
   `Core.Bg` laufen höchstens 40 s zu Ende;
   unter systemd `READY=1` und `WATCHDOG=1` nur, solange die Selbst-Probe
@@ -294,68 +272,44 @@ beide Fassungen samt Test in `tests/backend/`.
   Aufruf, `hint=`; Rückgabe 0 nur gesund, eine Probe-Sperre ändert sie
   nicht), `check`, `flush`, `reload`, `stop` (kehrt zurück, wenn der Server
   fort ist) – alle mit `[--config <datei>] [--last-good <datei>]`.
-- Server-Dateien der Go-Fassung unter `server/go/` (alle LF, finden ihren
-  Ordner selbst, nie `/tmp` auf der VM; Runbook in einfachen Worten:
-  `server/README.md`, Teil „Go-Fassung“; Tests mit Attrappen:
-  `tests/server/go-*.test.mjs`): `systemd/fw-alarm.service` (Benutzer
-  `fwalarm`, Härtung, `Restart=always`, `WatchdogSec=180`, `MemoryMax=256M`,
-  `ExecStopPost=-…report-failure` – das `-`, damit eine gescheiterte Meldung
-  nicht als Fehlschlag des Dienstes zählt; dazu `ProtectProc=invisible`,
-  `ProcSubset=pid`, `PrivateIPC=yes`, `RemoveIPC=yes` – Go liest unter
-  `/proc` nur `/proc/self`), `systemd/fw-alarm-ballast.service`
-  (Oracles 20-%-Regel, eingeschaltet nur, wenn `/etc/fw-alarm/ballast`
-  existiert), `setup.sh [--trial]` (Units und `/etc/fw-alarm`, schaltet
-  nichts ein; `--trial`: Probe-Unit `fw-alarm-trial` aus derselben Datei –
-  nur Adressen der VM, Start nur mit `bark_host = "http://127.0.0.1:9"`
-  (die Zeile per grep UND `FW_ALARM_REQUIRE_BARK_HOST` in der Unit),
-  nach 5 Starts in 10 min Schluss), `deploy.sh [--install-only] <rev>`,
-  `backup.sh`, `check.sh local|public`, `cutover.sh preflight|stop-timer|
-  switch [--force]|stage /var/lib/fw-alarm-trial` (Umschalten: Nginx und
-  PHP-FPM aus UND maskiert, letzte Sicherung der PHP-Daten nach
-  `/root/fw-alarm-php-sicherung/`, `config.php` als JSON nur in
-  `/var/lib/fw-alarm-cutover` (fwalarm 0700, in jedem Ausgang gelöscht),
-  Übernahme IMMER mit `--send-guard-minutes 90`; scheitert etwas vor dem
-  Start von `fw-alarm` (auch beim Ballast), läuft PHP wieder und der Ballast
-  ist aus – nach dem ersten Strg+C/TERM überhört es jedes weitere, bis PHP
-  läuft; ein Strg+C beim Einschalten von `fw-alarm` sagt ACHTUNG mit dem
-  wirklichen Stand (`is-enabled`/`is-active` von fw-alarm, nginx,
-  php8.3-fpm) und `rollback.sh` (Rückgabe 3);
-  `stage` nur in genau diesen Ordner, immer mit `--scrub-keys`, geprüft mit
-  `check-config` unter `FW_ALARM_REQUIRE_BARK_HOST`), `rollback.sh [--force]`
-  (nur am Abend des Umschaltens, nach 12 h nur mit `--force`; Strg+C/TERM
-  überhört vom Anhalten von Go, bis PHP läuft; den alten Timer erst nach
-  einem Status-Push der Box und einem Aufruf des Außen-Wächters),
-  `config.example.toml`, `cloudflared/config.yml.example` (Unix-Socket,
-  Aufgabe 37).
-- Prüfen auf dem PC: `bash tools/check-go.sh` (nur Go: gofmt,
-  `go mod tidy -diff`, `go vet` für PC und `linux/arm64`, staticcheck,
-  govulncheck, `go test` ohne Race-Detektor) und `bash tools/test-go.sh [dateien…]` (baut
-  `bin/fw-alarm` wie das Produkt – ohne CGO, `-trimpath` – und lässt
-  Server-Tests aus `tests/backend/` gegen Go laufen; ohne Angabe alle, die
-  nur für PHP überspringen sich selbst); dieselben gegen PHP mit
-  `node --test "tests/backend/*.test.mjs"`; die Chrome-Szenarien gegen Go
-  mit `FW_BACKEND=go FW_GO_BIN=<absoluter Pfad> node tests/dashboard/e2e/run.mjs
-  <name>`; der Gleichlauf beider Fassungen auf denselben Daten mit
-  `node tests/backend/parity.mjs` (Fixture; echte Daten nur am PC, nur als
-  Kopie mit ersetzten Bark-Keys, und gelesen werden nur die Zähl- und
-  Urteilszeilen – `tests/backend/README.md`). Go ist auf dem PC pro Benutzer installiert, die
-  Skripte finden es selbst. staticcheck ohne ST1005 (`staticcheck.conf`:
-  deutsche Fehlertexte beginnen mit Hauptwörtern). Kommentare deutsch mit
-  Umlauten, Bezeichner englisch.
+- Server-Dateien unter `server/` (alle LF, finden ihren Ordner selbst, nie
+  `/tmp` auf der VM; Runbook in einfachen Worten: `server/README.md`; Tests
+  mit Attrappen: `tests/server/go-*.test.mjs`): `systemd/fw-alarm.service`
+  (Benutzer `fwalarm`, Härtung, `Restart=always`, `WatchdogSec=180`,
+  `MemoryMax=256M`, `ExecStopPost=-…report-failure` – das `-`, damit eine
+  gescheiterte Meldung nicht als Fehlschlag des Dienstes zählt; dazu
+  `ProtectProc=invisible`, `ProcSubset=pid`, `PrivateIPC=yes`,
+  `RemoveIPC=yes` – Go liest unter `/proc` nur `/proc/self`),
+  `systemd/fw-alarm-ballast.service` (Oracles 20-%-Regel, eingeschaltet nur,
+  wenn `/etc/fw-alarm/ballast` existiert), `setup.sh` (Units und
+  `/etc/fw-alarm`, schaltet nichts ein; ohne Argumente), `deploy.sh
+  [--install-only] <rev>` (liest die VM-Adresse aus `server/deploy.local`),
+  `backup.sh`, `check.sh local|public`, `config.example.toml`,
+  `cloudflared/config.yml.example` (Ziel: Unix-Socket; bis zum Umzug TCP,
+  Rückweg darin beschrieben).
+- Prüfen auf dem PC: `bash tools/check-go.sh` (gofmt für `cmd`, `internal`,
+  `web`, `go mod tidy -diff`, `go vet` für PC und `linux/arm64`,
+  staticcheck, govulncheck, `go test` ohne Race-Detektor) und
+  `bash tools/test-go.sh [dateien…]` (baut `bin/fw-alarm` wie das Produkt –
+  ohne CGO, `-trimpath` – und lässt die Server-Tests aus `tests/backend/`
+  dagegen laufen; ohne Angabe alle); die Chrome-Szenarien mit
+  `FW_GO_BIN=<absoluter Pfad> node tests/dashboard/e2e/run.mjs <name>`. Go
+  ist auf dem PC pro Benutzer installiert, die Skripte finden es selbst.
+  staticcheck ohne ST1005 (`staticcheck.conf`: deutsche Fehlertexte beginnen
+  mit Hauptwörtern). Kommentare deutsch mit Umlauten, Bezeichner englisch.
 - **GitHub prüft jeden Push auf `main`** und einmal pro Woche
   (`.github/workflows/ci.yml`): Job „go“ – gofmt, `go mod tidy -diff`,
   `go vet`, staticcheck, govulncheck, `go test -race` (läuft auf dem PC
   mangels C-Compiler nicht) und Bau für `linux/arm64` und `windows/amd64`;
   Job „server-tests“ – `bash tools/test-go.sh` (alle Server-Tests unter
-  `tests/backend/` gegen Go); Job „node“ – die Node-Tests unter
-  `tests/dashboard/`, `tests/server/` und `tests/watcher/` (die Server-Tests
-  unter `tests/backend/` gegen PHP noch nicht). Nur
-  Leserechte, keine Geheimnisse, kein Einspielen; die Aktionen sind an feste
-  Stände gebunden.
-- Zeilenenden (`.gitattributes`): Go-Dateien, `tools/*.sh`, `.github/` und
-  alle eingebetteten Text-Dateien (`assets/app/`, `app.css`, `favicon.svg`,
-  `manifest.json`) LF; `vendor/`, `testdata/`, `tests/backend/fixtures/`
-  und die Bilder unter `assets/` bytegenau (`assets/vendor/` war es schon).
+  `tests/backend/`); Job „node“ – die Node-Tests unter `tests/dashboard/`,
+  `tests/server/` und `tests/watcher/`. Nur Leserechte, keine Geheimnisse,
+  kein Einspielen; die Aktionen sind an feste Stände gebunden.
+- Zeilenenden (`.gitattributes`): Go-Dateien, `tools/*.sh`, `.github/`,
+  alles unter `server/` und alle eingebetteten Text-Dateien unter `web/`
+  (`assets/app/`, `app.css`, `favicon.svg`, `manifest.json`) LF; `vendor/`,
+  `testdata/` und die PNG-Bilder unter `web/assets/` bytegenau
+  (`web/assets/vendor/` war es schon).
 
 ## Build / Flash / Monitor
 
@@ -392,32 +346,29 @@ Einzige Laufzeit-Ausnahme: Die aktiven Alarm-Empfänger (`alarmKeys[]`) kommen
 nach dem ersten Dashboard-Sync aus dem NVS, nicht mehr aus `config.h`
 (siehe Empfängerlisten-Bullet unten).
 
-Zusätzlich gibt es `nas_dashboard/`: die PHP-Dateien des Dashboards (Nginx +
-PHP 8.3, kein Docker, keine DB; bis 11/2026 auf Synology Web Station, seitdem
-auf der Oracle-VM – siehe „Wo was läuft“). Das Dashboard ist ein optionales
+Zusätzlich gibt es das Dashboard: das Go-Programm `fw-alarm` (`cmd/`,
+`internal/`, siehe „Der Server: `fw-alarm` (Go)“) mit der Oberfläche unter
+`web/` (eingebettet, kein Webserver davor, kein Docker, keine DB; läuft auf
+der Oracle-VM – siehe „Wo was läuft“). Das Dashboard ist ein optionales
 Rendezvous-System für Monitoring und manuelle Befehle. Der ESP32 bleibt
 outbound-only: Status-Push nach oben, Command-Polling nach oben. Bark muss auch
-bei NAS-Ausfall unverändert unabhängig funktionieren. Die Oberfläche ist
-Preact/htm ohne Build-Schritt und ohne npm (siehe „Frontend des Dashboards“
-unter „Bewusste Entscheidungen“).
+bei Ausfall des Servers unverändert unabhängig funktionieren. Die Oberfläche
+ist Preact/htm ohne Build-Schritt und ohne npm (siehe „Frontend des
+Dashboards“ unter „Bewusste Entscheidungen“).
 
 **Server-Tests** (`tests/backend/`, README dort): Die Regeln der Server-Seite –
 Box-Protokoll (`api/{status,poll,ack,keys}.php`), `api/alive.php`,
-Kurzbefehl-Link, Wächter, Alarm-Versand – prüft
-`node --test "tests/backend/*.test.mjs"` von außen: Jede Testdatei startet ein
-eigenes Dashboard (`php -S` bzw. `fw-alarm serve`, leerer Datenordner im
-Temp-Ordner, freier Port)
-und eine Bark-Attrappe im Testprozess (`harness.mjs`), spricht nur HTTP und
-sagt über `backend.state`/`backend.storage`, welchen gespeicherten Zustand
-sie braucht (die Dateien von PHP, `backend.data`, nur in `php-*.test.mjs`;
-der Datenordner von Go, `backend.files`, nur in `go-*.test.mjs`).
-Sie sind der Maßstab für die
-Go-Fassung (Treiber über `FW_BACKEND`: `harness-php.mjs` bzw.
-`harness-go.mjs`, der hält den Server zum Ändern des Zustands an und startet
-ihn neu; `bash tools/test-go.sh`; Design – Neubau innen, außen
-gleich – in `docs/superpowers/specs/2026-11-17-go-server-neubau-design.md`,
-Plan daneben unter `plans/`): nur Beobachtbares prüfen, nie interne Namen. Eine neue oder geänderte Server-Regel bekommt dort ihren Test –
-für die alte UND die neue Firmware (`box().oldStatus()`).
+Kurzbefehl-Link, Wächter, Alarm-Versand, Oberfläche – prüft
+`bash tools/test-go.sh` von außen: Jede Testdatei startet ein eigenes
+`fw-alarm serve` (leerer Datenordner im Temp-Ordner, freier Port) und eine
+Bark-Attrappe im Testprozess (`harness.mjs` mit dem Treiber
+`harness-go.mjs`, der den Server zum Ändern des Zustands anhält und neu
+startet; `FW_BACKEND` gibt es nur noch als `go`, alles andere bricht beim
+Laden ab), spricht nur HTTP und sagt über `backend.state`/`backend.storage`,
+welchen gespeicherten Zustand sie braucht (den Datenordner direkt,
+`backend.files`, nur in `go-*.test.mjs`): nur Beobachtbares prüfen, nie
+interne Namen. Eine neue oder geänderte Server-Regel bekommt dort ihren
+Test – für die alte UND die neue Firmware (`box().oldStatus()`).
 
 Und `cloud_watcher/`: der **Außen-Wächter** – ein Bash-Skript, das ein
 ANDERER Rechner als der Server alle 5 min ausführt. Seit dem Umzug ist das
@@ -432,27 +383,23 @@ auf dem NAS deshalb in `/volume1/@fw_alarm_watch`, NIE in den Freigaben
 `web`/`web_packages` – dort darf der Web-Benutzer `http` schreiben.
 Es ruft alle 5 min `api/alive.php` über die ÖFFENTLICHE Adresse des Dashboards
 auf und meldet per Bark an den Status-Key, wenn es von außen nicht erreichbar
-ist (3 Fehlschläge in Folge) oder der Wächter `check_offline.php` dort
-> 45 min nicht lief. Gegenrichtung: `alive.php` merkt sich jeden Aufruf
-(`watcher_seen.json`), der Cron-Wächter meldet eine verstummte VM (Art
-`outside_watcher`, nur vorhanden, wenn `watcher_token_sha256` gesetzt ist –
-`outside_watcher_configured()`; schweigt, solange der Schreib-Selbsttest mit
-`blocks_pushes` scheitert – dann kann `alive.php` nichts speichern, und die
-Schuld läge beim NAS). Die drei Ausfall-Abläufe im Cron-Wächter (NAS-Dashboard,
-Box, Außen-Wächter) folgen denselben Regeln, sind aber bewusst getrennt
-geblieben (eigene Zustandsschlüssel; „Box OFFLINE“ ist die wichtigste
-Meldung, der NAS-Abschnitt läuft trotzdem davor, weil der Box-Text vom
-Selbsttest abhängt) – Regeländerungen in allen drei Abschnitten nachziehen.
-Nach einer Datenordner-Störung zählt die Stille der VM erst ab dem Ende der
-Störung (`watcher_unknown_at`). Lässt sich `watchdog_state.json` nicht
-schreiben, hält der Wächter seinen Zustand in einer Ersatz-Ablage im
-Temp-Ordner (`watchdog_fallback_state_path()`), sonst kämen „DEFEKT“ nie und
-„OFFLINE“ alle 15 min. Regeln: eigenes Token (`watcher_token_sha256`,
+ist (3 Fehlschläge in Folge) oder der Prüf-Lauf dort > 45 min nicht lief.
+Gegenrichtung: `api/alive.php` (`internal/alive`) merkt sich jeden Aufruf
+(flüchtig in `runtime.json`), der Prüf-Lauf des Servers meldet eine
+verstummte VM (Art `outside_watcher`, nur vorhanden, wenn
+`watcher_token_sha256` gesetzt ist; schweigt, solange der Speicher-Selbsttest
+scheitert – dann kann der Server nichts sichern, und die Schuld läge bei
+ihm). Die drei Ausfall-Abläufe im Prüf-Lauf (Server selbst, Box,
+Außen-Wächter: `internal/watch/selfcheck.go`, `offline.go`, `outside.go`)
+folgen denselben Regeln, sind aber bewusst getrennt geblieben (eigene
+Zustandsschlüssel; „Box OFFLINE“ ist die wichtigste Meldung, der
+Selbsttest läuft trotzdem davor, weil der Box-Text von ihm abhängt) –
+Regeländerungen in allen drei Abschnitten nachziehen. Nach einer Auszeit
+des Servers zählt die Stille der VM erst ab dem Wiederanlauf. Regeln: eigenes Token (`watcher_token_sha256`,
 nur POST), NIE das Maschinen-Token der Box (die VM darf weder Status fälschen
-noch Befehle abholen); `alive.php` bleibt schlicht und lauffähig mit älteren
-Ständen von `common.php` (nur `load_config`/`data_path`/`read_json_file`/
-`write_json_file`/`text_response`), schreibt best effort und meldet `ok=1`
-auch bei klemmendem Datenordner (dafür gibt es `nas_web`); antwortet 404,
+noch Befehle abholen); `alive.php` bleibt schlicht (Antwort aus dem
+Speicher, wartet nie auf Platte oder Bark), sichert nebenher und meldet
+`ok=1` auch bei klemmendem Datenordner (dafür gibt es `nas_web`); antwortet 404,
 wenn `watcher_token_sha256` gleich `machine_token_sha256` ist. Die VM schickt
 `bark_failed_at` mit (ihre eigenen Bark-Meldungen scheitern → Dashboard
 warnt), `alive.php` liefert zusätzlich `cron_configured` (bark_key_status
@@ -464,14 +411,15 @@ Bark-Texte des Außen-Wächters ASCII; Meldungen gelten nur bei angenommener
 Zustellung als erledigt. Die Oracle-VM (heute der Server des Dashboards)
 bleibt bewusst im Always-Free-Kontingent (kein Pay-as-you-go). Oracle stoppt
 VMs, deren CPU-, Netz- UND Speicherauslastung 7 Tage unter 20 % bleibt –
-deshalb hat sie nur 1 GB Speicher (mit PHP ca. 40 % belegt, mit der Go-Fassung ca. 37 %; mit 2 GB waren es 21 %);
+deshalb hat sie nur 1 GB Speicher (mit `fw-alarm` ca. 37 % belegt, mit PHP waren es ca. 40 %, mit 2 GB 21 %;
+fällt sie darunter, hält der Ballast-Dienst sie darüber, `server/README.md`);
 einen Ausfall meldet der Außen-Wächter. Skript, Units und Vorlage unter
 `cloud_watcher/` sowie alles unter `server/` und `nas_bridge/` sind LF
 (`.gitattributes`). Tests des Skripts:
 `node --test "tests/watcher/*.test.mjs"` (curl/flock/id/stat als Attrappen).
 
 **Die Brücke (`nas_bridge/`)** auf dem NAS reicht genau
-`api/{status,poll,ack,keys,mute}.php` per PHP-cURL an die VM weiter (festes
+`api/{status,poll,ack,keys,mute}.php` per PHP-cURL (PHP des NAS) an die VM weiter (festes
 Ziel in `bridge_config.php`, kein offener Proxy, keine Daten, keine
 Geheimnisse). Regeln, die bleiben müssen: nur die in `lib/bridge.php`
 aufgezählten Kopfzeilen gehen in beide Richtungen (nie Cookies; fehlende
@@ -479,12 +427,13 @@ aufgezählten Kopfzeilen gehen in beide Richtungen (nie Cookies; fehlende
 Kurzbefehl und Link-Vorschau daran); Zeitlimits 3 s/3,5 s (unter den 4 s der
 Box); die Brücke antwortet **nie selbst mit 403** und reicht ein 403 nur
 weiter, wenn es von der App stammt (Rumpf `FORBIDDEN`) – jedes andere 403
-(Cloudflare, Nginx) wird 502, denn die Box wertet 403 als „Token abgelehnt“
+(Cloudflare oder ein anderer Server dazwischen) wird 502, denn die Box wertet 403 als „Token abgelehnt“
 und warnt per Bark; Wartung („Halt“) allein über das Vorhandensein von
 `bridge_hold.php` (dann 503, im Halt abgewiesene Mute-Aufrufe landen ohne
 Token im `held_log` und werden nachgeholt); `index.php`/`classic.php` leiten
-mit 302 (nicht 301) um. Die Brücke setzt `X-FW-Bridge: 1`: Nginx protokolliert
-das (`bridge=1`), und `api/status.php` merkt es sich als `via_bridge` – daran
+mit 302 (nicht 301) um. Die Brücke setzt `X-FW-Bridge: 1`: Das
+Zugriffsprotokoll von `fw-alarm` vermerkt das (`bridge=1`), und
+`api/status.php` merkt es sich als `via_bridge` – daran
 hängt der Text von „Box OFFLINE“ (siehe „Meldungen an den Admin“). Tests:
 `node --test "tests/bridge/*.test.mjs"`. Nach dem Flashen der Box entfallen
 die vier Box-Pfade, `api/mute.php` bleibt für alte Links.
@@ -577,50 +526,51 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   eigenen Backoff (`lastStatusError`), Poll/ACK/Key-Sync teilen sich
   `lastRemoteError`; eine ACK wird nach `REMOTE_ACK_MAX_TRIES` Fehlversuchen
   verworfen (`lastRemoteCommandId` bleibt – kein Replay).
-- **Manueller REAL ALARM läuft DIREKT vom NAS zu Bark** (`bark_send_alarm_all()`
-  in `nas_dashboard/lib/common.php`, PHP-cURL, `level=critical`, an alle Keys
-  PARALLEL über `bark_post_many()` (curl_multi), pro Key isoliert mit Retry,
-  HTTP 4xx ohne Retry, `ignore_user_abort`; Titel/Text gehen unverändert raus
-  wie in config.php eingetragen — `bark_ascii()` sichert nur die
-  Statusmeldungen mit Nutzereingaben ab). Der Alarmpfad braucht KEIN
-  Schreibrecht: überfällige Stummschaltungen rechnet er beim Lesen als laut
-  (`mute_is_stale()`), weggeschrieben wird erst NACH dem Versand und nur
-  best effort (`with_lock_soft()`). Vorher/nachher landen `nas_alarm_started`/
+- **Manueller REAL ALARM läuft DIREKT vom Server zu Bark** (`runBroadcast` in
+  `internal/dashapi/broadcast.go` über `bark.Client.PostMany`,
+  `level=critical`, an alle Keys PARALLEL, pro Key isoliert mit Retry,
+  HTTP 4xx ohne Retry; ein laufender Versand läuft zu Ende, auch wenn der Browser
+  abbricht, und beim Beenden des Servers erst nach höchstens 40 s; Titel/Text
+  gehen unverändert raus wie in `config.toml` eingetragen — `bark.ASCII`
+  sichert nur die Statusmeldungen mit Nutzereingaben ab). Der Alarmpfad
+  braucht KEIN Sichern vorab: überfällige Stummschaltungen rechnet er beim
+  Lesen als laut (`model.MuteIsStale`), zurückgeschaltet wird erst NACH dem
+  Versand (`mutes.Expire`). Vorher/nachher landen `nas_alarm_started`/
   `nas_alarm` im Verlauf (beide mit `demo`=bool; Alt-Einträge ohne das Feld
-  erkennt man am Text „DEMO-MODUS“). `run_nas_broadcast()` in
-  `dashboard_api.php` nimmt EINE Momentaufnahme von Liste und Demo-Zustand,
-  prüft damit `expect_demo` und sendet mit genau ihr (`$snapshot` bis
-  `alarm_recipients()`); die Antwort trägt `started_at`. cURL-Fehlerursachen
-  (DNS/TLS/Timeout) stehen als `err` im Ergebnis und im PHP-Fehlerlog. Bewusste Entscheidung: Die manuelle
-  Alarmierung braucht man gerade dann, wenn die ESP32-Kette klemmt — sie darf
-  deshalb nicht am Poll des ESP32 hängen. `ALARM`-Commands legt das
-  Dashboard nur noch als **Demo-Werkzeug** an (Button „Demo-Alarm über
-  die Box"): serverseitig gesichert (`demo_alarm_block_reason()`) — nur bei
-  aktivem Demo-Modus UND nur, wenn der letzte Status-Push des ESP32 die
-  aktuelle `keys_version` bestätigt, genau EINEN Empfänger (`keys_count=1`)
-  meldet und jünger als `offline_after_seconds` ist (sonst könnte der
-  Testalarm noch an die volle Liste gehen). Geprüft beim Anlegen (auch erneut
-  unter dem `command`-Lock) UND beim Ausliefern in `poll.php`: Hat sich der
-  Demo-Stand seit dem Anlegen geändert (`demo_changed_at` im Befehl), wird der
-  Befehl als `cancelled` verworfen. REAL ALARM, ENTWARNUNG und DEMO-ALARM
-  senden `expect_demo` mit (`'0'` = LIVE, sonst `key_id`) – Pflichtfeld;
-  fehlt es oder weicht der Modus ab, antwortet das NAS mit 409
-  `mode_changed` und sendet NICHTS.
+  erkennt man am Text „DEMO-MODUS“). `runBroadcast` nimmt EINE
+  Momentaufnahme von Liste und Demo-Zustand, prüft damit `expect_demo` und
+  sendet mit genau ihr; die Antwort trägt `started_at`. Fehlerursachen
+  (DNS/TLS/Timeout) stehen als `err` im Ergebnis und im Journal. Bewusste
+  Entscheidung: Die manuelle Alarmierung braucht man gerade dann, wenn die
+  ESP32-Kette klemmt — sie darf deshalb nicht am Poll des ESP32 hängen.
+  `ALARM`-Commands legt das Dashboard nur noch als **Demo-Werkzeug** an
+  (Button „Demo-Alarm über die Box"): serverseitig gesichert
+  (`model.DemoBlockReason`) — nur bei aktivem Demo-Modus UND nur, wenn der
+  letzte Status-Push des ESP32 die aktuelle `keys_version` bestätigt, genau
+  EINEN Empfänger (`keys_count=1`) meldet und jünger als
+  `offline_after_seconds` ist (sonst könnte der Testalarm noch an die volle
+  Liste gehen). Geprüft beim Anlegen (in derselben Änderung des Zustands)
+  UND beim Ausliefern in `poll.php` (`model.DemoAlarmStillSafe`): Hat sich
+  der Demo-Stand seit dem Anlegen geändert (`demo_changed_at` im Befehl),
+  wird der Befehl als `cancelled` verworfen. REAL ALARM, ENTWARNUNG und
+  DEMO-ALARM senden `expect_demo` mit (`'0'` = LIVE, sonst `key_id`) –
+  Pflichtfeld; fehlt es oder weicht der Modus ab, antwortet der Server mit
+  409 `mode_changed` und sendet NICHTS.
   **Nachsendung nach einem Teilausfall**: REAL ALARM und ENTWARNUNG nehmen
-  optional `only_ids="3,5"` an (`requested_only_ids()` → `bark_broadcast()`);
-  die Auswahl kann die effektive Empfängerliste nur VERKLEINERN (Demo-Modus
-  bleibt beim Test-Empfänger, gelöschte ids fallen heraus). Ein vorhandenes,
-  aber unbrauchbares Feld wird mit 400 abgelehnt, eine leere Schnittmenge
-  sendet nichts — NIE ersatzweise an alle. Dafür tragen die Sende-Ergebnisse
-  und `effective_alarm_entries()` die `id` (`api/keys.php` gibt sie nicht aus);
-  im Verlauf steht `resend` = Anzahl. Eine Nachsendung trägt wie in der
-  Firmware die Zeit des URSPRÜNGLICHEN Versands (das Dashboard schickt
-  `orig_at` = `started_at` der ersten Antwort, angenommen bis 24 h; sonst
-  jüngster `*_started` ohne `resend` im Verlauf, aber nur bis 6 h alt,
-  sonst jetzt) plus „(verspaetet zugestellt)“
-  (`resend_stamped_body()`); das Dashboard behält die Liste der nicht
-  Erreichten (`unreached` im Store, gemerkt in `localStorage`) sichtbar, bis
-  ein neueres Ergebnis sie ersetzt oder der Admin „Ausblenden“ klickt. Der `ALARM`-Zweig in der Firmware
+  optional `only_ids="3,5"` an (`requestedOnlyIDs` → `narrow`); die Auswahl
+  kann die effektive Empfängerliste nur VERKLEINERN (Demo-Modus bleibt beim
+  Test-Empfänger, gelöschte ids fallen heraus). Ein vorhandenes, aber
+  unbrauchbares Feld wird mit 400 abgelehnt, eine leere Schnittmenge sendet
+  nichts — NIE ersatzweise an alle. Dafür tragen die Sende-Ergebnisse und
+  `model.Effective` die `id` (`api/keys.php` gibt sie nicht aus); im Verlauf
+  steht `resend` = Anzahl. Eine Nachsendung trägt wie in der Firmware die
+  Zeit des URSPRÜNGLICHEN Versands (das Dashboard schickt `orig_at` =
+  `started_at` der ersten Antwort, angenommen bis 24 h; sonst jüngster
+  `*_started` ohne `resend` im Verlauf, aber nur bis 6 h alt, sonst jetzt)
+  plus „(verspaetet zugestellt)“ (`stampedBody`); das Dashboard behält die
+  Liste der nicht Erreichten (`unreached` im Store, gemerkt in
+  `localStorage`) sichtbar, bis ein neueres Ergebnis sie ersetzt oder der
+  Admin „Ausblenden“ klickt. Der `ALARM`-Zweig in der Firmware
   läuft durch dieselbe Zustellung wie ein Relaisalarm
   (`startAlarm(true, …)`/`processPendingAlarm()`, Merker `pendingIsRemote`),
   setzt aber KEINEN Cooldown und keine Wiederbewaffnung (sonst würde ein echter
@@ -630,33 +580,33 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   (`relay`|`remote`) und den Zähler `alarm_seq`.
   **TEST** läuft dagegen absichtlich über den ESP32 (Poll → `sendStatus()` an
   `BARK_KEY_STATUS`) — er testet die halbe Kette mit — und darf die
-  Alarm-Zustandsmaschine nicht verändern. **ENTWARNUNG** (`false_alarm` /
-  `bark_send_false_alarm_all()` → `bark_false_alarm_fields()`): ebenfalls
-  **Critical Alert** (ASCII-Texte) an die effektive Empfängerliste, direkt vom
-  NAS — muss durchdringen, sonst fährt jemand umsonst los. Unterschied zum
-  Alarm: kurzer Standardton (`bark_false_alarm_sound`, Default `glass`) statt
-  `alarm_fw` und **kein** `call=1`. Stummschaltungen (Arbeitsmodus) gelten
-  wie beim Alarm (überfällige rechnet die Leseseite schon vorher als laut,
-  `expire_stale_mutes()` schreibt sie nach dem Versand weg). Im Demo-Modus geht
-  auch sie nur an den Test-Empfänger.
+  Alarm-Zustandsmaschine nicht verändern. **ENTWARNUNG** (`false_alarm`,
+  Felder aus `bark.FalseAlarmFields`): ebenfalls **Critical Alert**
+  (ASCII-Texte) an die effektive Empfängerliste, direkt vom Server — muss
+  durchdringen, sonst fährt jemand umsonst los. Unterschied zum Alarm
+  (`bark.AlarmFields`): kurzer Standardton (`bark_false_alarm_sound`, Default
+  `glass`) statt `alarm_fw` und **kein** `call=1`. Stummschaltungen
+  (Arbeitsmodus) gelten wie beim Alarm (überfällige rechnet die Leseseite
+  schon vorher als laut, `mutes.Expire` schaltet sie nach dem Versand
+  zurück). Im Demo-Modus geht auch sie nur an den Test-Empfänger.
 - **Empfängerliste wird im Dashboard gepflegt** (eine Quelle für beide
-  Alarmwege): versioniert in `alarm_keys.json(.php)` im `data_dir`, verwaltet
-  über `dashboard_api.php` (`keys_list`/`keys_add`/`keys_delete`, dazu
-  `keys_test` = Test-Push an EINEN Empfänger über `bark_send_test()`: normale
+  Alarmwege): versioniert in `state.json` (`recipients`, `keys_version`,
+  `next_id`), verwaltet über `dashboard_api.php` (`internal/dashapi/keys.go`:
+  `keys_list`/`keys_add`/`keys_delete`, dazu `keys_test` = Test-Push an EINEN
+  Empfänger, `internal/dashapi/keystest.go` mit `bark.TestFields`: normale
   Mitteilung `level=active` mit dem Alarmton, bewusst KEIN Critical Alert und
-  ohne Lock/Versions-Bump — prüft Key und Ton ohne Demo-Modus; das Dashboard
+  ohne Versions-Bump — prüft Key und Ton ohne Demo-Modus; das Dashboard
   fragt vorher nach, weil dabei der Alarmton spielt; letzter
-  Empfänger nicht löschbar, max. 10 = `MAX_ALARM_KEYS`, Key-Format validiert).
-  Alle Schreiber laufen über `mutate_alarm_keys()` (Lock, Lesen, Ändern,
-  `backup_then_write()`); Versionen nur über `bump_keys_version()` — monoton
-  über eine Hochwassermarke (`alarm_keys_version.json`), damit ein `.bak`-Restore
-  die Version nie auf eine Nummer zurücksetzt, die der ESP32 mit anderem Inhalt
-  kennt. `read_json_file()` unterscheidet `missing`/`corrupt`;
-  `read_alarm_keys_state()` fällt bei kaputter Datei auf die `.bak` zurück und
-  liefert `null`, wenn beide unlesbar sind — Schreiber brechen dann ab, statt
-  mit leerer Liste neu anzufangen. `backup_then_write()` sichert nur einen
-  lesbaren Stand. `effective_alarm_entries()` bereinigt (gültige Keys, keine
-  Duplikate, max. 10) — genau das, was die Firmware akzeptiert. `poll.php` liefert
+  Empfänger nicht löschbar, max. 10 = `model.MaxRecipients`, Key-Format
+  validiert). Jede Änderung läuft als EINE Änderung über `Store.Update`
+  (`internal/dashapi/change.go`); Versionen nur über `model.Bump` — monoton
+  (Hochwassermarke `keys_version` in `state.json`, dazu die zuletzt von der
+  Box gemeldete `keys_version` im Maximum: nach Verlust des Datenordners
+  liefe die Version sonst auf eine Nummer, die die Box mit anderem Inhalt
+  kennt; ein zurückgespielter Stand braucht `fw-alarm state-bump`). Neue ids
+  vergibt `model.AllocateID` ebenso über eine Hochwassermarke (`next_id`).
+  `model.Effective` bereinigt (gültige Keys, keine Duplikate, max. 10) —
+  genau das, was die Firmware akzeptiert. `poll.php` liefert
   `keys_version=N` mit; weicht sie ab, holt der ESP32 die Liste über
   `api/keys.php` (Plain Text: `version=`, `count=`, `key0=`…, Nonce gespiegelt)
   und persistiert sie per `Preferences` im NVS (`syncAlarmKeys()`), damit sie
@@ -675,36 +625,29 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   (Anzahl oder Keys, inkl. Demo-Wechsel) — reine Stumm-Wechsel (Arbeitsmodus)
   laufen bewusst still, sonst käme bei jedem Kurzbefehl-Aufruf der Kollegen
   ein Push. `BARK_KEYS_ALARM` (config.h) und `bark_keys_alarm`
-  (config.php) sind nur noch Start-/Fallback-Listen: die Firmware nutzt ihre
-  nur bis zum ersten Sync (Version 0), das NAS seine, solange die EFFEKTIVE
-  Liste leer ist (auch bei Version > 0, z.B. alle Keys ungültig oder Liste
-  samt `.bak` unlesbar; entdoppelt).
-  Robustheit der Liste: `read_alarm_keys_state()` wertet auch eine falsche
-  Struktur (`"keys": false`) als kaputt und greift auch bei FEHLENDER Datei auf
-  eine vorhandene `.bak` zurück. `bump_keys_version()` nimmt zusätzlich die
-  zuletzt von der Box gemeldete `keys_version` ins Maximum (nach Verlust des
-  `data_dir` liefe die Version sonst auf eine Nummer, die die Box mit anderem
-  Inhalt kennt); neue ids vergibt `allocate_key_id()` ebenfalls über eine
-  Hochwassermarke (`next_id` in `alarm_keys_version.json`). `api/keys.php`
-  liest Liste und Demo-Zustand unter dem `keys`-Lock (ohne Schreibrecht
-  lockfrei) und dann in dieser Reihenfolge: erst Liste/Version, dann Demo –
-  passend zur Schreibreihenfolge von `demo_set`, NICHT tauschen.
+  (`config.toml`) sind nur noch Start-/Fallback-Listen: die Firmware nutzt
+  ihre nur bis zum ersten Sync (Version 0), der Server seine, solange die
+  EFFEKTIVE Liste leer ist (auch bei Version > 0, z.B. alle Keys ungültig;
+  entdoppelt) und im Notbetrieb ohne Not-Kopie (`dashapi.RecipientsNow`).
+  Liste und Demo-Zustand stehen im selben Schnappschuss – `api/keys.php`
+  sieht nie eine halbe Änderung.
   `keys_list` liefert `muted` effektiv (überfällig = laut) plus
   `mute_overdue`: Die Rückschaltung ist fällig, aber nicht gespeichert – die
   BOX alarmiert dann weiter stumm, denn sie holt die Liste nur bei neuer
-  Version (das Dashboard zeigt die Zeile orange als „Evtl. stumm“). Ist die Liste samt `.bak`
-  unlesbar, antwortet `keys_list` mit `code=keys_corrupt`.
-  Weitere Empfänger-Aktionen (alle Admin+CSRF, über `mutate_alarm_keys()`,
-  Verlauf per `log_key_event()` nach dem Lock): `keys_rename` (Name wie bei
-  `keys_add`; KEIN Versions-Bump, die Box kennt den Namen nicht; ist es der
-  aktive Demo-Empfänger, schreibt sie `label` in `demo_mode.json` mit
-  `backup_then_write()` – im selben `keys`-Lock, vor `alarm_keys.json`, wie
-  `demo_set`; Ereignis `key_renamed`), `keys_replace_key` (neuer Bark-Key für
-  denselben Empfänger, Name/Stumm-Zustand/`mute_token`/Telefon bleiben; bumpt
-  die Version; für den AKTIVEN Demo-Empfänger abgelehnt, weil `demo_mode.json`
-  den Key kopiert hält; Duplikat-Prüfung wie `keys_add`; `key_replaced` mit
+  Version (das Dashboard zeigt die Zeile orange als „Evtl. stumm“). Im
+  Notbetrieb (Zustand nicht lesbar) antwortet `keys_list` mit
+  `code=keys_corrupt`.
+  Weitere Empfänger-Aktionen (alle Admin+CSRF, Verlauf über `keyEvent` in
+  derselben Änderung): `keys_rename` (Name wie bei `keys_add`; KEIN
+  Versions-Bump, die Box kennt den Namen nicht; ist es der aktive
+  Demo-Empfänger, zieht der Name im Demo-Zustand mit; Ereignis
+  `key_renamed`), `keys_replace_key` (neuer Bark-Key für denselben
+  Empfänger, Name/Stumm-Zustand/`mute_token`/Telefon bleiben; bumpt die
+  Version; für den AKTIVEN Demo-Empfänger abgelehnt, weil der Demo-Modus den
+  Key hält; Duplikat-Prüfung wie `keys_add`; `key_replaced` mit
   beiden Keys nur maskiert) und `keys_set_phone` (Telefonnummer `''` = löschen,
-  sonst `/^[0-9+\-\/() ]{3,30}$/`; KEIN Bump; `key_phone_changed` ohne Nummer)
+  sonst `/^[0-9+\-\/() ]{3,30}$/`, `model.NormalizePhone`; KEIN Bump;
+  `key_phone_changed` ohne Nummer)
   sowie `keys_new_mute_token` (neuer Geheim-Token = neue Kurzbefehl-Links, die
   bisherigen gelten sofort nicht mehr – der Ausweg, wenn ein Link in falsche
   Hände geraten ist; Stumm-Zustand bleibt; KEIN Bump; der Token steht weder in
@@ -716,76 +659,74 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   sie nur der Admin-Rolle, NIE `api/keys.php`, Bark-Texte oder der Verlauf.
 - **Demo-Modus (Dashboard, nur Admin)**: leitet beide Alarmwege auf genau einen
   Test-Empfänger aus der gepflegten Liste um — ohne Firmware-Änderung, über
-  denselben Empfängerlisten-Mechanismus: `demo_mode.json` im `data_dir` hält den
-  Zustand, `effective_alarm_entries()` in `common.php` liefert im Demo-Modus nur
-  den Demo-Key (genutzt von `api/keys.php` UND `bark_send_alarm_all()`), jeder
+  denselben Empfängerlisten-Mechanismus: `demo` in `state.json` hält den
+  Zustand (`model.Demo`), `model.Effective` liefert im Demo-Modus nur den
+  Demo-Key (genutzt von `api/keys.php` UND dem Alarm des Servers), jeder
   Moduswechsel erhöht die `keys_version` → ESP32 holt die Liste beim nächsten
-  Poll. `demo_set` schreibt erst `demo_mode.json`, dann `alarm_keys.json`
-  (diese Reihenfolge ist gegenüber dem lockfreien Leser `api/keys.php`
-  selbstheilend — NICHT tauschen); scheitert der zweite Schritt, wird der
-  Demo-Zustand zurückgerollt. Ausschalten ist idempotent und erhöht immer die
-  Version (Reparaturweg); scheitert auch das Zurückrollen, antwortet
-  `demo_set` laut mit `code=inconsistent`. Ist `demo_mode.json` kaputt oder
-  verschwunden (obwohl eine `.bak` existiert), rechnet das NAS LIVE, die Box
-  bliebe aber still auf der Demo-Liste – `repair_broken_demo_mode()` (in
-  poll.php, keys.php und im Cron) schreibt dann LIVE fest und erhöht die
-  Version (Verlauf: `demo_repaired`); die `.bak` hilft dort nicht, sie hält
-  den VORIGEN Modus. Schutzregeln: Demo-Empfänger muss aus der Liste stammen (beim
-  Zurückschalten existiert so garantiert eine nicht-leere Liste, die der ESP32
-  akzeptiert), der aktive Demo-Empfänger ist nicht löschbar, das Dashboard zeigt
-  auf jeder Seite ein oranges Demo-Band mit Sync-Status (`demo_sync_ok` bzw.
-  Vergleich ESP32-`keys_version` vs. NAS-Version). Der Alarm selbst ist im Demo-Modus bewusst zeichengenau
-  identisch mit einem echten (gleicher Text/Ton/Level, kein Demo-Zusatz) —
-  nur die Empfängerliste ist kürzer.
+  Poll. `demo_set` (`internal/dashapi/demo.go`) ändert Modus und Version in
+  EINER Änderung – Liste, Demo-Zustand und Version können nicht
+  auseinanderlaufen. Ausschalten ist idempotent und erhöht immer die Version
+  (Reparaturweg: die Box holt die Liste dann sicher neu). Schutzregeln:
+  Demo-Empfänger muss aus der Liste stammen (beim Zurückschalten existiert
+  so garantiert eine nicht-leere Liste, die der ESP32 akzeptiert), der
+  aktive Demo-Empfänger ist nicht löschbar, das Dashboard zeigt auf jeder
+  Seite ein oranges Demo-Band mit Sync-Status (`demo_sync_ok` bzw. Vergleich
+  ESP32-`keys_version` vs. Server-Version). Der Alarm selbst ist im
+  Demo-Modus bewusst zeichengenau identisch mit einem echten (gleicher
+  Text/Ton/Level, kein Demo-Zusatz) — nur die Empfängerliste ist kürzer.
+  (`demo_repaired` und `code=inconsistent` stammen aus der PHP-Fassung mit
+  getrennten Dateien; alte Verlaufseinträge bleiben lesbar.)
 - **Arbeitsmodus (Stummschaltung pro Empfänger)**: `muted`/`muted_at`/
-  `mute_volume` pro Eintrag in `alarm_keys.json`; stumme Keys bekommen
+  `mute_volume` pro Empfänger in `state.json`; stumme Keys bekommen
   weiterhin denselben Critical Alert, aber mit ihrer **Stumm-Lautstärke**
   (`mute_volume` 0–10, Default 0 = lautlos) und ohne `call=1` — durchbricht
-  trotzdem Stummschalter/Fokus (beide Alarmwege: `bark_alarm_fields()` mit
-  `$muted`/`$muteVolume` und die Firmware über `alarmKeyMuted[]`/
+  trotzdem Stummschalter/Fokus (beide Alarmwege: `bark.AlarmFields` mit
+  Stumm-Zustand und -Lautstärke und die Firmware über `alarmKeyMuted[]`/
   `alarmKeyMuteVolume[]`). Umschalten per öffentlichem GET/POST-Endpoint
-  `api/mute.php?t=<GEHEIM_TOKEN>&state=on|off` (Token `mute_token` pro
-  Eintrag, im Dashboard kopierbar und nur an die Admin-Rolle ausgeliefert;
-  Alt-Form `key=<BARK_KEY>` bleibt gültig; Bremse gegen Durchprobieren über
-  einen persistenten Zähler pro Absender (`throttle_*`, Bucket `mute`, KEIN
-  `usleep`) — gezählt und gebremst werden NUR Fehlversuche, ein gültiger
-  Token funktioniert immer (sonst könnte jemand hinter derselben Adresse die
-  Links aller Kollegen sperren); idempotent; ruft ein BROWSER den Link auf
-  (`Sec-Fetch-Dest: document` bzw. `Accept: text/html`), antwortet
-  `mute_answer()` mit einer kleinen lesbaren HTML-Seite (ohne Token/Key,
-  Stylesheet des Dashboards) — Kurzbefehle und Skripte bekommen UNVERÄNDERT
-  den Text `ok=1`/`muted=…`; HEAD-Anfragen und bekannte Link-Vorschau-Abrufer
-  (iMessage/WhatsApp/… User-Agents) schalten bewusst NICHTS um;
+  `api/mute.php?t=<GEHEIM_TOKEN>&state=on|off` (`internal/mutelink`; Token
+  `mute_token` pro Eintrag, im Dashboard kopierbar und nur an die
+  Admin-Rolle ausgeliefert; Alt-Form `key=<BARK_KEY>` bleibt gültig; Bremse
+  gegen Durchprobieren über einen Zähler pro Absender in `runtime.json`
+  (`web.ThrottleHit`, Bucket `mute`, ohne künstliches Warten) — gezählt und
+  gebremst werden NUR Fehlversuche, ein gültiger Token funktioniert immer
+  (sonst könnte jemand hinter derselben Adresse die Links aller Kollegen
+  sperren); idempotent; ruft ein BROWSER den Link auf
+  (`Sec-Fetch-Dest: document` bzw. `Accept: text/html`, `wantsHTML`),
+  antwortet `reply` mit einer kleinen lesbaren HTML-Seite
+  (`internal/mutelink/templates/mute.html`, ohne Token/Key, Stylesheet des
+  Dashboards) — Kurzbefehle und Skripte bekommen UNVERÄNDERT den Text
+  `ok=1`/`muted=…`; HEAD-Anfragen und bekannte Link-Vorschau-Abrufer
+  (iMessage/WhatsApp/… User-Agents, `isPreview`) schalten bewusst NICHTS um;
   bewusst KEIN `name=`-Parameter — Namen wären erratbar) oder per
   Dashboard-Aktion `keys_mute` (Admin+CSRF); Stumm-Lautstärke über
   `keys_set_mute_volume` (Admin+CSRF). Jeder Wechsel erhöht die
   `keys_version`; `api/keys.php` liefert `muted{i}=0|1`- und
   `mutevol{i}=0..10`-Zeilen mit (NIE die Tokens), die Firmware persistiert
-  sie im NVS (`m{i}`/`mv{i}`, fehlend = laut bzw. 0 — alte Firmware/altes
-  NAS bleiben so in sicheren Modi). `ensure_mute_tokens()` rüstet
-  Bestandseinträgen Tokens nach (Lazy, ohne Versions-Bump, nimmt selbst den
-  `keys`-Lock). Sicherheitsnetz `expire_stale_mutes()` (`mute_max_seconds`,
-  Default 12 h, 0 = aus; der wirksame Wert kommt aus `app_settings.json` – im
-  Dashboard einstellbar über `settings_list`/`settings_set` (nur Admin), Stufen
-  2/4/6/8/12/16/24 h plus der config.php-Wert, Lock `settings` – und fällt
-  sonst auf `config.php` zurück; EINE Stelle: `mute_max_seconds()`): läuft in poll.php (damit es den Relaisweg auch OHNE
-  Cron erreicht), mute.php, keys.php, keys_list, nach `bark_send_alarm_all()`
-  und im Cron-Wächter (dort auch ohne `bark_key_status`); die Leseseite
-  rechnet überfällige Stummschaltungen schon vorher als laut
-  (`mute_is_stale()` — EINE Definition für beide). Nimmt selbst den
-  `keys`-Lock (NIE aus einem gehaltenen `keys`-Lock aufrufen; `$soft=true` =
-  nicht fatal); die Info-Pushs laufen erst NACH der Antwort
-  (`defer_after_response()` + `fastcgi_finish_request()`), nie davor — der
-  ESP32 hat nur 4 s Timeout. Der Wächter erinnert zusätzlich am Status-Key (Standard max. 1×/Tag),
-  solange jemand stumm ist (`mute_reminded_at` in `watchdog_state.json`).
+  sie im NVS (`m{i}`/`mv{i}`, fehlend = laut bzw. 0 — alte Firmware/alter
+  Server bleiben so in sicheren Modi). Jeder Empfänger hat ab dem Anlegen
+  einen Token (`model.NewMuteToken`). Sicherheitsnetz: Zurückschalten
+  überfälliger Stummschaltungen (`model.ExpireStaleMutes`, aufgerufen über
+  `mutes.Expire`; Höchstdauer `model.MuteMax` = EINE Stelle: der im
+  Dashboard über `settings_list`/`settings_set` (nur Admin) eingestellte
+  Wert in `state.json`, Stufen 2/4/6/8/12/16/24 h plus der Wert aus
+  `config.toml`, sonst `mute_max_seconds` aus `config.toml`, Default 12 h,
+  0 = aus): läuft in `api/poll.php` (damit es den Relaisweg auch OHNE
+  Prüf-Lauf erreicht), im Kurzbefehl-Link, in `api/keys.php`, in
+  `keys_list` und vor jeder Empfänger-Änderung, nach jedem Alarm-Versand und
+  im Prüf-Lauf (dort auch ohne `bark_key_status`); die Leseseite rechnet
+  überfällige Stummschaltungen schon vorher als laut (`model.MuteIsStale` —
+  EINE Definition für beide). Die Info-Pushs dazu laufen erst NACH dem
+  Sichern und nie vor der Antwort an die Box (über `Store.UpdateThen` und
+  `Core.Bg`) — der ESP32 hat nur 4 s Timeout. Der Prüf-Lauf erinnert
+  zusätzlich am Status-Key (Standard max. 1×/Tag), solange jemand stumm ist
+  (`internal/watch/reminders.go`).
   Beim **manuellen** Umschalten geht bewusst KEINE Bestätigung mehr an den
   betroffenen Key (Nutzerentscheidung, störte nur); nur die **automatische**
-  Rückschaltung durch `expire_stale_mutes()` meldet sich weiterhin
-  (ASCII-Texte!).
+  Rückschaltung meldet sich weiterhin (ASCII-Texte!).
 - **Dauerhaft stumm (`mute_permanent`)**: Pro Eintrag abschaltbares
   Sicherheitsnetz für längere Abwesenheiten. Ist das Flag gesetzt, überspringt
-  `expire_stale_mutes()` den Eintrag (`mute_is_permanent()`) — die
-  Stummschaltung läuft dann NIE von selbst aus. Bewusst **reine NAS-Logik**:
+  die automatische Rückschaltung den Eintrag — die Stummschaltung läuft dann
+  NIE von selbst aus. Bewusst **reine Server-Logik**:
   Die Firmware kennt weiterhin nur `muted`/`mutevol`, `api/keys.php` liefert
   das Flag NICHT aus, und es gibt **keine** Firmware-Änderung dafür. Deshalb
   bumpt `keys_set_mute_permanent` (Admin+CSRF) die `keys_version` nur, wenn
@@ -793,101 +734,102 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   Einschalten setzt immer zugleich `muted=true` (kein Zustand „permanent, aber
   laut"). Beenden geht über `keys_set_mute_permanent`, `keys_mute` (Laut) und
   `api/mute.php?state=off` — alle drei löschen das Flag, weil „laut" immer die
-  sichere Richtung ist. Diese Regel steht EINMAL in `apply_mute_change()`
-  (common.php), über die alle Stumm/Laut-Schalter laufen (Dashboard,
-  Kurzbefehl-Link, automatische Rückschaltung); sie meldet zurück, ob eine
-  Dauer-Stummschaltung endete (→ zusätzlicher `key_mute_permanent`-Eintrag). Der öffentliche Kurzbefehl-Link kann es bewusst **nur
+  sichere Richtung ist. Diese Regel steht EINMAL in `model.ApplyMute`, über
+  die alle Stumm/Laut-Schalter laufen (Dashboard, Kurzbefehl-Link,
+  automatische Rückschaltung); sie meldet zurück, ob eine
+  Dauer-Stummschaltung endete (→ zusätzlicher `key_mute_permanent`-Eintrag).
+  Der öffentliche Kurzbefehl-Link kann es bewusst **nur
   beenden, nie setzen**. `keys_list` liefert `mute_permanent` mit und lässt
   `mute_until` dann weg (es gibt keine Endzeit); das Dashboard zeigt eine
-  eigene rote Pille „Dauerhaft“. Der Cron-Wächter zählt dauerhaft Stumme getrennt und
-  erinnert für sie nur 1×/Woche (`permanent_mute_reminded_at`) statt 1×/Tag —
+  eigene rote Pille „Dauerhaft“. Der Prüf-Lauf zählt dauerhaft Stumme
+  getrennt und erinnert für sie nur 1×/Woche statt 1×/Tag —
   eine bewusste Dauereinstellung darf nicht täglich pingen. (Beides sind
   Standardwerte — die Abstände stellt der Admin im Dashboard ein, siehe
   nächster Punkt.)
-- **Meldungen an den Admin (einstellbar)**: Was das NAS an `bark_key_status`
+- **Meldungen an den Admin (einstellbar)**: Was der Server an `bark_key_status`
   schickt und wie, stellt der Admin im Dashboard ein (Einstellungen →
-  „Meldungen an mich“; `notify_list`/`notify_set`/`notify_test` in `dashboard_api.php`, alle
-  nur Admin; gespeichert in `notify_settings.json` unter dem `notify`-Lock).
-  EINE Quelle für Arten und Möglichkeiten: `admin_notify_types()` und
-  `admin_notify_global_specs()` in `common.php`. Jeder Wert ist eine Auswahl
-  aus festen `choices`; `load_notify_settings()` liefert immer einen
+  „Meldungen an mich“; `notify_list`/`notify_set`/`notify_test` in
+  `internal/dashapi/notify.go`, alle nur Admin; gespeichert in `state.json`).
+  EINE Quelle für Arten und Möglichkeiten: `notify.Types` und
+  `notify.GlobalSpecs` in `internal/notify/types.go`. Jeder Wert ist eine
+  Auswahl aus festen `choices`; `notify.Settings` liefert immer einen
   vollständigen, geprüften Stand (Unbekanntes fällt auf den Standard),
   `notify_set` lehnt unbekannte Werte ab und speichert NUR ausdrücklich
-  Gesetztes — alles andere folgt weiter den Standards bzw. `config.php`
+  Gesetztes — alles andere folgt weiter den Standards bzw. `config.toml`
   (`watchdog_offline_after_seconds`, `demo_reminder_after_seconds`). Pro Art:
   ein/aus, Dringlichkeit (Bark-Level passive/active/timeSensitive/critical),
   Verhalten in der Ruhezeit und Artspezifisches (Offline-Schwelle,
   Wiederholungen, „wieder da“-Meldung …); global: Ruhezeit (kappt die
   Dringlichkeit auf leise, außer bei Arten mit `ignore_quiet`), Ton,
   Lautstärke kritischer Meldungen und ein Stellvertreter (`extra_id` aus der
-  Empfängerliste, best effort). ALLE Admin-Meldungen des NAS laufen über
-  `admin_notify_send()` (Rückgabe `sent`/`failed`/`off`, Texte per
-  `bark_ascii()`); `bark_send_status()` bleibt nur für die Info an einen
-  BETROFFENEN Empfänger (automatische Laut-Rückschaltung). Standard = Verhalten
-  von vorher: die alten Arten sind an und leise; NEUE Arten (`login_success`,
-  `mute_changed`, `mute_expired`, `box_restart`, `box_health`,
-  `weekly_report`) sind AUS. Im Wächter gilt eine abgeschaltete alte Art als
-  erledigt (`$notify()` liefert true: Einmal-Logik und Verlaufseintrag laufen
-  weiter, Ausgabe `OHNE_PUSH …`); die neuen Arten wertet er abgeschaltet gar
-  nicht erst aus. `box_offline` und `nas_web` sind sicherheitsrelevant
-  (`important`): Das Dashboard fragt vor dem Abschalten nach und zeigt den
-  Zustand als Hinweis (`watchdog.offline_alert`/`web_alert` im Status).
+  Empfängerliste, best effort). ALLE Admin-Meldungen des Servers laufen über
+  `notify.Send` (Rückgabe `sent`/`failed`/`off`, Texte per `bark.ASCII`);
+  `notify.SendTo` bleibt nur für die Info an einen BETROFFENEN Empfänger
+  (automatische Laut-Rückschaltung). Standard: die alten Arten sind an und
+  leise; NEUE Arten (`login_success`, `mute_changed`, `mute_expired`,
+  `box_restart`, `box_health`, `weekly_report`) sind AUS. Im Prüf-Lauf gilt
+  eine abgeschaltete alte Art als erledigt (Einmal-Logik und
+  Verlaufseintrag laufen weiter, Zeile `OHNE_PUSH …`); die neuen Arten
+  wertet er abgeschaltet gar nicht erst aus. `box_offline` und `nas_web`
+  sind sicherheitsrelevant (`important`): Das Dashboard fragt vor dem
+  Abschalten nach und zeigt den Zustand als Hinweis
+  (`watchdog.offline_alert`/`web_alert` im Status).
   Meldungen aus Web-Anfragen (Login, Kurzbefehl-Link, Status-Push der Box)
-  gehen per `defer_after_response()` erst NACH der Antwort raus — beim Login
-  vorher `session_write_close()`, sonst wartet die Weiterleitung auf Bark.
-  `box_restart` erkennt `api/status.php` an der gesunkenen `uptime_s` derselben
-  `device_id` ODER an einem nach hinten gesprungenen Startzeitpunkt
-  (`seen_at − uptime_s`, fängt Absturz-Schleifen mit einem Push pro Start) –
-  Letzteres nur, wenn `uptime_s` nicht länger ist als der Abstand zum vorigen
-  Push (sonst täuscht eine NTP-Korrektur der NAS-Uhr bei einer seit Wochen
-  laufenden Box einen Neustart vor).
-  Regeln, die beim Umbau bleiben müssen: (1) `admin_notify_send()` liefert
+  gehen erst NACH der Antwort raus (`Core.Bg`) — keine Antwort wartet auf
+  Bark. `box_restart` erkennt `api/status.php` an der gesunkenen `uptime_s`
+  derselben `device_id` ODER an einem nach hinten gesprungenen
+  Startzeitpunkt (`seen_at − uptime_s`, fängt Absturz-Schleifen mit einem
+  Push pro Start) – Letzteres nur, wenn `uptime_s` nicht länger ist als der
+  Abstand zum vorigen Push (sonst täuscht eine NTP-Korrektur der
+  Server-Uhr bei einer seit Wochen laufenden Box einen Neustart vor;
+  `model.EvaluatePush`).
+  Regeln, die bleiben müssen: (1) `notify.Send` liefert
   `off` NUR bei abgeschalteter Art oder leerem Status-Key — ein eingetragener,
-  aber ungültiger Key ist `failed` (sonst hakt der Wächter einen Ausfall still
-  als gemeldet ab), eine unbekannte Art ebenfalls. Hat nur der Stellvertreter
-  angenommen, ist das `sent` (kein Wiederholen alle 15 min an ihn) mit
-  `$used['primary_failed']` – der Wächter führt den Status-Key dann trotzdem
-  als gestört (`last_send_failed_at`). (2) Die Standards aus `config.php` gelten SEKUNDENGENAU
-  (Auswahl-Schlüssel sind Sekunden: `offline_after_s`, `after_s`), nichts wird
-  gerundet. (3) „Wieder online“ gibt es erst nach einem NEUEN Status-Push
-  (`offline_seen_at`), nicht schon, weil die Schwelle hochgesetzt wurde.
-  (4) War eine fällige Meldung abgeschaltet (`offline_push_pending`/
-  `web_push_pending`), wird sie nach dem Wiedereinschalten sofort nachgeholt;
-  ohne zugestellte Ausfall-Meldung gibt es kein „wieder da“. (5) Die
-  Erinnerung „weiterhin OFFLINE“ nutzt denselben Text wie die erste Meldung
-  (inkl. Server-Diagnose bei `blocks_pushes`). Der Text kommt aus
-  `box_offline_notice_text()` (common.php): Solange der letzte Status der
+  aber ungültiger Key ist `failed` (sonst hakt der Prüf-Lauf einen Ausfall
+  still als gemeldet ab), eine unbekannte Art ebenfalls. Hat nur der
+  Stellvertreter angenommen, ist das `sent` (kein Wiederholen alle 15 min an
+  ihn) mit `Used.PrimaryFailed` – der Prüf-Lauf führt den Status-Key dann
+  trotzdem als gestört. (2) Die Standards aus `config.toml` gelten
+  SEKUNDENGENAU (Auswahl-Schlüssel sind Sekunden: `offline_after_s`,
+  `after_s`), nichts wird gerundet. (3) „Wieder online“ gibt es erst nach
+  einem NEUEN Status-Push, nicht schon, weil die Schwelle hochgesetzt wurde.
+  (4) War eine fällige Meldung abgeschaltet, wird sie nach dem
+  Wiedereinschalten sofort nachgeholt; ohne zugestellte Ausfall-Meldung gibt
+  es kein „wieder da“. (5) Die Erinnerung „weiterhin OFFLINE“ nutzt
+  denselben Text wie die erste Meldung. Der Text kommt aus `boxOfflineText`
+  (`internal/watch/texts.go`) und gibt nie dem Server die Schuld (Status-Pushs
+  kommen auch bei kaputter Platte an): Solange der letzte Status der
   Box über die Brücke kam (`via_bridge`, also bis zum Flashen), nennt er das
   NAS zu Hause als möglichen Grund – und als wahrscheinlichen, wenn auch der
   Außen-Wächter (er läuft auf demselben NAS) seit > 9 min schweigt; dann
   entfällt der Satz „Relaisalarm wuerde NICHT ausgeloest“, denn die Box
-  alarmiert weiter direkt über Bark. Der Text von „Dashboard DEFEKT“ kommt
-  aus `web_fail_notice_text()`: Hinweis je nach Ursache (Datenordner →
-  `chown`, Webserver → Dienste prüfen). (6) Die Lese-Rolle erfährt nichts
-  über diese Einstellungen: kein `notify_changed` in `log_view`, kein
-  `offline_alert`/`web_alert`/`outside_alert` im Status (dort liest
-  `important_notify_flags()` nur diese Schalter, nicht die ganze Tabelle).
-  (7) `heartbeat_ok=0` zählt
+  alarmiert weiter direkt über Bark. „Dashboard DEFEKT“ hat einen festen
+  Text (`defektBody`, Ursache aus dem Speicher-Selbsttest). (6) Die
+  Lese-Rolle erfährt nichts über diese Einstellungen: kein `notify_changed`
+  in `log_view`, kein `offline_alert`/`web_alert`/`outside_alert` im Status
+  (dort liest `notify.ImportantFlags` nur diese Schalter, nicht die ganze
+  Tabelle). (7) `heartbeat_ok=0` zählt
   nur als Fehler, wenn `last_heartbeat` nicht `nie` ist — Schwellen für
-  `box_health` stehen dreifach (`cron/check_offline.php`,
-  `internal/watch/health.go` der Go-Fassung und `assets/app/logic.js`),
-  alle Stellen anpassen.
+  `box_health` stehen doppelt (`internal/watch/health.go` und
+  `web/assets/app/logic.js`), beide Stellen anpassen.
   Der Kurzbefehl-Link leitet Browser nach dem Umschalten per 303 auf
   `mute.php?done=…` um (ohne Token, schaltet nichts), damit Neu-Laden nicht
   erneut schaltet. NICHT einstellbar ist, was die Firmware selbst sendet
   (Heartbeat, Start-Meldung, „Kontakt klemmt?“, Listen-Übernahme, TEST).
 - **Command-Protokoll** ist Plain Text (`ok=1`, `nonce=...`, `id=...`,
-  `type=...`). Der ESP32 schickt pro Poll eine Nonce, die das NAS spiegeln muss.
-  Das NAS vergibt monotone IDs, markiert einen gepollten Befehl sofort persistent
-  als `delivered` und sendet ihn nicht erneut; der ESP32 ACKt danach. Diese
-  at-most-once-Auslieferung verhindert Replay-Doppelalarme bei NAS-Reboot oder
-  verlorenen alten Antworten. ACK-Verlust führt zu Dashboard-Status `delivered`,
-  nicht zu heimlichem Neuauslösen. `poll.php` und `ack.php` sind bei einem
-  gesperrten Datenordner NICHT fatal (`with_lock_soft`): Poll antwortet ohne
-  Befehl (`type=NONE`, aber mit `keys_version`), ACK antwortet `OK` und
-  protokolliert nur – ein HTTP 500 schickte die Box in ihren Fehler-Backoff,
-  in dem sie auch keinen Status mehr pusht. Eine wiederholte, gleiche ACK
-  wird nur bestätigt (kein zweites `acked` im Verlauf). Ein nicht abgeholter `pending`-Befehl
+  `type=...`). Der ESP32 schickt pro Poll eine Nonce, die der Server spiegeln
+  muss. Der Server vergibt monotone IDs, markiert einen gepollten Befehl
+  sofort persistent als `delivered` und sendet ihn nicht erneut; der ESP32
+  ACKt danach. Diese at-most-once-Auslieferung verhindert
+  Replay-Doppelalarme bei einem Neustart des Servers oder verlorenen alten
+  Antworten. ACK-Verlust führt zu Dashboard-Status `delivered`, nicht zu
+  heimlichem Neuauslösen. `poll.php` und `ack.php` sind bei klemmender
+  Ablage NICHT fatal: Poll antwortet ohne Befehl (`type=NONE`, aber mit
+  `keys_version`), ACK antwortet `OK` und protokolliert nur – ein HTTP 500
+  schickte die Box in ihren Fehler-Backoff, in dem sie auch keinen Status
+  mehr pusht (Regeln in `internal/model/command.go`, siehe oben). Eine
+  wiederholte, gleiche ACK wird nur bestätigt (kein zweites `acked` im
+  Verlauf). Ein nicht abgeholter `pending`-Befehl
   verfällt nach `pending_command_ttl_seconds` (Default 300 s) als `expired` und
   ist im Dashboard abbrechbar (`cancelled`) — ein Befehl an einen toten ESP32
   darf nicht Stunden später noch ausgeführt werden.
@@ -906,7 +848,7 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   Beginns), damit Nachsende-Runden nach Fensterende nicht plötzlich laut
   werden (auch nicht nach einem Neustart: `pendingVolume` liegt im RTC). Stumme Empfänger
   (Arbeitsmodus) bleiben unabhängig davon bei ihrer Stumm-Lautstärke. Der manuelle
-  Dashboard-Alarm (`bark_send_alarm_all()`) kennt das Fenster bewusst **nicht** —
+  Dashboard-Alarm des Servers kennt das Fenster bewusst **nicht** —
   ein Mensch löst nie den Probealarm aus.
 - Bark-Versand: simple `application/x-www-form-urlencoded`-POST mit manuellem
   `urlEncode()` — **keine JSON-/HTTP-Bibliothek** hinzufügen. Nur ESP32-Core-Libs
@@ -949,216 +891,177 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   `mktemp -d`.
 - Alarm-Sound `alarm_fw` ist ein **eigener importierter** Bark-Ton; muss auf jedem
   Empfänger-iPhone vorhanden sein, sonst Standardton.
-- Synology-Dashboard: separate Auth für Maschine (`REMOTE_MACHINE_TOKEN`, im PHP
-  nur SHA-256-Hash, **nur per POST**, Hash-Vergleich case-/whitespace-tolerant)
-  und Mensch (Dashboard-Login mit Passwort-Hash + CSRF, `sleep(1)` plus
-  Sperrfenster pro Absender (IPv4 einzeln, IPv6 als /64) nach zu vielen
-  Fehlversuchen als Brute-Force-Bremse — der Versuch wird VOR
-  `password_verify` atomar gezählt (`throttle_hit()`), Login-POSTs von fremden
-  Seiten (maßgeblich ist allein `Sec-Fetch-Site`: erlaubt sind `same-origin`,
-  `none` und ein fehlender Header; `cross-site` UND `same-site` werden
-  abgelehnt – unter `alarm.tunero.dev` wäre `same-site` jede andere Seite auf
-  tunero.dev — bewusst KEIN Origin/Host-Vergleich,
-  der hinter einem Host-umschreibenden Proxy jeden Login sperren würde) werden
-  vorher abgewiesen; alle
-  Throttle-Locks sind nicht fatal, damit ein fehlendes Schreibrecht den Login
-  nicht sperrt; höchstens 500 gezählte Absender pro Bremse, darüber werden
-  NEUE nicht gezählt – bewusst kein Sammel-Zähler, den ein Angreifer füllen
-  und so den Admin aussperren könnte), Session-Idle-Timeout 12 h
-  (`session.gc_maxlifetime` wird dafür gesetzt, sonst räumt PHP nach 24 min
-  ab; `use_strict_mode`; Cookie-Pfad = Dashboard-Ordner; das Sitzungs-Cookie
-  ist ein DAUERHAFTES 12-h-Cookie, bei jeder angemeldeten Anfrage per
-  `refresh_dashboard_cookie()` erneuert – iOS wirft Cookies ohne Ablaufdatum
-  weg, sobald die Home-Bildschirm-App geschlossen wird; die Eigenschaften
-  kommen aus `dashboard_cookie_options()`; Logout löscht auch
-  das Cookie; die Status-Antwort liefert das aktuelle CSRF-Token mit, damit
-  ein alter Tab nach Neu-Login nicht am veralteten Token scheitert;
-  eine Sitzung gibt es NUR für Angemeldete: `index.php` und
-  `dashboard_api.php` setzen sie über `resume_dashboard_session()` fort (nur
-  wenn ein Sitzungs-Cookie mitkommt; eine nicht angemeldete Sitzung wird
-  sofort verworfen, ohne Lösch-Cookie – das überschriebe bei einer
-  verspäteten Anfrage das Cookie einer Neuanmeldung), angelegt wird sie erst
-  bei erfolgreicher Anmeldung – anonyme Aufrufe bekommen weder Cookie noch
-  Sitzungsdatei (sonst füllte jeder Scanner den Sitzungsordner); die Sitzung
-  ist an die Zugangsdaten gebunden (`auth_stamp` =
-  `dashboard_auth_stamp()`, HMAC über Rolle+Benutzer mit dem Passwort-Hash
-  aus config.php): Passwort ändern meldet ALLE Sitzungen dieses Kontos ab –
-  der einzige Weg, ein verlorenes, angemeldetes Handy auszusperren, denn
-  eine pollende Sitzung läuft sonst nie ab),
-  `session_write_close()` direkt
-  nach der Auth in `dashboard_api.php` (ein laufender REAL ALARM blockiert so
-  keine anderen Requests derselben Sitzung), ändernde Aktionen nur per POST,
-  Sicherheits-Header/CSP zentral oben in `common.php` (dazu
-  `Cache-Control: no-store` für JEDE PHP-Antwort – ein von einem Proxy/CDN
+- Anmeldung und Zugang zum Dashboard (`internal/web`, `internal/box`):
+  separate Auth für Maschine (`REMOTE_MACHINE_TOKEN`, auf dem Server nur
+  SHA-256-Hash `machine_token_sha256`, **nur per POST**, Hash-Vergleich
+  case-/whitespace-tolerant, `internal/web/machine.go`) und Mensch
+  (Dashboard-Login mit Passwort-Hash + CSRF, `internal/web/login.go`: 1 s
+  Pause nach einem Fehlversuch plus Sperrfenster pro Absender (IPv4 einzeln,
+  IPv6 als /64, `web.ThrottleKey`) nach zu vielen Fehlversuchen als
+  Brute-Force-Bremse — der Versuch wird VOR der Passwortprüfung gezählt
+  (`web.ThrottleHit`), Login-POSTs von fremden Seiten (maßgeblich ist allein
+  `Sec-Fetch-Site`: erlaubt sind `same-origin`, `none` und ein fehlender
+  Header; `cross-site` UND `same-site` werden abgelehnt – unter
+  `alarm.tunero.dev` wäre `same-site` jede andere Seite auf tunero.dev —
+  bewusst KEIN Origin/Host-Vergleich, der hinter einem Host-umschreibenden
+  Proxy jeden Login sperren würde) werden vorher abgewiesen; die Zähler
+  liegen flüchtig in `runtime.json`, ein klemmendes Sichern sperrt den Login
+  nie; höchstens 500 gezählte Absender pro Bremse, darüber werden NEUE nicht
+  gezählt – bewusst kein Sammel-Zähler, den ein Angreifer füllen und so den
+  Admin aussperren könnte), Session-Idle-Timeout 12 h (`sessionMaxIdle`;
+  das Sitzungs-Cookie ist ein DAUERHAFTES 12-h-Cookie, bei jeder
+  angemeldeten Anfrage erneuert – iOS wirft Cookies ohne Ablaufdatum weg,
+  sobald die Home-Bildschirm-App geschlossen wird; Name und Eigenschaften
+  siehe „HTTP-Regeln“ oben; Logout löscht auch das Cookie; die
+  Status-Antwort liefert das aktuelle CSRF-Token mit, damit ein alter Tab
+  nach Neu-Login nicht am veralteten Token scheitert; eine Sitzung gibt es
+  NUR für Angemeldete: `web.Resume` setzt sie nur fort, wenn ein
+  Sitzungs-Cookie mitkommt; eine unbekannte Sitzung wird ohne Lösch-Cookie
+  verworfen – das überschriebe bei einer verspäteten Anfrage das Cookie
+  einer Neuanmeldung; angelegt wird sie erst bei erfolgreicher Anmeldung
+  (`web.Begin`) – anonyme Aufrufe bekommen weder Cookie noch Sitzung (sonst
+  füllte jeder Scanner `sessions.json`); die Sitzung ist an die
+  Zugangsdaten gebunden (`auth_stamp` = `Config.AuthStamp`, HMAC über
+  Rolle+Benutzer mit dem Passwort-Hash aus `config.toml`): Passwort ändern
+  meldet ALLE Sitzungen dieses Kontos ab – der einzige Weg, ein verlorenes,
+  angemeldetes Handy auszusperren, denn eine pollende Sitzung läuft sonst
+  nie ab), ein laufender REAL ALARM blockiert keine anderen Anfragen
+  derselben Sitzung, ändernde Aktionen nur per POST, Sicherheits-Header/CSP
+  zentral in `web.SecurityHeaders` (dazu `Cache-Control: no-store` für JEDE
+  Antwort außer den statischen Dateien – ein von einem Proxy/CDN
   zwischengespeichertes `ok=1` des Kurzbefehl-Links hieße, dass nichts
-  geschaltet wurde), `commands.log`-Rotation
-  ab 5 MB, Assets mit `?v=filemtime()`-Cache-Busting). Hinter einem
-  Reverse-Proxy/Tunnel (geplant: Cloudflare Tunnel) sieht PHP nur die Adresse
-  des Proxys und kein HTTPS: Dafür gibt es `trusted_proxies` +
-  `proxy_client_ip_header` in config.php (beide leer = wie bisher nur
-  `REMOTE_ADDR`). NUR bei Anfragen von einem dieser Proxys zählen
-  `X-Forwarded-Proto` (`request_is_https()` → Secure-Cookie, HSTS) und die
-  Adress-Kopfzeile (`login_client_ip()`, bei `X-Forwarded-For` der LETZTE
-  Eintrag) – alle Bremsen pro Absender laufen über `client_throttle_key()`.
+  geschaltet wurde), Verlauf `history.jsonl` mit Rotation ab 5 MB, Assets
+  mit `?v=<Hash des Inhalts>` (`web.AssetVersion`) und ETag. Hinter dem
+  Tunnel sieht der Server nur die Adresse des Proxys und kein HTTPS: Dafür
+  gibt es `trusted_proxies` + `proxy_client_ip_header` in `config.toml`
+  (beide leer = nur die Adresse der Verbindung; über einen Unix-Socket gilt
+  jede Anfrage als vom Tunnel). NUR bei Anfragen von einem dieser Proxys
+  zählen `X-Forwarded-Proto` (`web.IsHTTPS` → Secure-Cookie, HSTS) und die
+  Adress-Kopfzeile (`web.ClientIP`, bei `X-Forwarded-For` der LETZTE
+  Eintrag) – alle Bremsen pro Absender laufen über `web.ThrottleKey`.
   Nie eine Forwarded-Kopfzeile ohne diese Prüfung auswerten (sonst sucht sich
-  jeder Besucher seine Adresse aus). `api/health.php` lehnt Aufrufe mit
-  Proxy-Kopfzeilen ab (ein Tunnel auf dem NAS käme sonst als 127.0.0.1 durch).
-  Bark-Antworten werden nicht eingelesen (`bark_post_many()` verwirft den
-  Inhalt, es zählt nur der HTTP-Code; keine Weiterleitungen). Zusätzlich optionaler
-  Lese-Benutzer (`dashboard_readonly_user`/`..._password_hash`, Rolle in
-  `$_SESSION['role']`, fehlende Rolle = `readonly`, fail-closed): sieht
-  Status + Empfängerliste, alle ändernden/auslösenden
-  Aktionen werden **serverseitig** per `require_dashboard_admin()` geblockt
-  (UI-Ausblendung ist nur Komfort). Die Zugangsregeln ALLER Aktionen stehen
-  an einer Stelle: `DASHBOARD_ACTIONS` oben in `dashboard_api.php` (`post`/
-  `csrf`/`admin`, jeweils ausdrücklich); geprüft wird zentral vor jedem
-  Handler (Methode 405 → CSRF 403 `csrf` → Rolle 403 `readonly`), die
-  Handler prüfen das NICHT noch einmal. Eine Aktion ohne Eintrag ist gesperrt
-  (GET 405, POST 400) – neue Aktion = neuer Eintrag. Das Verlaufs-Panel liest die letzten
-  `commands.log`-Zeilen per Tail-Read (`log_view` in `dashboard_api.php`;
-  optional `filter=alarm|keys|system` über `log_event_category()`/
-  `read_command_log_filtered()` — sonst verdrängen die täglichen Stumm-Wechsel
-  der Kurzbefehle die Alarme aus dem Fenster; `filter=alarm_core` = nur die
-  Versand-Ereignisse für „Letzter Alarm“ auf der Übersicht, ohne die
-  Befehls-Ereignisse der Demo-Alarme; was die Lese-Rolle nicht sehen darf
-  (`notify_changed`) wird VOR dem Abzählen aussortiert; gefilterte Ergebnisse
-  liegen in `log_cache.json`, solange sich `commands.log`/`.1` nicht ändern
-  (Größe+mtime); ein `late_ack` trägt den Befehlstyp aus `recent_types` in
-  `command_state.json`) und
-  liefert **nur serverseitig whitelistete Felder** aus (Keys stehen im Log nur
-  maskiert). EINE Tabelle für alle Verlaufs-Ereignisse: `log_event_types()` in
-  `common.php` (Kategorie, `core` = Versand-Ereignis, `admin` = nur für den
-  Admin, freigegebene Felder mit Typ/Pfad/Standard); daraus folgen
-  `log_event_category()`, die Vorprüfung `log_line_may_match()`,
-  `log_events_hidden()` und die Ausgabe `log_event_view()`. Ein neues Ereignis
-  braucht dort einen Eintrag und in `assets/app/logic.js` einen Text (`describeLogEntry`)
+  jeder Besucher seine Adresse aus; `internal/web/proxy.go`).
+  Bark-Antworten werden nicht eingelesen (`bark.Client` verwirft den
+  Inhalt, es zählt nur der HTTP-Code; keine Weiterleitungen). Zusätzlich
+  optionaler Lese-Benutzer (`dashboard_readonly_user`/`..._password_hash`,
+  Rolle in der Sitzung, fehlende oder unbekannte Rolle = `readonly`,
+  fail-closed): sieht Status + Empfängerliste, alle ändernden/auslösenden
+  Aktionen werden **serverseitig** geblockt (UI-Ausblendung ist nur
+  Komfort). Die Zugangsregeln ALLER Aktionen stehen an einer Stelle: die
+  Tabelle in `internal/dashapi/actions.go` (`post`/`csrf`/`admin`, jeweils
+  ausdrücklich); geprüft wird zentral vor jedem Handler (Methode 405 → CSRF
+  403 `csrf` → Rolle 403 `readonly`), die Handler prüfen das NICHT noch
+  einmal. Eine Aktion ohne Eintrag ist gesperrt (GET 405, POST 400) – neue
+  Aktion = neuer Eintrag. Das Verlaufs-Panel liest die letzten Zeilen von
+  `history.jsonl` (`log_view`, `logview.Read`; optional
+  `filter=alarm|keys|system` über die Kategorie aus der Tabelle — sonst
+  verdrängen die täglichen Stumm-Wechsel der Kurzbefehle die Alarme aus dem
+  Fenster; `filter=alarm_core` = nur die Versand-Ereignisse für „Letzter
+  Alarm“ auf der Übersicht, ohne die Befehls-Ereignisse der Demo-Alarme; was
+  die Lese-Rolle nicht sehen darf (`notify_changed`) wird VOR dem Abzählen
+  aussortiert; ein `late_ack` trägt den Befehlstyp aus den gemerkten Typen
+  der letzten Befehle) und liefert **nur serverseitig whitelistete Felder**
+  aus (Keys stehen im Verlauf nur maskiert). EINE Tabelle für alle
+  Verlaufs-Ereignisse: `internal/logview/events.go` (Kategorie, `core` =
+  Versand-Ereignis, `admin` = nur für den Admin, freigegebene Felder mit
+  Typ/Pfad/Standard; `TestEventTableMatchesGolden`); daraus folgen Kategorie,
+  Vorprüfung und Ausgabe in `internal/logview/view.go`. Ein neues Ereignis
+  braucht dort einen Eintrag, in `internal/model` seinen Namen samt
+  `AllEvents` und in `web/assets/app/logic.js` einen Text (`describeLogEntry`)
   – sonst taucht es nicht auf. Einträge zu einem Empfänger schreibt
-  `log_key_event()` (Key immer maskiert). Dauerhaft im Verlauf landen auch: Relaisalarme (`relay_alarm` —
-  `api/status.php` loggt, wenn sich `last_alarm` (oder der Zähler
-  `alarm_seq` – sendet erst die Firmware ab Stand 11/2026 (main), ebenso
-  `alarm_source`/`core`/`max_alloc_heap`/`alarm_gaveup`; die Box im Betrieb
-  kann noch einen älteren Stand ohne diese Felder haben, das NAS muss mit
-  beiden auskommen) gegenüber dem zuletzt gemerkten Stand DIESER Box
-  ändert — gemerkt pro `device_id` in `alarm_seen.json`, damit ein zweites
-  Board mit demselben Token nichts unterdrückt; Wechsel zu „nie" =
-  ESP32-Reboot, kein Alarm; `source=remote` = Demo-Alarm, wenn die Box den
-  ALARM-Befehl kurz zuvor (< 300 s nach der Auslieferung) mit `executed`
-  quittiert hat ODER er vor weniger als 60 s ausgeliefert und noch nicht
-  quittiert ist
-  (die Box pusht ihren Status
-  VOR der ACK – das ist der Normalfall) — sonst `relay`; die Fenster setzen
-  `COOLDOWN_MS` ≥ 300 s voraus. Ein VERALTETER Push (traf früher ein als der
-  gespeicherte, kleinere Laufzeit, < 60 s Versatz – passiert, wenn das NAS
-  hängt) wird nur bestätigt, nicht verarbeitet (sonst Status-Rücksprung,
+  `keyEvent` in `internal/dashapi/change.go` bzw. `internal/mutelink` (Key
+  immer maskiert). Dauerhaft im Verlauf landen auch: Relaisalarme
+  (`relay_alarm` — `api/status.php` loggt, wenn sich `last_alarm` (oder der
+  Zähler `alarm_seq` – sendet erst die Firmware ab Stand 11/2026 (main),
+  ebenso `alarm_source`/`core`/`max_alloc_heap`/`alarm_gaveup`; die Box im
+  Betrieb kann noch einen älteren Stand ohne diese Felder haben, der Server
+  muss mit beiden auskommen) gegenüber dem zuletzt gemerkten Stand DIESER
+  Box ändert — gemerkt pro `device_id` (`alarms_seen` in `runtime.json`),
+  damit ein zweites Board mit demselben Token nichts unterdrückt; Wechsel zu
+  „nie" = ESP32-Reboot, kein Alarm; `source=remote` = Demo-Alarm, wenn die
+  Box den ALARM-Befehl kurz zuvor (< 300 s nach der Auslieferung) mit
+  `executed` quittiert hat ODER er vor weniger als 60 s ausgeliefert und
+  noch nicht quittiert ist (die Box pusht ihren Status VOR der ACK – das ist
+  der Normalfall) — sonst `relay`; die Fenster setzen `COOLDOWN_MS` ≥ 300 s
+  voraus. Ein VERALTETER Push (traf früher ein als der gespeicherte,
+  kleinere Laufzeit, < 60 s Versatz – passiert, wenn der Server hängt) wird
+  nur bestätigt, nicht verarbeitet (sonst Status-Rücksprung,
   Doppel-`relay_alarm`, falscher Neustart); ein Neustart zählt nur, wenn die
-  Laufzeit nicht länger ist als der Abstand zum vorigen Push. Optional
-  `box_device_id` in config.php (= `REMOTE_DEVICE_ID` der echten Box): Dann
-  zählen nur deren Pushs für Status/Wächter/Demo-Sicherung, nur sie bekommt
-  Befehle; andere Boards mit dem Token werden angenommen, aber nur in
-  `devices_seen.json` geführt (`device_hint()` im Status: fremdes Board bzw.
-  ohne die Einstellung „mehrere Boards melden sich“, sobald sich in den
-  letzten 7 Tagen mehr als eins gemeldet hat – mit ausdrücklichem „ACHTUNG …
-  ist sie AUSGEFALLEN“, wenn eins davon schweigt, während ein anderes
-  weiterpusht; ein Hinweis nur über gerade aktive Boards verschwände genau
-  dann, wenn die echte Box tot ist)) und
-  Wächter-Ereignisse (`box_offline`/`box_recovered`, gleiche Einmal-Semantik
-  wie die Bark-Meldung), außerdem `box_restart` (nur nach
-  Absturz/Watchdog/Brownout), `key_test`, `notify_changed` und
-  `watcher_silent`/`watcher_recovered` (Außen-Wächter verstummt/wieder da). Der ESP32-Status-Push enthält als Diagnose-Felder
+  Laufzeit nicht länger ist als der Abstand zum vorigen Push (alles in
+  `model.EvaluatePush`). Optional `box_device_id` in `config.toml`
+  (= `REMOTE_DEVICE_ID` der echten Box): Dann zählen nur deren Pushs für
+  Status/Wächter/Demo-Sicherung, nur sie bekommt Befehle; andere Boards mit
+  dem Token werden angenommen, aber nur unter `devices` in `runtime.json`
+  geführt (`model.DeviceHint` im Status: fremdes Board bzw. ohne die
+  Einstellung „mehrere Boards melden sich“, sobald sich in den letzten 7
+  Tagen mehr als eins gemeldet hat – mit ausdrücklichem „ACHTUNG … ist sie
+  AUSGEFALLEN“, wenn eins davon schweigt, während ein anderes weiterpusht;
+  ein Hinweis nur über gerade aktive Boards verschwände genau dann, wenn die
+  echte Box tot ist)) und Wächter-Ereignisse (`box_offline`/`box_recovered`,
+  gleiche Einmal-Semantik wie die Bark-Meldung), außerdem `box_restart` (nur
+  nach Absturz/Watchdog/Brownout), `key_test`, `notify_changed` und
+  `watcher_silent`/`watcher_recovered` (Außen-Wächter verstummt/wieder da).
+  Der ESP32-Status-Push enthält als Diagnose-Felder
   zusätzlich `reset_reason` (Token, im Frontend übersetzt und bei
   Watchdog/Panic/Brownout orange markiert), `free_heap` (Warnfarbe < 50 kB),
   `keys_muted`, `core` (Core-Version), `alarm_seq`, `alarm_source`,
   `max_alloc_heap` und `alarm_gaveup`; `fw_build` = `FW_BUILD_MARKER` plus
   Kompilier-Zeitpunkt. Wie das Frontend diese Werte zeigt, steht unten im
   Punkt „Frontend des Dashboards“. Die CSP kommt ohne `unsafe-inline` aus
-  (keine `style=`-Attribute in PHP-Seiten und keine Inline-Skripte einführen –
-  Startwerte gehen als meta-Tags an das Frontend). Empfängerliste/Demo-Zustand
-  werden vor jedem Schreiben als `*.bak`-Guard-Datei gesichert
-  (`backup_then_write()`). Optionaler Offline-Wächter: `cron/check_offline.php`
-  (auf der VM: systemd-Timer `fw-alarm-cron.timer` alle 15 min als Benutzer
-  `fwalarm`; Nginx sperrt `/cron/` von außen. Auf dem NAS war es eine
-  DSM-Aufgabe als root, CLI oder POST mit Maschinen-Token. Folge auf der VM:
-  Wächter und Web-Benutzer sind derselbe – kann `fwalarm` den Datenordner
-  nicht beschreiben, scheitert auch der Wächter an seiner Sperre und meldet
-  nichts; dann greift der Außen-Wächter nach 45 min, siehe
-  `server/README.md` „Bekannte Grenzen“) meldet
-  per `admin_notify_send()` (ASCII-Texte! Dringlichkeit, Abstände und
-  Ein/Aus laut „Meldungen an den Admin“, Standard level=passive) einmalig
-  Offline/Recovery an `bark_key_status`, erinnert an einen zu lange aktiven
-  Demo-Modus (`demo_reminder_after_seconds`, danach max. 1×/Tag) und schreibt
-  bei jedem Lauf `last_run_at` in `watchdog_state.json` — das Dashboard warnt
-  daraus, wenn die DSM-Aufgabe fehlt oder hängt. Weil der Wächter als root
-  läuft, prüft er die Schreibrechte des Web-Benutzers über einen Selbsttest:
-  `web_health_check()` ruft `api/health.php` per `https://127.0.0.1/…` auf
-  (`health_check_url`; antwortet NUR auf Loopback ohne Proxy-Kopfzeilen, sonst 404), das als `http`
-  `data_dir_write_check()` ausführt (Lock, Schreiben, Zurücklesen, Löschen).
-  Ab 2 Fehlschlägen in Folge Bark „Dashboard DEFEKT“, Erinnerung alle
-  24 h, einmal „wieder OK“; Verlaufs-Events `nas_web_failed`/
-  `nas_web_recovered`. Scheitert der Selbsttest, nennt die „Box OFFLINE“-
-  Meldung das NAS als wahrscheinliche Ursache (Störung 10/2026: Box lief,
-  `http` hatte nach einem Update nur noch Leserecht auf `web_packages`).
-  `with_lock()` zeigt dann statt „Fehler.“ einen lesbaren Hinweis (ohne
-  Pfad und ohne Benutzernamen – die Meldung erreicht auch nicht angemeldete
-  Aufrufer; Pfad nur per `error_log`, der Befehl zum Beheben nur in der
-  Bark-Meldung an den Admin; JSON für `dashboard_api.php` über die
-  Konstante `FW_ALARM_JSON_API`). Was nur best effort ist (Mute-Ablauf im
-  Alarmpfad, Login-Throttle, Verlauf, Poll/ACK der Box, Kurzbefehl-Link),
-  nutzt `with_lock_soft()` statt des fatalen `with_lock()`. Lock-Reihenfolge
-  (kein Zyklus erlaubt): `keys`→`log`, `command`→`log`, `watchdog`→`log`;
-  `settings` (`app_settings.json`, `settings_set`) wird allein genommen –
-  der Verlaufseintrag folgt erst nach seiner Freigabe; `log` ist immer innen, `expire_stale_mutes()`/`ensure_mute_tokens()`/
-  `repair_broken_demo_mode()` nehmen `keys` selbst (nie aus einem gehaltenen
-  `keys`-Lock), kein Bark-Versand unter einem Web-Lock. Legt der root-Cron Dateien neu an, übergibt
-  `fix_owner()` sie an Besitzer/Gruppe des `data_dir` — aber NUR, wenn der
-  Ordner einem Nicht-root-Benutzer gehört, und OHNE je die Rechte-Bits
-  anzufassen (kein `chmod`: auf Synology kommt der Zugriff von `http` meist
-  über File-Station-ACLs, die ein chmod aushebeln könnte — die Funktion darf
-  Zugriff nie wegnehmen). `data_dir_write_check()` prüft zusätzlich (Schritt
-  `perm`), ob die Dateien beschreibbar sind, die das Dashboard an Ort und
-  Stelle beschreibt (`inplace_data_files()`: Verlauf, Lock-Dateien, `*.bak`) —
-  bewusst NICHT alle Dateien, denn die übrigen ersetzt es per `rename()`.
-  Reihenfolge: ERST der Ordner (lock/write/read/delete), DANN werden ALLE
-  betroffenen In-Place-Dateien gesammelt (`files=` in health.php) – sonst
-  meldete ein flächiger Rechteverlust nur „perm: commands.log“.
-  Bei `perm` nennt die DEFEKT-Meldung die Dateien, und „Box OFFLINE“ gibt dem
-  NAS nur dann die Schuld, wenn die Störung die Status-Pushs wirklich
-  blockiert (`blocks_pushes`: Ordner-Schritt gescheitert, Web Station weg/5xx
-  oder `status.lock`/`command.lock` betroffen – `data_files_block_pushes()`);
-  ein falsch eingerichteter Selbsttest (3xx/4xx ohne `step=`) blockiert
-  nichts. Die Wirkung im DEFEKT-Text hängt an `blocks_pushes`, nicht am Schritt. Derselbe Key aktiviert die
-  Meldung bei ausgelöster Login-IP-Sperre. Ohne `bark_key_status` in
-  config.php sind alle Meldewege inaktiv. Keine Geheimnisse in
-  clientseitigem JavaScript. Laufzeitdaten (`data_dir`) bei Nginx möglichst
-  außerhalb des Webroots ablegen; zusätzlich heißen alle Laufzeitdateien `*.php`
-  mit Guard-Zeile (`DATA_FILE_GUARD`), damit Nginx sie nie als statische Datei
-  ausliefert — Web Station ignoriert `.htaccess`. Diese Namens-/Guard-Logik
-  steckt zentral in `data_path()`/`write_json_file()`/`read_json_file()`.
+  (keine `style=`-Attribute in den Vorlagen und keine Inline-Skripte
+  einführen – Startwerte gehen als meta-Tags an das Frontend).
+  Offline-Wächter = der Prüf-Lauf im Server (siehe „Prüf-Lauf im Server“
+  oben; kein Timer, keine DSM-Aufgabe): meldet per `notify.Send`
+  (ASCII-Texte! Dringlichkeit, Abstände und Ein/Aus laut „Meldungen an den
+  Admin“, Standard level=passive) einmalig Offline/Recovery an
+  `bark_key_status`, erinnert an einen zu lange aktiven Demo-Modus
+  (`demo_reminder_after_seconds`, danach max. 1×/Tag) und schreibt bei jedem
+  vollen Lauf `last_run_at` in `runtime.json` — das Dashboard warnt daraus,
+  wenn der Prüf-Lauf hängt. Er prüft per Speicher-Selbsttest
+  (`store.SelfTest`: `selftest.tmp` schreiben, zurücklesen, löschen, dazu das
+  Ergebnis des letzten Sicherns), ob der Server noch sichern kann. Ab 2
+  Fehlschlägen in Folge Bark „Dashboard DEFEKT“, Erinnerung alle 24 h,
+  einmal „wieder OK“; Verlaufs-Events `nas_web_failed`/`nas_web_recovered`.
+  Kann der Server nichts sichern, scheitert auch das Sichern des Prüf-Laufs –
+  dann greift der Außen-Wächter nach 45 min (`server/README.md`, „Bekannte
+  Grenzen“). Antworten an nicht angemeldete Aufrufer nennen nie Pfade oder
+  Benutzernamen; was zu tun ist, steht nur in der Bark-Meldung an den Admin
+  und im Journal. Kein Bark-Versand innerhalb von `Store.Update`. Derselbe
+  Key aktiviert die Meldung bei ausgelöster Login-IP-Sperre. Ohne
+  `bark_key_status` in `config.toml` sind alle Meldewege inaktiv. Keine
+  Geheimnisse in clientseitigem JavaScript. Der Datenordner liegt außerhalb
+  von allem, was der Server ausliefert; ausgeliefert werden nur die
+  eingebetteten Dateien und die Adressen der festen Tabelle
+  (`web.NewRouter`), alles andere ist 404.
 - **Frontend des Dashboards** (neu seit 11/2026, Spec
   `docs/superpowers/specs/2026-11-15-dashboard-redesign-design.md`). Dateien:
-  `index.php` (Login/Logout-Logik, dann Anmeldeseite bzw. App-Hülle – beides
-  aus `lib/shell.php`: `render_login_page()`/`render_app_page()`, gemeinsamer
-  Kopf `render_head_tags()`); `assets/vendor/htm-preact-3.1.1.umd.js`
+  `index.php` (`web.IndexHandler`: Login/Logout-Logik, dann Anmeldeseite
+  bzw. App-Hülle aus `internal/web/templates/` – `login.html`/`app.html`,
+  gemeinsamer Kopf `head.html`); alle Dateien der Oberfläche liegen unter
+  `web/` und sind ins Programm eingebettet:
+  `web/assets/vendor/htm-preact-3.1.1.umd.js`
   (Preact + Hooks + htm, feste Version, LICENSE-Dateien daneben, in
   `.gitattributes` `-text`, läuft nie außerhalb des Browsers);
-  `assets/app/{logic,api,store,ui,view-overview,view-recipients,view-log,view-settings,main}.js`
+  `web/assets/app/{logic,api,store,ui,view-overview,view-recipients,view-log,view-settings,main}.js`
   als klassische Skripte mit gemeinsamem Namensraum `window.FW` – bewusst
   KEINE ES-Module (Importe trügen kein `?v=`, Import-Maps wären
-  Inline-Skripte); feste Reihenfolge in `app_script_paths()`, alle `defer`,
-  jedes Tag mit `?v=filemtime`. `assets/app/theme-boot.js` setzt synchron im
+  Inline-Skripte); feste Reihenfolge in `appScripts`
+  (`internal/web/pages.go`), alle `defer`, jedes Tag mit `?v=` aus dem
+  Inhalt (`web.AssetVersion`). `web/assets/app/theme-boot.js` setzt synchron im
   `<head>` VOR dem Stylesheet das Design aus `localStorage` (`fwAlarm.theme`),
-  sonst blitzt bei „Hell“ Schwarz auf. `assets/app.css` ist das einzige
+  sonst blitzt bei „Hell“ Schwarz auf. `web/assets/app.css` ist das einzige
   Stylesheet (Tokens oben; Hell-Block und „System“-Block identisch halten).
   `logic.js` = reine Logik ohne DOM/Preact (Urteil, Hinweise, Prüfzeilen,
   Verlaufs-Texte `describeLogEntry`, Bestätigungsfragen, nicht Erreichte),
   `store.js` = zentraler Zustand, Poller und Aktionen – die Ansichten lesen nur
   daraus. Startwerte kommen als meta-Tags (`csrf`, `role`, `user`,
-  `public-base`, `mute-max`). Home-Bildschirm-App: `manifest.json` +
-  `assets/icons/` (+ `apple-touch-icon.png`) + Apple-meta-Tags
+  `public-base`, `mute-max`). Home-Bildschirm-App: `web/manifest.json` +
+  `web/assets/icons/` (+ `apple-touch-icon.png`) + Apple-meta-Tags
   (`black-translucent`), bewusst KEIN Service Worker (das Notfall-Werkzeug
   lädt immer frisch). Die alte Oberfläche ist entfernt: `classic.php` leitet
-  nur noch mit 302 auf `index.php` um (alte Lesezeichen; ohne Sitzung und
-  ohne Cookie), `assets/classic/` gibt es nicht mehr. Die Kurzbefehl-Seite
-  (`mute_page()` in `api/mute.php`) nutzt `app.css` mit dem Rahmen der
+  nur noch mit 302 auf `index.php` um (`web.ClassicHandler`; alte
+  Lesezeichen; ohne Sitzung und ohne Cookie). Die Kurzbefehl-Seite
+  (`internal/mutelink/templates/mute.html`) nutzt `app.css` mit dem Rahmen der
   Anmeldeseite.
   Aufbau (bewusst so, nicht „aufräumen“): vier Bereiche Übersicht/Empfänger/
   Verlauf/Einstellungen – unter 900 px Tab-Leiste unten, ab 900 px
@@ -1222,7 +1125,7 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   senden“, „… erneut senden“; 19 px fett, Beschreibung „Zum Senden gedrückt
   halten“). Beim Öffnen einer Alarm-Frage holt der Store die Empfängerliste
   neu (die offene Frage bleibt ihre Momentaufnahme); bei beschädigter Liste
-  nennt sie die Not-Liste aus `config.php`.
+  nennt sie die Not-Liste aus der Server-Konfiguration.
   **Versand ohne Ergebnis**: `sendNasAlarm()` setzt beim Start den Merker
   `fwAlarm.sendPending` (localStorage, max. 12 h), löscht ihn bei jedem
   eindeutigen Ergebnis (Antwort mit Ergebnis, sicher NICHT gesendet) und bei
@@ -1248,7 +1151,7 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   `focus` bei sichtbarer Seite starten angehaltene Abfragen wieder (der
   Sekundentakt für „veraltet“ hängt daran). Abgemeldet mit Ergebnis:
   „Neu anmelden“ in Status- und Ergebnis-Karte (erst nach dem Versand).
-  **Nie ohne Ausweg**: `#app` enthält in `lib/shell.php` eine statische
+  **Nie ohne Ausweg**: `#app` enthält in `internal/web/templates/app.html` eine statische
   Ersatzanzeige („wird geladen…“, nach 2 s „Neu laden“), die `main.js` erst
   vor dem ersten Zeichnen leert; fehlt
   ein Baustein (Preact, Store, UI, Übersicht), zeigt `main.js` statt der App
@@ -1258,7 +1161,7 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   Prüfliste ab, bleibt „Auslösen“ bedienbar.
   „Automatisch wieder laut nach“ fragt beim
   Verkürzen nach, wenn dadurch Stumme sofort laut würden
-  (`logic.muteShortenImpact()`, Regel wie `mute_is_stale()`).
+  (`logic.muteShortenImpact()`, Regel wie `model.MuteIsStale`).
   Eine überfällige, nicht gespeicherte
   Rückschaltung (`mute_overdue`) erscheint orange als „Evtl. stumm“, nie als
   grünes „Laut“. Live-Aktualisierungen ändern keine offene Bestätigung, kein
@@ -1280,15 +1183,14 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   automatischer Neuversuch. Design (Dunkel/Hell/System) und Browser-Hinweis
   pro Gerät in `localStorage`, jeder Zugriff in try/catch.
   Tests: `node --test "tests/dashboard/*.test.mjs"` (Logik, Anfragen, Store,
-  Kontrast, ortsneutrale Texte samt der Wächter-Texte aus PHP und den
-  Texten der Go-Quellen – die
+  Kontrast, ortsneutrale Texte samt der Texte der Go-Quellen – die
   Ordner-Form `node --test tests/dashboard/` scheitert unter Node 24);
   Ende-zu-Ende: `node tests/dashboard/e2e/run.mjs <name>` startet das
   Dashboard über denselben Prüfstand wie die Server-Tests
-  (`tests/backend/harness.mjs`, `FW_BACKEND` wählt die Fassung; leerer
-  Datenordner pro Lauf, README in `tests/dashboard/e2e/`; Szenarien in
+  (`tests/backend/harness.mjs`, braucht `FW_GO_BIN` = absoluter Pfad des
+  gebauten `bin/fw-alarm`; leerer Datenordner pro Lauf, README in `tests/dashboard/e2e/`; Szenarien in
   `tests/dashboard/e2e/scenarios/`, Headless Chrome über CDP; von Hand:
-  `node tests/backend/serve.mjs`). Neue Farbklassen gehören in `pairs()` von
+  `FW_GO_BIN=… node tests/backend/serve.mjs`). Neue Farbklassen gehören in `pairs()` von
   `tests/dashboard/contrast.test.mjs` (WCAG AA in beiden Designs).
 - `REMOTE_HTTP_TIMEOUT_MS` nicht wieder unter ~4 s drücken: Der TLS-Handshake
   ESP32↔Synology braucht typischerweise 1–3 s; zu knappe Timeouts führen zu
