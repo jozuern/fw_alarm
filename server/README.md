@@ -275,8 +275,8 @@ verweigert beides). Vorher ruft es auf der VM `fw-alarm flush` und
 `state.json` und `config.toml` enthalten, mit gebautem `bin/fw-alarm` auch
 `check-state` – ist dieses nur älter als das Programm auf der VM und kennt
 das Schema nicht, zählt mit einem Hinweis die Prüfung auf der VM); scheitert
-sie, bleibt nichts liegen und keine ältere wird gelöscht. Die letzten 30 bleiben (`FW_BACKUP_KEEP`); die Sicherungen der
-PHP-Fassung (`fw-alarm-<Zeit>.tgz`) rührt es nicht an. Nach einer Änderung
+sie, bleibt nichts liegen und keine ältere wird gelöscht. Die letzten 30 bleiben (`FW_BACKUP_KEEP`); andere Dateien im Ordner
+rührt es nicht an. Nach einer Änderung
 an den Empfängern lohnt ein Aufruf von Hand.
 
 `check.sh` prüft, ohne etwas auszulösen – `public`: Seitenabrufe,
@@ -509,7 +509,7 @@ Am 06.12.2026 entfernt: die Pakete Nginx und PHP (`nginx`, `nginx-common`,
 Webroot und alte Daten), `/etc/nginx`, `/etc/php`, ihre Protokolle samt
 logrotate-Regeln, die Units `fw-alarm-cron.{service,timer}`,
 `/etc/fw-alarm/switched-at`, `~/fw-server-go` und
-`/root/fw-alarm-php-sicherung`. Die Sicherungen der PHP-Daten
-(`fw-alarm-2026…tgz`) gibt es nur noch auf dem PC (`~/fw-alarm-backups`).
+`/root/fw-alarm-php-sicherung`. Die Sicherungen der PHP-Daten auf dem PC
+sind am 06.12.2026 ebenfalls gelöscht.
 `check.sh local` scheitert, sollten Nginx oder PHP-FPM je wieder laufen
 oder eingeschaltet sein. Einen Weg zurück zur PHP-Fassung gibt es nicht.

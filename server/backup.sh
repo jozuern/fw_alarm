@@ -26,8 +26,8 @@
 #
 # Zielordner: FW_BACKUP_DIR  (Standard ~/fw-alarm-backups)
 # Anzahl:     FW_BACKUP_KEEP (Standard 30; ältere Sicherungen dieser Art,
-#             fw-alarm-go-<Zeit>.tgz, werden gelöscht – die der PHP-Fassung,
-#             fw-alarm-<Zeit>.tgz, bleiben unberührt)
+#             fw-alarm-go-<Zeit>.tgz, werden gelöscht – andere Dateien im
+#             Ordner bleiben unberührt)
 # VM und Schlüssel wie bei deploy.sh: FW_DEPLOY_HOST bzw. server/deploy.local,
 # FW_DEPLOY_KEY (Standard ~/.ssh/oci_fw_alarm).
 #

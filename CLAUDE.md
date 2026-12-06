@@ -26,8 +26,8 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
   der VM); den Wächter erledigt das Programm selbst. Bis 11/2026 lief das
   Dashboard als PHP auf dem NAS, bis 03.12.2026 als PHP auf der VM; der
   PHP-Code steht nur noch in der Git-Geschichte, Nginx und PHP sind seit dem
-  06.12.2026 von der VM entfernt (die PHP-Sicherungen liegen nur noch auf dem
-  PC). Einrichtung, Einspielen, Prüfungen, Betrieb: `server/README.md`.
+  06.12.2026 von der VM entfernt (die PHP-Sicherungen auf dem PC sind
+  ebenfalls gelöscht). Einrichtung, Einspielen, Prüfungen, Betrieb: `server/README.md`.
 - **NAS (zu Hause)**: hält keine Daten des Dashboards mehr. Es ist (a) die
   **Brücke** (`nas_bridge/`): reicht die Aufrufe der Box (bis sie neu
   geflasht ist) und alte Kurzbefehl-Links serverseitig an die VM weiter, und
@@ -71,8 +71,6 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
   meldet dieses nur ein neueres Schema, zählt mit Hinweis das `check-state`
   auf der VM) –
   eine gescheiterte löscht keine älteren. Zurückspielen: `server/README.md`.
-  Die PHP-Sicherungen (`fw-alarm-<Zeit>.tgz`, zuletzt die vom Umschalten am
-  03.12.2026) bleiben daneben liegen.
   Tests: `node --test "tests/server/*.test.mjs"` (ssh als Attrappe).
 - **Das Repo ist öffentlich**: keine echten Adressen (NAS, VM) in
   versionierten Dateien, nur Platzhalter (`dein-name.synology.me`, `<NAS>`,
