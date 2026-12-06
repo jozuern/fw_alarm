@@ -2,7 +2,7 @@
 # =============================================================================
 # Außen-Wächter für den Server des FW-Alarm-Dashboards
 # =============================================================================
-# Der Wächter auf dem Server (cron/check_offline.php) meldet, wenn die Box
+# Der Wächter im Server (der Prüf-Lauf von fw-alarm) meldet, wenn die Box
 # schweigt - aber nicht, wenn der Server selbst weg ist (Strom, Internet,
 # DNS, Zertifikat, Webserver). Dann fällt er nämlich mit aus. Dieses Skript
 # schaut deshalb von AUSSEN, von einem ANDEREN Rechner: alle 5 Minuten ein
@@ -13,9 +13,9 @@
 # (Standard "NAS"). Es meldet per Bark an den Status-Key:
 #   - "<Ziel> NICHT ERREICHBAR" nach FAIL_THRESHOLD Fehlschlägen in Folge,
 #                              Erinnerung alle REPEAT_HOURS, einmal "wieder da"
-#   - "<Ziel>-Waechter laeuft nicht" wenn check_offline.php dort länger als
+#   - "<Ziel>-Waechter laeuft nicht" wenn der Wächter dort länger als
 #                              CRON_STALE_S nicht gelaufen ist, bzw.
-#     "<Ziel>-Waechter meldet nichts" wenn in config.php bark_key_status fehlt
+#     "<Ziel>-Waechter meldet nichts" wenn in config.toml bark_key_status fehlt
 #                              (in beiden Fällen würde ein Ausfall der Box
 #                              nicht gemeldet); Erinnerung alle REPEAT_HOURS,
 #                              einmal "laeuft wieder"
@@ -334,11 +334,11 @@ if [ $rc -ne 0 ]; then
         *)  reason="curl-Fehler $rc" ;;
     esac
 elif [ "$http" = "403" ]; then
-    reason="HTTP 403 - Token passt nicht (watcher_token_sha256 in config.php?)"
+    reason="HTTP 403 - Token passt nicht (watcher_token_sha256 in config.toml?)"
 elif [ "$http" = "404" ]; then
     reason="HTTP 404 - api/alive.php fehlt, watcher_token_sha256 nicht gesetzt oder gleich machine_token_sha256"
 elif [ "$http" != "200" ]; then
-    reason="HTTP $http (Webserver/PHP gestoert?)"
+    reason="HTTP $http (Server oder Tunnel gestoert?)"
 elif [ "$(resp_field ok)" != "1" ] || [ "$(resp_field nonce)" != "$nonce" ]; then
     reason="unerwartete Antwort (keine gueltige Rueckmeldung von alive.php)"
 fi
@@ -384,11 +384,11 @@ if [ -z "$reason" ]; then
             || repeat_due "$cron_notified_at"; then
             if [ "$cron_issue" = unconfigured ]; then
                 title="$T-Waechter meldet nichts"
-                text="$stamp Auf $T ist bark_key_status in config.php nicht gesetzt - der Waechter dort meldet dann nichts, ein Ausfall der Box wuerde NICHT gemeldet. Box zuletzt gemeldet: $box_txt. config.php auf $T pruefen."
+                text="$stamp Auf $T ist bark_key_status in config.toml nicht gesetzt - der Waechter dort meldet dann nichts, ein Ausfall der Box wuerde NICHT gemeldet. Box zuletzt gemeldet: $box_txt. config.toml auf $T pruefen."
             else
                 title="$T-Waechter laeuft nicht"
                 if [ "$cron_age" -lt 0 ]; then ran="noch nie"; else ran="seit $(fmt_dur "$cron_age") nicht mehr"; fi
-                text="$stamp Der Waechter auf $T (check_offline.php) lief $ran - ein Ausfall der Box wuerde NICHT gemeldet. Box zuletzt gemeldet: $box_txt. Dort die geplante Aufgabe (Timer) pruefen."
+                text="$stamp Der Waechter auf $T lief $ran - ein Ausfall der Box wuerde NICHT gemeldet. Box zuletzt gemeldet: $box_txt. Dort den Dienst pruefen: systemctl status fw-alarm."
             fi
             if bark_send "$title" "$text"; then
                 cron_notified_at=$now
@@ -397,7 +397,7 @@ if [ -z "$reason" ]; then
         fi
     elif [ "$cron_notified_at" -gt 0 ]; then
         if bark_send "$T-Waechter laeuft wieder" \
-            "$stamp Der Waechter auf $T (check_offline.php) laeuft wieder und meldet Ausfaelle der Box. Box zuletzt gemeldet: $box_txt."; then
+            "$stamp Der Waechter auf $T laeuft wieder und meldet Ausfaelle der Box. Box zuletzt gemeldet: $box_txt."; then
             cron_notified_at=0
             cron_reason=""
         fi
@@ -419,7 +419,7 @@ if [ -z "$reason" ]; then
                 title="$T kann Bark weiterhin nicht erreichen"
             fi
             if bark_send "$title" \
-                "$stamp Manueller REAL ALARM gefaehrdet: Die letzte Meldung des Waechters auf $T an Bark ist gescheitert, seitdem ging keine durch (von hier beobachtet seit ca. $(fmt_dur $(( now - sendfail_since )))). Erreicht $T Bark nicht (Internet/DNS dort?), geht auch der REAL ALARM ueber das Dashboard nicht raus. Alarme der Box laufen direkt an Bark. Sonst bark_key_status in config.php pruefen."; then
+                "$stamp Manueller REAL ALARM gefaehrdet: Die letzte Meldung des Waechters auf $T an Bark ist gescheitert, seitdem ging keine durch (von hier beobachtet seit ca. $(fmt_dur $(( now - sendfail_since )))). Erreicht $T Bark nicht (Internet/DNS dort?), geht auch der REAL ALARM ueber das Dashboard nicht raus. Alarme der Box laufen direkt an Bark. Sonst bark_key_status in config.toml pruefen."; then
                 sendfail_notified_at=$now
             fi
         fi

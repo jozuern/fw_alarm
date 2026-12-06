@@ -213,7 +213,7 @@
   function watchdogState(info, serverTime) {
     if (!info) return null;
     if (!info.configured) {
-      return { warn: true, text: 'nicht konfiguriert (bark_key_status in der Konfiguration des Servers setzen)' };
+      return { warn: true, text: 'nicht konfiguriert (bark_key_status in config.toml setzen)' };
     }
     if (!info.last_run) {
       return { warn: true, text: 'noch nie gelaufen – läuft der Wächter auf dem Server?' };
@@ -1190,8 +1190,8 @@
 
   // keys = keys_list.keys (null/undefined = noch nicht geladen).
   // extra = { names, ids, what } für 'resend'; keysCorrupt: Liste samt
-  // Sicherung auf dem NAS unlesbar - dann sendet das NAS an die Not-Liste aus
-  // config.php (bark_keys_alarm). Im Demo-Modus nicht: Der Demo-Key steht im
+  // Sicherung auf dem Server unlesbar - dann sendet der Server an die Not-Liste
+  // aus config.toml (bark_keys_alarm). Im Demo-Modus nicht: Der Demo-Key steht im
   // Demo-Zustand selbst.
   function alarmQuestion(action, demo, keys, extra) {
     extra = extra || {};

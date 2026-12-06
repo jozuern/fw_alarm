@@ -30,8 +30,8 @@ if [ "$FAKE_ALIVE" = down ]; then
   exit 7
 fi
 nonce=$(sed -n 's/^data-urlencode = "nonce=\\(.*\\)"$/\\1/p' <<<"$cfg")
-printf 'ok=1\\nnonce=%s\\nstored=1\\ncron_age_s=%s\\nbox_age_s=5\\ncron_configured=1\\nnas_send_failed=%s\\n\\n200' \\
-  "$nonce" "\${FAKE_CRON_AGE:-60}" "\${FAKE_SENDFAIL:-0}"
+printf 'ok=1\\nnonce=%s\\nstored=1\\ncron_age_s=%s\\nbox_age_s=5\\ncron_configured=%s\\nnas_send_failed=%s\\n\\n200' \\
+  "$nonce" "\${FAKE_CRON_AGE:-60}" "\${FAKE_CRON_CONFIGURED:-1}" "\${FAKE_SENDFAIL:-0}"
 `);
 writeFileSync(join(bin, 'flock'), '#!/usr/bin/env bash\nexit 0\n');
 chmodSync(join(bin, 'curl'), 0o755);
@@ -112,7 +112,7 @@ test('Wächter auf dem Ziel läuft nicht / läuft wieder', () => {
   assert.equal(w.run({ FAKE_ALIVE: 'up', FAKE_CRON_AGE: '4000' }).code, 0);
   let m = w.sent().at(-1);
   assert.equal(m.title, 'Alarm-Server-Waechter laeuft nicht');
-  assert.match(m.body, /Der Waechter auf Alarm-Server \(check_offline\.php\) lief seit 67 min nicht mehr/);
+  assert.match(m.body, /Der Waechter auf Alarm-Server lief seit 67 min nicht mehr - .*Dort den Dienst pruefen: systemctl status fw-alarm\.$/);
   assert.match(m.body, /ein Ausfall der Box wuerde NICHT gemeldet/);
   assert.doesNotMatch(m.title + m.body, OLD_PLACE);
 
@@ -122,6 +122,15 @@ test('Wächter auf dem Ziel läuft nicht / läuft wieder', () => {
   assert.doesNotMatch(m.title + m.body, OLD_PLACE);
 });
 
+test('Wächter auf dem Ziel ohne bark_key_status: nennt config.toml', () => {
+  const w = makeWatcher(SERVER);
+  assert.equal(w.run({ FAKE_ALIVE: 'up', FAKE_CRON_CONFIGURED: '0' }).code, 0);
+  const m = w.sent().at(-1);
+  assert.equal(m.title, 'Alarm-Server-Waechter meldet nichts');
+  assert.match(m.body, /Auf Alarm-Server ist bark_key_status in config\.toml nicht gesetzt - .*config\.toml auf Alarm-Server pruefen\.$/);
+  assert.doesNotMatch(m.title + m.body, /config\.php|check_offline|Timer/);
+});
+
 test('Ziel kommt nicht zu Bark durch / wieder durch', () => {
   const w = makeWatcher(SERVER);
   assert.equal(w.run({ FAKE_ALIVE: 'up', FAKE_SENDFAIL: '1' }).code, 0);
@@ -129,6 +138,7 @@ test('Ziel kommt nicht zu Bark durch / wieder durch', () => {
   assert.equal(m.title, 'Alarm-Server kann Bark nicht erreichen');
   assert.match(m.body, /Manueller REAL ALARM gefaehrdet/);
   assert.match(m.body, /Erreicht Alarm-Server Bark nicht/);
+  assert.match(m.body, /Sonst bark_key_status in config\.toml pruefen\.$/);
   assert.doesNotMatch(m.title + m.body, OLD_PLACE);
 
   assert.equal(w.run({ FAKE_ALIVE: 'up', FAKE_SENDFAIL: '0' }).code, 0);

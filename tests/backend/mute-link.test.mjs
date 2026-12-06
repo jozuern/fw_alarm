@@ -58,7 +58,7 @@ async function annaMutedSince(seconds) {
 }
 // Die Parameter der Umleitung (Location ist relativ zur aufgerufenen Adresse).
 const redirectOf = (r, from) => new URL(r.headers.get('location'), from);
-// "16.11. um 14:05 Uhr" in der Zeitzone des Servers (config.php: Europe/Berlin).
+// "16.11. um 14:05 Uhr" in der Zeitzone des Servers (config.toml: Europe/Berlin).
 function stamp(seconds) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('de-DE', {
     timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',

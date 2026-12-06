@@ -302,8 +302,8 @@
 
   // ---- Kurzbefehl-Links „Stumm“ / „Laut“ (Geheim-Token, nur Admin) -----------
   // Basis-Adresse wie bisher (muteLinkBase): bevorzugt die öffentliche
-  // Adresse aus config.php (meta public-base) - wer das Dashboard intern über
-  // die NAS-IP öffnet, bekommt trotzdem einen Link, der unterwegs auf dem
+  // Adresse aus config.toml (meta public-base) - wer das Dashboard intern über
+  // eine andere Adresse öffnet, bekommt trotzdem einen Link, der unterwegs auf dem
   // iPhone funktioniert. Immer GENAU ein „/“ am Ende; ungültig/leer ->
   // aktuelle Adresse.
   function muteLinkBase() {

@@ -26,7 +26,7 @@ TARGET_NAME="Alarm-Server"
 # (Der Name der Variable ist historisch - früher wurde das NAS überwacht.)
 NAS_ALIVE_URL="https://alarm.tunero.dev/api/alive.php"
 
-# Klartext des Wächter-Tokens. In config.php des Servers steht nur der
+# Klartext des Wächter-Tokens. In config.toml des Servers steht nur der
 # SHA-256-Hash davon (watcher_token_sha256). Token UND Hash in einem Schritt
 # erzeugen:
 # php -r '$t=bin2hex(random_bytes(32)); echo $t, PHP_EOL, hash("sha256", $t), PHP_EOL;'
@@ -35,7 +35,7 @@ NAS_ALIVE_URL="https://alarm.tunero.dev/api/alive.php"
 WATCHER_TOKEN=""
 
 # Bark-Server (nur https://) und Status-Key des Admins (sinnvollerweise
-# derselbe wie bark_key_status in config.php bzw. BARK_KEY_STATUS in config.h).
+# derselbe wie bark_key_status in config.toml bzw. BARK_KEY_STATUS in config.h).
 BARK_HOST="https://api.day.app"
 BARK_KEY=""
 
@@ -55,7 +55,7 @@ FAIL_THRESHOLD=3
 # (Stunden, 0 = nur einmal). Ganze Zahl.
 REPEAT_HOURS=24
 
-# Ab diesem Alter (Sekunden) gilt der Wächter auf dem Server
-# (check_offline.php) als stehengeblieben (er läuft alle 15 min; 2700 = drei
+# Ab diesem Alter (Sekunden) gilt der Wächter im Server (sein voller
+# Prüf-Lauf) als stehengeblieben (er läuft alle 15 min; 2700 = drei
 # ausgefallene Läufe).
 CRON_STALE_S=2700

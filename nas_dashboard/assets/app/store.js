@@ -231,7 +231,7 @@
   }
 
   // Nachsende-Angebot für die gemerkten nicht Erreichten - nur an Einträge
-  // der gepflegten Liste (id > 0), nicht an die Not-Liste aus config.php.
+  // der gepflegten Liste (id > 0), nicht an die Not-Liste aus config.toml.
   function retryOf(s) {
     const u = s.unreached;
     const r = s.result;
