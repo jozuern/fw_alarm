@@ -5,7 +5,8 @@
 //
 // Umfang: Attestierung nur im Format „none“, Schlüssel nur ES256 (−7) und
 // RS256 (−257), dazu ein CBOR-Leser für genau die Strukturen, die dafür
-// nötig sind (attestationObject, COSE-Schlüssel). Jeder Prüfschritt aus
+// nötig sind (attestationObject, COSE-Schlüssel, Extensions), und Leser für
+// authenticatorData und clientDataJSON. Jeder Prüfschritt aus
 // WebAuthn §7.1 und §7.2 ist eine benannte Prüfung (Entwurf §6), und ein
 // Test beweist für jede, dass ohne sie der passende falsche Fall durchginge.
 //
