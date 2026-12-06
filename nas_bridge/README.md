@@ -124,15 +124,19 @@ Empfänger suchen, dessen `sha256(mute_token)` (bei `t`) bzw. `sha256(key)`
 **letzte** gemerkte Zustand – aber nur, wenn er jünger ist als die letzte
 Stumm-Änderung dieses Empfängers im Verlauf (hat der Kollege es später
 selbst noch einmal versucht, gilt das). Dann auf dem Server ausführen, damit
-das Token ihn nie verlässt:
+das Token ihn nie verlässt – das Token wird abgefragt und über stdin
+übergeben, so steht es weder in der Prozessliste noch in der
+Shell-Geschichte:
 
 ```bash
-curl -s http://127.0.0.1:8080/api/mute.php --data-urlencode t=<Token> --data-urlencode state=<on|off>
+read -rs -p 'Token: ' tok; echo
+printf '%s' "$tok" | sudo curl -s --unix-socket /run/fw-alarm/http.sock http://localhost/api/mute.php --data-urlencode t@- --data-urlencode state=<on|off>
+unset tok
 ```
 
-(Lauscht `fw-alarm` schon auf dem Unix-Socket statt auf Port 8080,
-`server/README.md`: `curl -s --unix-socket /run/fw-alarm/http.sock
-http://localhost/api/mute.php …` mit denselben Feldern, als root.)
+(`fw-alarm` lauscht seit dem 06.12.2026 auf dem Unix-Socket, Port 8080 ist
+frei. Nur nach dem Rückweg zu TCP, `server/README.md`: `curl -s
+http://127.0.0.1:8080/api/mute.php …` mit denselben Feldern, ohne `sudo`.)
 
 Danach die Datei `held_log` löschen.
 

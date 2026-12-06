@@ -1,6 +1,7 @@
 # Prüfungen bei jedem Push auf main und einmal pro Woche.
 # Nur Leserechte, keine Geheimnisse, kein Einspielen, keine Artefakte.
-# Die Aktionen sind an feste Stände gebunden (Version dahinter als Kommentar).
+# Die Aktionen sind an feste Stände gebunden (Version dahinter als Kommentar),
+# ebenso die Werkzeuge (PlatformIO, arduino-cli, ESP32-Core 3.x).
 name: Prüfungen
 
 on:
@@ -13,9 +14,12 @@ on:
 permissions:
   contents: read
 
+# Auf main bekommt jeder Push seinen eigenen Lauf (Gruppe = Commit, nichts
+# wird abgebrochen oder zurückgestellt); anderswo ersetzt ein neuer Push den
+# laufenden Lauf desselben Zweigs.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   go:
@@ -71,15 +75,116 @@ jobs:
       - name: Server-Tests gegen Go
         run: bash tools/test-go.sh
 
+  # Node-Tests: Logik des Dashboards, Skripte unter server/ (mit dem echten
+  # bin/fw-alarm für die Prüfung der Sicherung), Außen-Wächter und NAS-Brücke
+  # (PHP mit cURL).
   node:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - name: PHP mit cURL (für die Brücke)
+        run: |
+          if ! command -v php >/dev/null || ! php -m | grep -qix curl; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends php-cli php-curl
+          fi
+          php --version
+      # Wie tools/test-go.sh: ohne CGO, -trimpath, vendor/ – so läuft auch der
+      # Test der Sicherung mit dem echten Programm (tests/server/go-backup).
+      - name: bin/fw-alarm bauen
+        run: CGO_ENABLED=0 go build -mod=vendor -trimpath -o bin/fw-alarm ./cmd/fw-alarm
       - name: Node-Tests
-        run: node --test "tests/dashboard/*.test.mjs" "tests/server/*.test.mjs" "tests/watcher/*.test.mjs"
+        run: node --test "tests/dashboard/*.test.mjs" "tests/server/*.test.mjs" "tests/watcher/*.test.mjs" "tests/bridge/*.test.mjs"
+
+  # Die Browser-Szenarien (tests/dashboard/e2e/scenarios/) in Chrome ohne
+  # Fenster gegen das gebaute Programm.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: bin/fw-alarm bauen
+        run: CGO_ENABLED=0 go build -mod=vendor -trimpath -o bin/fw-alarm ./cmd/fw-alarm
+      # Ubuntu 24.04 sperrt Namensräume für gewöhnliche Benutzer – ohne sie
+      # startet die Sandbox von Chrome nicht.
+      - name: Chrome vorbereiten
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          else
+            echo "Hinweis: kernel.apparmor_restrict_unprivileged_userns gibt es hier nicht - nichts zu lockern."
+          fi
+          chrome="$(command -v google-chrome || command -v google-chrome-stable)"
+          "$chrome" --version
+          echo "CHROME=$chrome" >> "$GITHUB_ENV"
+      - name: Szenarien
+        env:
+          FW_GO_BIN: ${{ github.workspace }}/bin/fw-alarm
+        run: |
+          rc=0
+          for f in tests/dashboard/e2e/scenarios/*.mjs; do
+            name="$(basename "$f" .mjs)"
+            echo "::group::$name"
+            node tests/dashboard/e2e/run.mjs "$name" --out "$RUNNER_TEMP/e2e-shots" || rc=1
+            echo "::endgroup::"
+          done
+          exit "$rc"
+
+  # Firmware: PlatformIO wie im Projekt (platformio.ini, Core 2.0.17) und
+  # zusätzlich mit dem Arduino-ESP32-Core 3.x (die Firmware soll mit beiden
+  # bauen, Versions-Weichen über ESP_ARDUINO_VERSION_MAJOR). config.h ist die
+  # Vorlage config.example.h (Platzhalter, keine Geheimnisse).
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.platformio
+          key: pio-6.1.19-${{ hashFiles('platformio.ini') }}
+      - name: PlatformIO
+        run: python -m pip install --disable-pip-version-check platformio==6.1.19
+      - name: config.h aus der Vorlage
+        run: cp boss925_alarm_bark/config.example.h boss925_alarm_bark/config.h
+      - name: pio run (Core 2.0.17)
+        run: pio run
+      - uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
+        with:
+          version: 1.5.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.arduino15
+          key: arduino-cli-1.5.1-esp32-3.3.13
+      - name: Arduino-ESP32-Core 3.3.13
+        env:
+          ESP32_INDEX: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+        run: |
+          arduino-cli core update-index --additional-urls "$ESP32_INDEX"
+          arduino-cli core install esp32:esp32@3.3.13 --additional-urls "$ESP32_INDEX"
+      - name: Bauen mit Core 3.3.13 (ESP32 Dev Module)
+        run: arduino-cli compile --fqbn esp32:esp32:esp32 --warnings default boss925_alarm_bark

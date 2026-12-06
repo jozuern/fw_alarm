@@ -1,5 +1,7 @@
 # Der Dashboard-Server neu in Go — Design (Neubau statt Übertragung)
 
+> **Historisch:** umgesetzt, live seit 03.12.2026 (drei ruhige Tage bestätigt am 06.12.2026). Pfade und Namen sind die ihrer Zeit (`server/go/`, `nas_dashboard/`, PHP) – maßgeblich ist CLAUDE.md.
+
 Stand: 17.11.2026 – vom Nutzer freigegeben, nach einer unabhängigen
 Durchsicht überarbeitet (§16); die Durchsicht des Plans hat einzelne Punkte
 nachgeschärft (§17). Nachgezogen am 01.12.2026 auf den gebauten Stand

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fwd, label, lines, makeBench, makeRepo, makeVm, runScript } from './go-vm.mjs';
+import { UNITS, fwd, label, lines, makeBench, makeRepo, makeVm, runScript } from './go-vm.mjs';
 
 const bench = makeBench('fw-go-deploy-');
 after(() => rmSync(bench.tmp, { recursive: true, force: true }));
@@ -144,6 +144,85 @@ test('startet das neue Programm gar nicht, kommt ebenfalls fw-alarm.prev zurück
   assert.equal(r.code, 1, r.out + r.err);
   assert.equal(label(binOf(t)), 'old');
   assert.equal(label(join(t.vm, 'running')), 'old');
+});
+
+test('kennt das vorige Programm das Schema nicht mehr (neueres Schema), wird es NICHT zurückgelegt – eigene Rückgabe, Verweis auf die Anleitung', () => {
+  const t = setup();
+  const r = deploy(t, ['HEAD'], { FAKE_FAIL: 'new-health prev-check-state-schema' });
+  assert.equal(r.code, 5, r.out + r.err);
+  // Der neue Stand bleibt installiert; kein zweiter Neustart mit dem alten Programm.
+  assert.equal(label(binOf(t)), 'new');
+  assert.deepEqual(restarts(t), ['restart fw-alarm']);
+  assert.match(r.err, /Zurück über einen Wechsel des Dateiformats/);
+  assert.doesNotMatch(r.out, /^deployed /m);
+  // Geprüft wurde mit dem vorigen Programm, als fwalarm, gegen die echte Konfiguration.
+  const sudo = lines(join(t.vm, 'sudo.log'));
+  assert.ok(sudo.some((l) => /^fwalarm \S*fw-alarm\.prev check-state --config \S*etc\/fw-alarm\/config\.toml$/.test(l)), sudo.join('\n'));
+});
+
+test('scheitert check-state des vorigen Programms aus einem anderen Grund als dem Schema, läuft der Rückweg trotzdem', () => {
+  const t = setup();
+  const r = deploy(t, ['HEAD'], { FAKE_FAIL: 'new-health prev-check-state' });
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.equal(label(binOf(t)), 'old');
+  assert.equal(label(join(t.vm, 'running')), 'old');
+  assert.deepEqual(restarts(t), ['restart fw-alarm', 'restart fw-alarm']);
+  assert.match(r.err, /nicht am Schema - der Rückweg läuft trotzdem/);
+  assert.match(r.err, /vorige Programm läuft wieder/);
+});
+
+test('der Rückweg prüft vor dem Zurücklegen den Zustand mit dem vorigen Programm', () => {
+  const t = setup();
+  const r = deploy(t, ['HEAD'], { FAKE_FAIL: 'new-health' });
+  assert.equal(r.code, 1, r.out + r.err);
+  const sudo = lines(join(t.vm, 'sudo.log'));
+  const check = sudo.findIndex((l) => /fw-alarm\.prev check-state /.test(l));
+  assert.ok(check >= 0, sudo.join('\n'));
+  assert.equal(label(binOf(t)), 'old');
+});
+
+test('nennt das vorige Programm keinen Stand, zählt beim Rückweg allein "gesund"', () => {
+  const t = setup();
+  const r = deploy(t, ['HEAD'], { FAKE_FAIL: 'new-health old-version' });
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.match(r.err, /vorige Programm läuft wieder \(Stand unbekannt\)/);
+  assert.doesNotMatch(r.err, /ACHTUNG/);
+  assert.equal(label(join(t.vm, 'running')), 'old');
+});
+
+test('weicht eine Unit auf der VM vom Stand ab, wird eingespielt, aber laut gewarnt – Rückgabe 4', () => {
+  for (const u of UNITS) {
+    const t = setup();
+    writeFileSync(join(t.vm, 'etc/systemd/system', u), '[Unit]\nDescription=alt\n');
+    const r = deploy(t, ['HEAD']);
+    assert.equal(r.code, 4, u + r.out + r.err);
+    assert.match(lastLine(r.out), new RegExp(`^deployed ${t.sha}: `));
+    assert.match(r.err, new RegExp(`${u.replace('.', '\\.')} auf der VM weicht`));
+    assert.match(r.err, /setup\.sh/);
+    assert.equal(label(binOf(t)), 'new');
+  }
+  // Fehlt eine Unit ganz, ebenso.
+  const t = setup();
+  rmSync(join(t.vm, 'etc/systemd/system/fw-alarm-ballast.service'));
+  const r = deploy(t, ['HEAD']);
+  assert.equal(r.code, 4, r.out + r.err);
+  assert.match(r.err, /fw-alarm-ballast\.service auf der VM fehlt/);
+});
+
+test('reißt die Verbindung beim Vergleich der Units ab, heißt es "Units nicht geprüft" – nicht "fehlt"', () => {
+  const t = setup();
+  const r = deploy(t, ['HEAD'], { FAKE_SSH_FAIL: 'sha256sum fw-alarm.service' });
+  assert.equal(r.code, 4, r.out + r.err);
+  assert.match(lastLine(r.out), new RegExp(`^deployed ${t.sha}: `));
+  assert.match(r.err, /Units nicht geprüft/);
+  assert.doesNotMatch(r.err, /fehlt oder ist nicht lesbar|Units nicht auf dem Stand/);
+});
+
+test('ssh mit ServerAlive: eine abgerissene Verbindung hängt nicht ewig', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', '..', 'server', 'deploy.sh'), 'utf8');
+  assert.match(src, /ssh_vm\(\) \{ ssh .*-o ServerAliveInterval=15 -o ServerAliveCountMax=4 /);
+  const b = readFileSync(join(import.meta.dirname, '..', '..', 'server', 'backup.sh'), 'utf8');
+  assert.match(b, /ssh_vm\(\) \{ ssh .*-o ServerAliveInterval=15 -o ServerAliveCountMax=4 /);
 });
 
 test('ist auch das zurückgelegte Programm nicht gesund, sagt der Lauf es laut', () => {

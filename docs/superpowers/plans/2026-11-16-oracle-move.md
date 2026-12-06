@@ -1,5 +1,7 @@
 # Oracle Move Implementation Plan
 
+> **Historisch:** Umzug abgeschlossen am 16.11.2026 (Aufräumen 17.11.2026); offen ist nur Task 12 (nach dem Flashen). Pfade und Namen sind die ihrer Zeit (PHP, Nginx, `nas_dashboard/`) – maßgeblich ist CLAUDE.md.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Move the dashboard (unchanged PHP app + all runtime data) from the Synology NAS to the Oracle VM `fw-alarm-watch`, served at `https://alarm.tunero.dev/` through a Cloudflare Tunnel, with the NAS reduced to a data-free bridge (box calls + old mute links) and swapped into the role of outside watcher — without ever sending an alarm by accident.

@@ -63,7 +63,7 @@ function check(env = {}) {
   const root = join(tmp, `vm${seq}`);
   mkdirSync(join(root, 'var-lib-fw-alarm'), { recursive: true });
   const e = { ...GOOD, ...env };
-  writeFileSync(join(root, 'config.toml'), `listen = "${e.FAKE_LISTEN}"\n`);
+  writeFileSync(join(root, 'config.toml'), e.FAKE_CONF_TEXT ?? `listen = "${e.FAKE_LISTEN}"\n`);
   writeFileSync(join(root, 'deployed-rev'), `${e.FAKE_REV} 2026-12-01T10:00:00+01:00\n`);
   put(root, 'fw-alarm', [
     '#!/usr/bin/env bash',
@@ -180,6 +180,31 @@ test('eine Probe-Sperre steht als eigene Zeile da – kein Fehler', () => {
 test('listen auf einem Unix-Socket: auf 8080 darf dann niemand lauschen', () => {
   assert.equal(check({ FAKE_LISTEN: 'unix:/run/fw-alarm/http.sock', FAKE_SS: '' }).line('port'), 'PASS port');
   assert.match(check({ FAKE_LISTEN: 'unix:/run/fw-alarm/http.sock' }).line('port'), /^FAIL port: /);
+});
+
+test('listen wird in jeder TOML-Schreibweise gelesen: "…" und \'…\', Leerzeichen, Kommentar dahinter', () => {
+  const sock = 'unix:/run/fw-alarm/http.sock';
+  for (const text of [
+    `listen = "${sock}"\n`,
+    `listen='${sock}'\n`,
+    `  listen   =   "${sock}"   # seit 06.12.2026\n`,
+    `listen = '${sock}' # Kommentar mit "Anführungszeichen"\n`,
+    `# listen = "127.0.0.1:8080"\nlisten = "${sock}"\n[tabelle]\nlisten = "127.0.0.1:8080"\n`,
+  ]) {
+    // Auf dem Socket: 8080 muss frei sein – lauscht dort jemand, FAIL.
+    assert.equal(check({ FAKE_CONF_TEXT: text, FAKE_SS: '' }).line('port'), 'PASS port', text);
+    assert.match(check({ FAKE_CONF_TEXT: text }).line('port'), /^FAIL port: auf 8080 lauscht noch/, text);
+  }
+  // TCP mit Kommentar und einfachen Anführungszeichen.
+  assert.equal(check({ FAKE_CONF_TEXT: "listen = '127.0.0.1:8080' # Rückweg\n" }).line('port'), 'PASS port');
+  // Ohne listen gilt der Standard 127.0.0.1:8080.
+  assert.equal(check({ FAKE_CONF_TEXT: 'state_dir = "/var/lib/fw-alarm"\n' }).line('port'), 'PASS port');
+});
+
+test('listen, das so nicht lesbar ist, ist ein Fehler – kein stilles Zurückfallen auf 8080', () => {
+  for (const text of ['listen = unix:/run/fw-alarm/http.sock\n', 'listen = "unix:/run/fw-alarm/http.sock\n', 'listen = "127.0.0.1:8080" x\n', 'listen = ""\n']) {
+    assert.match(check({ FAKE_CONF_TEXT: text }).line('port'), /^FAIL port: listen in /, text);
+  }
 });
 
 // Die Anmeldung (CHECK_USER/CHECK_PASS) über die öffentliche Adresse: Bei

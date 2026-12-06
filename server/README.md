@@ -13,7 +13,7 @@ abgelöst; der PHP-Code steht nur noch in der Git-Geschichte.)
 Box (ESP32) ──► NAS-Brücke (bis zum Flashen) ──┐
 Kurzbefehl-Links (alte Adresse) ──► NAS-Brücke ─┤
 Browser, neue Links ────────────────────────────┴─► Cloudflare ══Tunnel══► VM
-                                                      fw-alarm 127.0.0.1:8080 (Benutzer fwalarm)
+                                                      fw-alarm unix:/run/fw-alarm/http.sock (Benutzer fwalarm)
                                                       Zustand /var/lib/fw-alarm, Konfiguration /etc/fw-alarm/config.toml
 NAS (DSM-Aufgabe fw-alarm-watch) ──► prüft den Server alle 5 min von außen
 ```
@@ -41,7 +41,8 @@ NAS (DSM-Aufgabe fw-alarm-watch) ──► prüft den Server alle 5 min von auß
 **Warum nur 1 GB:** Oracle stoppt Always-Free-VMs, die es für unbenutzt hält
 (über 7 Tage CPU, Netz **und** Speicher unter 20 %). Mit 2 GB lag die
 Speicherauslastung bei ca. 21 %, mit 1 GB und PHP bei ca. 40 %, mit
-`fw-alarm` (03.12.2026, Nginx/PHP-FPM aus) bei ca. 37 %. Fällt der Anteil
+`fw-alarm` (03.12.2026, Nginx/PHP-FPM aus) bei ca. 37 %, nach dem
+Entfernen von Nginx und PHP (06.12.2026, Ballast aus) bei ca. 39 %. Fällt der Anteil
 unter 25 %, hält der Dienst `fw-alarm-ballast` zusätzlich Speicher belegt
 (unten). Die Auslagerungsdatei fängt Spitzen ab. Nicht auf „Pay As You Go“
 umstellen – das Konto bleibt kostenlos, solange es ein Free-Tier-Konto ist.
@@ -59,7 +60,8 @@ Konsole unter Compute → Instances lässt sie sich wieder starten.
 | `/etc/fw-alarm/ballast` | nur da, wenn der Speicher-Ballast laufen soll (Oracles 20-%-Regel) | root |
 | `/var/lib/fw-alarm/` | `state.json` (Empfänger, Demo, Einstellungen, Befehle) und `state.prev.json` (Vorfassung), `runtime.json`, `sessions.json`, `history.jsonl` (Verlauf), `recipients.rescue.json` (Not-Kopie der Liste), `config.last-good.toml` | fwalarm 0700 |
 | `/run/fw-alarm/control.sock` | Steuer-Zugang (`health`, `check`, `flush`, `reload`, `stop`) | fwalarm 0600 |
-| `/etc/cloudflared/` | `config.yml` und die Zugangsdatei des Tunnels (`<UUID>.json`, root 0600) | root |
+| `/run/fw-alarm/http.sock` | hier lauscht `fw-alarm` (`listen`), nur `cloudflared` (root) spricht ihn an; Port 8080 ist frei | fwalarm 0600 |
+| `/etc/cloudflared/` | `config.yml` und die Zugangsdatei des Tunnels (`<UUID>.json`, root 0600); `config.yml.tcp` = die Fassung für TCP (Rückweg) | root |
 | `~/fw-server` (Benutzer `ubuntu`) | Kopie dieses Ordners für `setup.sh` und `check.sh local` | ubuntu 0700 |
 | `journalctl -u fw-alarm` | Journal und Zugriffsprotokoll (Pfad ohne Query, nie ein Token) | |
 
@@ -72,8 +74,8 @@ und ohne `SERVICE_RESULT` von systemd meldet es nichts.
 Cookies des Dashboards: Über die öffentliche Adresse (HTTPS) heißen sie
 `__Host-boss925_dashboard` (Sitzung) und `__Host-boss925_device`
 (Geräte-Ausweis) – nur so kann keine andere Seite unter `tunero.dev` eins
-unterschieben. Direkt auf der VM über http (`curl http://127.0.0.1:8080`)
-heißen sie ohne `__Host-`.
+unterschieben. Direkt auf der VM über http (`sudo curl --unix-socket
+/run/fw-alarm/http.sock http://localhost/`) heißen sie ohne `__Host-`.
 
 ## Die Skripte auf die VM
 
@@ -94,10 +96,31 @@ git archive HEAD server | ssh -i ~/.ssh/oci_fw_alarm ubuntu@<IP der VM> 'rm -rf 
 ## Einrichten (neue VM, einmalig)
 
 Die bestehende VM ist eingerichtet; dieser Teil gilt für eine neue
-(z. B. nach Verlust der alten). Voraussetzungen von Hand: Ubuntu 24.04,
-SSH nur mit Schlüssel, 1 GB Auslagerungsdatei, automatische
-Sicherheits-Updates, `python3` (für den Ballast), `cloudflared` aus der
-Paketquelle von Cloudflare.
+(z. B. nach Verlust der alten). Voraussetzungen von Hand: Ubuntu 24.04
+(aarch64) mit SSH nur per Schlüssel (so legt Oracle die Instanz an), dann
+auf der VM:
+
+```bash
+# Zeitzone
+sudo timedatectl set-timezone Europe/Berlin
+# 1 GB Auslagerungsdatei, bleibt nach einem Neustart
+sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+# automatische Sicherheits-Updates, Neustart bei Bedarf um 04:30
+sudo apt-get update && sudo apt-get install -y unattended-upgrades python3
+sudo dpkg-reconfigure -f noninteractive unattended-upgrades
+printf '%s\n' 'Unattended-Upgrade::Automatic-Reboot "true";' 'Unattended-Upgrade::Automatic-Reboot-Time "04:30";' \
+    | sudo tee /etc/apt/apt.conf.d/52fw-alarm-reboot
+# cloudflared aus der Paketquelle von Cloudflare
+sudo mkdir -p --mode=0755 /usr/share/keyrings
+curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' \
+    | sudo tee /etc/apt/sources.list.d/cloudflared.list
+sudo apt-get update && sudo apt-get install -y cloudflared
+```
+
+Prüfen: `swapon --show` (1 GB), `systemctl is-enabled unattended-upgrades`
+(enabled), `cloudflared --version`.
 
 1. Skripte kopieren (oben), dann auf der VM:
    `sudo bash ~/fw-server/setup.sh` – legt den Benutzer `fwalarm`,
@@ -115,10 +138,13 @@ Paketquelle von Cloudflare.
    ```
 
    Hinter dem Tunnel gehören hinein: `public_base_url =
-   "https://alarm.tunero.dev/"`, `trusted_proxies = ["127.0.0.1", "::1"]`,
-   `proxy_client_ip_header = "CF-Connecting-IP"` – ohne die letzten beiden
-   zählte die Login-Bremse alle Besucher als eine Adresse, und das
-   Sitzungs-Cookie ginge ohne `Secure` raus.
+   "https://alarm.tunero.dev/"`, `listen = "unix:/run/fw-alarm/http.sock"`
+   und `proxy_client_ip_header = "CF-Connecting-IP"` – ohne die Kopfzeile
+   zählte die Login-Bremse alle Besucher als eine Adresse (die Datei gilt
+   dann als fehlerhaft). Nur wer zuerst über TCP startet (`listen =
+   "127.0.0.1:8080"`, Standard der Vorlage), braucht zusätzlich
+   `trusted_proxies = ["127.0.0.1", "::1"]` – sonst ginge das
+   Sitzungs-Cookie ohne `Secure` raus.
 4. Zustand: ohne Sicherung beginnt der Server leer (Empfänger im Dashboard
    neu anlegen, jeder Kollege braucht neue Kurzbefehl-Links); mit Sicherung
    wie unter „Sicherung zurückspielen“.
@@ -139,11 +165,12 @@ sudo cloudflared service install
 rm ~/.cloudflared/cert.pem        # wird nur für create/route gebraucht
 ```
 
-Heute zeigt der Tunnel auf `http://127.0.0.1:8080` (`listen =
-"127.0.0.1:8080"` in `config.toml`). Die Vorlage
-`cloudflared/config.yml.example` ist schon die Fassung für den Unix-Socket
-(nächster Abschnitt); bis dahin steht in `config.yml` unter `ingress` die
-Zeile `service: http://127.0.0.1:8080`.
+Der Tunnel zeigt auf den Unix-Socket (`service:
+unix:/run/fw-alarm/http.sock`, wie in der Vorlage
+`cloudflared/config.yml.example`; `listen` in `config.toml` gleich). Für
+den Rückweg zu TCP liegt daneben `/etc/cloudflared/config.yml.tcp` (nächster
+Abschnitt) – auf einer neuen VM einmal als Kopie der `config.yml` mit
+`service: http://127.0.0.1:8080` anlegen.
 
 Die Anmeldedatei `cert.pem` liegt bewusst nicht mehr auf der VM. Für eine
 Änderung am Tunnel (neuer Name, weitere Adresse) einfach erneut
@@ -153,11 +180,13 @@ Die Anmeldedatei `cert.pem` liegt bewusst nicht mehr auf der VM. Für eine
 sudo systemctl restart cloudflared` – alle paar Monate, Cloudflare
 unterstützt Versionen etwa ein Jahr.
 
-### Unix-Socket statt Port 8080 (geplant, noch nicht umgestellt)
+### Unix-Socket statt Port 8080 (umgestellt am 06.12.2026)
 
-Ziel (Entwurf §12.6): `fw-alarm` lauscht nur noch auf
-`/run/fw-alarm/http.sock`, kein anderer Prozess der VM erreicht es über
-TCP. Ein eigener Schritt mit eigener Prüfung, auf der VM:
+Seit dem 06.12.2026 lauscht `fw-alarm` nur noch auf
+`/run/fw-alarm/http.sock` (Entwurf §12.6), kein anderer Prozess der VM
+erreicht es über TCP; auf 8080 lauscht niemand mehr (`check.sh local`
+prüft das). So wurde umgestellt (Vorlage für eine neue VM, die zuerst über
+TCP läuft), auf der VM:
 
 ```bash
 sudo cp -p /etc/cloudflared/config.yml /etc/cloudflared/config.yml.tcp    # für den Rückweg
@@ -171,8 +200,12 @@ sudo bash ~/fw-server/check.sh local
 Vom PC danach `bash server/check.sh public https://alarm.tunero.dev` – nur
 `PASS`. **Rückweg:** `sudo cp -p /etc/cloudflared/config.yml.tcp
 /etc/cloudflared/config.yml`, mit `sudo fw-alarm edit-config` wieder
-`listen = "127.0.0.1:8080"`, dann `sudo systemctl restart fw-alarm
-cloudflared` und dieselben Prüfungen. Vorher klären, als wer `cloudflared`
+`listen = "127.0.0.1:8080"` – und dabei prüfen, dass `trusted_proxies =
+["127.0.0.1", "::1"]` und `proxy_client_ip_header = "CF-Connecting-IP"`
+stehen (über TCP gilt nur der Tunnel auf 127.0.0.1/::1 als Proxy; fehlt
+`trusted_proxies`, teilen sich alle Besucher eine Login-Bremse und das
+Sitzungs-Cookie geht ohne `Secure` raus) –, dann `sudo systemctl restart
+fw-alarm cloudflared` und dieselben Prüfungen. Vorher klären, als wer `cloudflared`
 läuft (`ps -o user= -C cloudflared`): Als root (so richtet es `cloudflared
 service install` ein) darf es den Socket – `fwalarm` 0600 in
 `/run/fw-alarm`, 0750 – öffnen; sonst braucht es eine eigene Gruppe für den
@@ -216,12 +249,19 @@ Programm auf dem PC aus genau diesem Git-Stand (linux/arm64, ohne CGO), holt
 vorher eine Sicherung (`backup.sh`), lässt das neue Programm `check-config`
 und `check-state` gegen die echten Dateien laufen, tauscht in einem
 Schritt, startet neu und fragt `fw-alarm health`. Ist der Server danach
-nicht gesund, legt es das vorige Programm von selbst zurück. Letzte Zeile:
+nicht gesund, legt es das vorige Programm von selbst zurück – aber nur,
+wenn dessen `check-state` den Zustand noch lesen kann. Hat der neue Stand
+`state.json` schon auf ein neueres Schema gehoben, bleibt er (Rückgabe 5,
+„ACHTUNG“): dann sofort `sudo -u fwalarm fw-alarm health` und weiter wie
+unter „Zurück über einen Wechsel des Dateiformats“. Letzte Zeile:
 `deployed <sha>: fw-alarm sha256 <…> ok`. Scheitert nur die Sicherung, wird
 trotzdem eingespielt (Warnung, Rückgabe 3 – dann `bash server/backup.sh`
-von Hand wiederholen). Zurück auf einen älteren Stand:
-`bash server/deploy.sh <älterer-commit>`. Ein laufender „Alarm an alle“
-darf beim Neustart ausreden (bis 40 s).
+von Hand wiederholen). Weichen die Units auf der VM von denen des Stands ab
+(`server/systemd/`), sagt es das am Ende (Rückgabe 4): `deploy.sh` tauscht
+nur das Programm – Units spielt `setup.sh` ein (Skripte neu kopieren, oben,
+dann `sudo bash ~/fw-server/setup.sh && sudo systemctl restart fw-alarm`).
+Zurück auf einen älteren Stand: `bash server/deploy.sh <älterer-commit>`.
+Ein laufender „Alarm an alle“ darf beim Neustart ausreden (bis 40 s).
 
 ```bash
 bash server/backup.sh         # Sicherung nach ~/fw-alarm-backups/fw-alarm-go-<Zeit>.tgz
@@ -233,8 +273,9 @@ eigenen Benutzerordner, nie im Repo, in keinem Cloud-Ordner (das Skript
 verweigert beides). Vorher ruft es auf der VM `fw-alarm flush` und
 `check-state`. Ein Archiv gilt erst nach der Prüfung als Sicherung (lesbar,
 `state.json` und `config.toml` enthalten, mit gebautem `bin/fw-alarm` auch
-`check-state`); scheitert sie, bleibt nichts liegen und keine ältere wird
-gelöscht. Die letzten 30 bleiben (`FW_BACKUP_KEEP`); die Sicherungen der
+`check-state` – ist dieses nur älter als das Programm auf der VM und kennt
+das Schema nicht, zählt mit einem Hinweis die Prüfung auf der VM); scheitert
+sie, bleibt nichts liegen und keine ältere wird gelöscht. Die letzten 30 bleiben (`FW_BACKUP_KEEP`); die Sicherungen der
 PHP-Fassung (`fw-alarm-<Zeit>.tgz`) rührt es nicht an. Nach einer Änderung
 an den Empfängern lohnt ein Aufruf von Hand.
 
@@ -244,9 +285,10 @@ von der Box (TLS 1.2, kein `Accept`) und auf einen Kurzbefehl ohne `Accept`
 (beides muss die App selbst beantworten, nicht Cloudflare); `local` (auf der
 VM, `sudo bash ~/fw-server/check.sh local`) zusätzlich `fw-alarm health`,
 Besitzer und Rechte, eingespielter = laufender Stand, Dienst aktiv und
-eingeschaltet, dass Nginx und PHP-FPM nicht laufen (maskiert oder entfernt)
-und dass auf dem Port nur `fw-alarm` lauscht. Jede Zeile `PASS`/`FAIL`;
-`INFO …` ist kein Fehler.
+eingeschaltet, dass Nginx und PHP-FPM nicht (wieder) laufen und dass – da
+`listen` in `config.toml` der Unix-Socket ist – auf 8080 niemand lauscht
+(bei einer TCP-Adresse: dort nur `fw-alarm`). Die Seitenabrufe gehen dann
+über den Socket. Jede Zeile `PASS`/`FAIL`; `INFO …` ist kein Fehler.
 
 ## Betrieb
 
@@ -260,6 +302,11 @@ sudo bash ~/fw-server/check.sh local     # alles prüfen (nur PASS = gut)
 # Prüf-Läufe seit gestern, bei denen etwas nicht klappte (leer = gut):
 journalctl -u fw-alarm --since yesterday -o cat | grep -E 'SEND_FAILED|WEB_FAIL'
 ```
+
+**Anhalten:** `fw-alarm stop` beendet den Server – unter systemd
+(`Restart=always`) startet er danach sofort neu, es ist also ein Neustart.
+Wirklich anhalten (Wartung, Zurückspielen): `sudo systemctl stop fw-alarm`,
+wieder an: `sudo systemctl start fw-alarm`.
 
 Jeder Prüf-Lauf schreibt EINE Zeile aus festen Kennwörtern ins Journal
 (`Prüf-Lauf zeile=…`, dieselbe Zeile gibt `fw-alarm check` aus): z. B.
@@ -311,7 +358,8 @@ Speichers (`free -m`: (gesamt − verfügbar) / gesamt) über Tage unter 25 %,
 `sudo touch /etc/fw-alarm/ballast && sudo systemctl enable --now
 fw-alarm-ballast` (hält 64 MB belegt, geht bei Knappheit als Erstes). Aus:
 `sudo systemctl disable --now fw-alarm-ballast && sudo rm
-/etc/fw-alarm/ballast`.
+/etc/fw-alarm/ballast`. Ohne die Datei startet die Unit auch eingeschaltet
+nicht (`ConditionPathExists`).
 
 ### Meldung → wo nachsehen
 
@@ -433,7 +481,9 @@ Stumm-Zustände ansehen. `/var/lib/fw-alarm.alt-*` löschen, wenn alles stimmt.
 **Zurück über einen Wechsel des Dateiformats.** Hat ein neueres Programm
 `state.json` auf ein neues Schema gehoben, liegt die alte Fassung als
 `state.schema-<n>.json` daneben. Das ältere Programm liest das neue Schema
-nicht (`deploy.sh <älterer-commit>` verweigert deshalb den Tausch). Dann:
+nicht (`deploy.sh <älterer-commit>` verweigert deshalb den Tausch, und der
+automatische Rückweg von `deploy.sh` legt es dann nicht zurück – Rückgabe
+5). Dann:
 
 ```bash
 sudo systemctl stop fw-alarm
@@ -452,18 +502,14 @@ bash server/deploy.sh <älterer-commit>
 Was nach dem Formatwechsel geändert wurde, fehlt danach (wie bei jeder
 Sicherung).
 
-## Reste der PHP-Fassung auf der VM
+## Reste der PHP-Fassung
 
-Beim Umschalten am 03.12.2026 wurden Nginx und PHP-FPM angehalten,
-abgeschaltet und **maskiert**, der alte Wächter-Timer abgeschaltet. Mit dem
-Aufräumen (Aufgabe 37 des Plans) gehen auf der VM: die Pakete Nginx und PHP
-(`apt-get purge`), `/srv/fw-alarm` (alter Webroot und alte Daten), die
-Units `fw-alarm-cron.*`, die Protokolle von Nginx und PHP und die alten
-Skript-Kopien `~/fw-server-go` (die Kopie heißt jetzt `~/fw-server`, siehe
-oben). Die letzte Sicherung der PHP-Daten (vom Umschalten) liegt in
-`/root/fw-alarm-php-sicherung/` und als Kopie auf dem PC. Ob die Reste noch
-da sind: `dpkg -l nginx php8.3-fpm`, `ls /srv/fw-alarm`. `check.sh local`
-gilt in beiden Fällen als bestanden (maskiert oder entfernt) – es scheitert
-nur, wenn Nginx oder PHP-FPM wieder laufen oder eingeschaltet sind oder
-außer `fw-alarm` jemand auf dem Port lauscht. Einen Weg zurück zur
-PHP-Fassung gibt es nicht mehr.
+Am 06.12.2026 entfernt: die Pakete Nginx und PHP (`nginx`, `nginx-common`,
+`php-common`, `php8.3-*`, per `apt-get purge`), `/srv/fw-alarm` (alter
+Webroot und alte Daten), `/etc/nginx`, `/etc/php`, ihre Protokolle samt
+logrotate-Regeln, die Units `fw-alarm-cron.{service,timer}`,
+`/etc/fw-alarm/switched-at`, `~/fw-server-go` und
+`/root/fw-alarm-php-sicherung`. Die Sicherungen der PHP-Daten
+(`fw-alarm-2026…tgz`) gibt es nur noch auf dem PC (`~/fw-alarm-backups`).
+`check.sh local` scheitert, sollten Nginx oder PHP-FPM je wieder laufen
+oder eingeschaltet sein. Einen Weg zurück zur PHP-Fassung gibt es nicht.

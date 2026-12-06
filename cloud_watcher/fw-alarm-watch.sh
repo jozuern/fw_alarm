@@ -8,9 +8,10 @@
 # schaut deshalb von AUSSEN, von einem ANDEREN Rechner: alle 5 Minuten ein
 # POST an api/alive.php des Servers.
 #   Bis 11/2026: Cloud-VM (systemd-Timer) überwacht das NAS.
-#   Seit dem Umzug: NAS (DSM-Aufgabe) überwacht den Server auf der Cloud-VM.
+#   Seit dem Umzug: NAS (DSM-Aufgabe als root) überwacht den Server auf der
+#   Oracle-VM (Einrichtung: cloud_watcher/README.md).
 # Wie das überwachte Ziel in den Meldungen heißt, steht in TARGET_NAME
-# (Standard "NAS"). Es meldet per Bark an den Status-Key:
+# (Standard "Alarm-Server"). Es meldet per Bark an den Status-Key:
 #   - "<Ziel> NICHT ERREICHBAR" nach FAIL_THRESHOLD Fehlschlägen in Folge,
 #                              Erinnerung alle REPEAT_HOURS, einmal "wieder da"
 #   - "<Ziel>-Waechter laeuft nicht" wenn der Wächter dort länger als
@@ -41,17 +42,20 @@
 #
 # Bark-Texte bewusst ASCII (ae/oe/ue): Bark stellt Umlaute nicht sauber dar.
 #
-# Aufruf:  fw-alarm-watch           ein Prüflauf (so ruft es der Timer auf)
-#          fw-alarm-watch --test    schickt eine Probe-Meldung an Bark
+# Aufruf:  fw-alarm-watch.sh         ein Prüflauf (so ruft es die DSM-Aufgabe
+#                                    alle 5 Minuten auf)
+#          fw-alarm-watch.sh --test  schickt eine Probe-Meldung an Bark
 # Exit:    0 = Lauf erledigt (auch wenn das Ziel nicht erreichbar war),
 #          1 = Zustand nicht speicherbar bzw. Probe-Meldung gescheitert,
 #          2 = Konfiguration fehlt oder ist ungültig (dann kein Aufruf)
-# Konfiguration: /etc/fw-alarm-watch.conf (Vorlage: fw-alarm-watch.conf.example)
+# Konfiguration: FW_WATCH_CONF, Zustand: STATE_DIRECTORY (die DSM-Aufgabe
+# setzt beide; Standard ist der Ordner auf dem NAS, Vorlage der
+# Konfiguration: fw-alarm-watch.conf.example)
 # =============================================================================
 set -u
 
-CONF="${FW_WATCH_CONF:-/etc/fw-alarm-watch.conf}"
-STATE_DIR="${STATE_DIRECTORY:-/var/lib/fw-alarm-watch}"
+CONF="${FW_WATCH_CONF:-/volume1/@fw_alarm_watch/fw-alarm-watch.conf}"
+STATE_DIR="${STATE_DIRECTORY:-/volume1/@fw_alarm_watch/state}"
 STATE="$STATE_DIR/state"
 
 # ---- Als root nur mit Dateien, die sonst niemand ändern kann -------------------
@@ -62,7 +66,7 @@ STATE="$STATE_DIR/state"
 # Web-Benutzer "http" in den Freigaben web und web_packages schreiben.
 # Deshalb: alles muss root gehören und darf für Gruppe und Andere nicht
 # schreibbar sein, sonst endet der Lauf, BEVOR irgendetwas gelesen wird.
-# (Unter systemd läuft das Skript als eigener Benutzer - dann entfällt das.)
+# (Als gewöhnlicher Benutzer, etwa bei einer Probe von Hand, entfällt das.)
 if [ "$(id -u)" = "0" ]; then
     self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null) || self="${BASH_SOURCE[0]}"
     for f in "$self" "$(dirname "$self")" "$CONF" "$(dirname "$CONF")" "$STATE_DIR"; do
@@ -89,7 +93,7 @@ BARK_LEVEL="active"        # passive | active | timeSensitive | critical
 FAIL_THRESHOLD=3           # Fehlschläge in Folge bis zur Meldung (Takt 5 min)
 REPEAT_HOURS=24            # Erinnerung, solange das Ziel weg bleibt (0 = nie)
 CRON_STALE_S=2700          # 45 min = drei ausgefallene 15-min-Läufe
-TARGET_NAME="NAS"          # Name des überwachten Ziels in den Meldungen
+TARGET_NAME="Alarm-Server" # Name des überwachten Ziels in den Meldungen
 NAS_ALIVE_URL=""           # (der Name der Variable ist historisch: Adresse
                            # von api/alive.php des überwachten Ziels)
 WATCHER_TOKEN=""
@@ -147,7 +151,7 @@ done
 now=$(date +%s)
 stamp=$(date '+[%d.%m.%Y %H:%M]')
 
-# ---- Sperre gegen parallele Läufe (Timer + Handaufruf) -------------------------
+# ---- Sperre gegen parallele Läufe (DSM-Aufgabe + Handaufruf) -------------------
 # Liegt im Zustandsverzeichnis: Ist das nicht beschreibbar, scheitert schon
 # das hier - und das ist genau der Fall "Zustand nicht speicherbar".
 if ! exec 9>"$STATE_DIR/lock"; then

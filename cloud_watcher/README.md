@@ -80,29 +80,75 @@ Voraussetzungen auf dem NAS (bei DSM 7 vorhanden): `bash` ≥ 4.3, `curl` ≥ 7.
    (`TARGET_NAME`, `NAS_ALIVE_URL` = Adresse von `api/alive.php` des
    Dashboards, `WATCHER_TOKEN`, `BARK_KEY`). LF-Zeilenenden – unter Windows
    bearbeitet: `sed -i 's/\r$//' fw-alarm-watch.conf`.
-3. **Bereitlegen:** Skript und Konfiguration per SMB in einen
-   Zwischenordner kopieren, z. B. `\\<NAS>\web_packages\fw_alarm_watch_stage\`,
-   und die Prüfsumme des Skripts notieren (`sha256sum fw-alarm-watch.sh`).
-   Der Zwischenordner ist für den Web-Benutzer lesbar – deshalb gleich
-   weiter mit Schritt 4.
+3. **Bereitlegen (auf dem PC):** Das Skript aus dem Repo (LF-Zeilenenden,
+   `.gitattributes`) und die ausgefüllte Konfiguration in einen Ordner legen
+   und dort **beide Prüfsummen notieren** – vor dem Kopieren auf das NAS:
+   ```bash
+   sed -i 's/\r$//' fw-alarm-watch.conf      # nur nötig, wenn unter Windows bearbeitet
+   sha256sum fw-alarm-watch.sh fw-alarm-watch.conf
+   ```
+   Dann beide Dateien per SMB in einen Zwischenordner auf dem NAS kopieren –
+   möglichst einen, in den der Web-Benutzer `http` **nicht** schreiben (und
+   den er nicht lesen) kann, z. B. den eigenen Benutzerordner
+   `\\<NAS>\home\fw_alarm_watch_stage\` (auf dem NAS
+   `/volume1/homes/<Benutzer>/fw_alarm_watch_stage`; dafür muss in DSM der
+   Benutzer-Home-Dienst eingeschaltet sein). Nur wenn das nicht geht:
+   `\\<NAS>\web_packages\fw_alarm_watch_stage\` – dort kann `http` die
+   Konfiguration (Token, Bark-Key) lesen und die Dateien unterwegs
+   austauschen; die Prüfung in Schritt 4 fängt einen Austausch ab, das
+   Mitlesen nicht. Danach gleich weiter mit Schritt 4.
 4. **Einmalige DSM-Aufgabe als root** (Systemsteuerung → Aufgabenplaner →
    Erstellen → Geplante Aufgabe → Benutzerdefiniertes Skript; anlegen, einmal
-   „Ausführen“, danach löschen):
+   „Ausführen“, danach löschen). Die Zeilen zwischen `<<'EOF'` und `EOF`
+   sind genau die Ausgabe von `sha256sum` aus Schritt 3. Alle Zeilen ohne
+   Einrückung in das Feld der Aufgabe einfügen – vor allem das schließende
+   `EOF` muss ganz am Zeilenanfang stehen, sonst endet das Here-Dokument
+   nicht und verschluckt den Rest des Skripts. Jede eingetragene Datei
+   wird einzeln geprüft; eine Zeile, die keine 64-stellige Prüfsumme samt
+   einem der beiden Dateinamen ist, bricht ab:
    ```sh
-   set -e
-   S=/volume1/web_packages/fw_alarm_watch_stage
+   set -eu
+   S=/volume1/homes/<Benutzer>/fw_alarm_watch_stage
    D=/volume1/@fw_alarm_watch
-   echo "<sha256 des Skripts>  $S/fw-alarm-watch.sh" | sha256sum -c -
-   mkdir -p $D/state
-   cp $S/fw-alarm-watch.sh $S/fw-alarm-watch.conf $D/
-   chown -R root:root $D
-   chmod 700 $D $D/state $D/fw-alarm-watch.sh
-   chmod 600 $D/fw-alarm-watch.conf
-   rm -rf $S
+   umask 077
+   mkdir -p "$D/state"
+   chown root:root "$D" "$D/state"
+   chmod 700 "$D" "$D/state"
+   rm -rf "$D/neu" && mkdir "$D/neu" && cd "$D/neu"
+   cat > "$D/pruefsummen" <<'EOF'
+   <Prüfsumme>  fw-alarm-watch.sh
+   <Prüfsumme>  fw-alarm-watch.conf
+   EOF
+   weg() { cd /; rm -rf "$D/neu" "$D/pruefsummen"; echo "$1 - nichts installiert" >&2; exit 1; }
+   # Je Zeile: 1. kopieren (einem Verweis nicht folgen), 2. Besitzer und
+   # Rechte, 3. erst dann die Kopie gegen ihre Prüfsumme prüfen
+   n=0
+   while read -r sum name; do
+       [ -n "$sum$name" ] || continue
+       name=${name#\*}   # sha256sum unter Windows schreibt "*" vor den Namen
+       case "$name" in
+           fw-alarm-watch.sh | fw-alarm-watch.conf) ;;
+           *) weg "unbekannte Zeile in den Prüfsummen: '$sum $name'" ;;
+       esac
+       printf '%s\n' "$sum" | grep -Eq '^[0-9a-f]{64}$' || weg "Prüfsumme für $name ist keine 64-stellige Hex-Zahl"
+       cp -P "$S/$name" "$name" || weg "$name fehlt im Zwischenordner"
+       { [ -f "$name" ] && [ ! -L "$name" ]; } || weg "$name ist keine gewöhnliche Datei"
+       chown root:root "$name"
+       chmod 600 "$name"
+       [ "$(sha256sum < "$name" | cut -c1-64)" = "$sum" ] || weg "Prüfsumme von $name falsch"
+       n=$((n + 1))
+   done < "$D/pruefsummen"
+   [ "$n" -gt 0 ] || weg "keine Prüfsumme eingetragen"
+   [ ! -f fw-alarm-watch.sh ] || chmod 700 fw-alarm-watch.sh
+   mv -f ./* "$D/"
+   cd / && rm -rf "$D/neu" "$D/pruefsummen" "$S"
    ```
-   Die Prüfsumme stellt sicher, dass genau das Skript aus dem Repo
-   installiert wird. Ist der Zwischenordner danach verschwunden, lief alles
-   durch.
+   Geprüft werden die **Kopien** im Ordner, der nur root gehört – was danach
+   im Zwischenordner geschieht, ändert sie nicht mehr. Stimmt eine
+   Prüfsumme nicht, löscht die Aufgabe die Kopien und installiert nichts
+   (das bisher installierte Skript bleibt unverändert). Ist der
+   Zwischenordner danach verschwunden, lief alles durch; sonst zeigt DSM
+   unter „Aktion → Ergebnis anzeigen“ den Grund.
 5. **Wiederkehrende DSM-Aufgabe als root**, täglich, alle 5 Minuten:
    ```sh
    FW_WATCH_CONF=/volume1/@fw_alarm_watch/fw-alarm-watch.conf STATE_DIRECTORY=/volume1/@fw_alarm_watch/state /bin/bash /volume1/@fw_alarm_watch/fw-alarm-watch.sh > /volume1/@fw_alarm_watch/last-run.log 2>&1
@@ -114,39 +160,11 @@ Voraussetzungen auf dem NAS (bei DSM 7 vorhanden): `bash` ≥ 4.3, `curl` ≥ 7.
    Grund unter „Aktion → Ergebnis anzeigen“ (dafür in den Einstellungen des
    Aufgabenplaners die Ausgabe speichern lassen).
 
-**Aktualisieren:** neues Skript wie in Schritt 3–4 bereitlegen und die
-einmalige Aufgabe erneut ausführen (ohne die Zeilen für die Konfiguration,
-wenn sie bleiben soll).
-
-## Alternative: Linux-VM mit systemd
-
-So lief es bis 11/2026 (VM überwacht NAS); der Weg taugt für jeden Linux-Rechner
-mit systemd. Hier läuft das Skript als eigener Benutzer `fwwatch`, nicht als
-root – die Rechteprüfung oben entfällt dann.
-
-| Datei | Ziel |
-|---|---|
-| `fw-alarm-watch.sh` | `/usr/local/bin/fw-alarm-watch` (755, root) |
-| `fw-alarm-watch.service`, `fw-alarm-watch.timer` | `/etc/systemd/system/` |
-| `fw-alarm-watch.conf.example` | Vorlage für `/etc/fw-alarm-watch.conf` (640, root:fwwatch) – **enthält Geheimnisse, nie ins Git** |
-
-Die Dateien in einen eigenen Ordner im Home-Verzeichnis kopieren (nicht nach
-`/tmp` – die Konfiguration enthält Token und Bark-Key), dann:
-
-```bash
-sed -i 's/\r$//' fw-alarm-watch.sh fw-alarm-watch.service fw-alarm-watch.timer fw-alarm-watch.conf
-sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin fwwatch
-sudo install -m 755 fw-alarm-watch.sh /usr/local/bin/fw-alarm-watch
-sudo install -m 644 fw-alarm-watch.service fw-alarm-watch.timer /etc/systemd/system/
-sudo install -m 640 -o root -g fwwatch fw-alarm-watch.conf /etc/fw-alarm-watch.conf
-rm -f fw-alarm-watch.conf                                   # enthält Token + Bark-Key
-sudo install -d -m 700 -o fwwatch -g fwwatch /var/lib/fw-alarm-watch
-sudo systemctl daemon-reload
-sudo -u fwwatch /usr/local/bin/fw-alarm-watch --test        # Probe-Meldung an Bark
-sudo systemctl start fw-alarm-watch.service                 # ein echter Prüflauf
-journalctl -u fw-alarm-watch.service -n 5                   # muss „OK http=200 …“ zeigen
-sudo systemctl enable --now fw-alarm-watch.timer
-```
+**Aktualisieren:** genauso wie Schritt 3–4 – nur die neuen Dateien
+bereitlegen, ihre Prüfsummen auf dem PC notieren und in der einmaligen
+Aufgabe zwischen `<<'EOF'` und `EOF` nur deren Zeilen eintragen (soll die
+Konfiguration bleiben, nur die Zeile für `fw-alarm-watch.sh`). Erst prüfen,
+dann ersetzen: Bei einer falschen Prüfsumme bleibt der bisherige Stand.
 
 ## Betrieb
 
@@ -179,6 +197,9 @@ sudo systemctl enable --now fw-alarm-watch.timer
 node --test "tests/watcher/*.test.mjs"
 ```
 
-Prüft die Meldungstexte mit `TARGET_NAME`, die Prüfung der Konfiguration und
-die Rechteprüfung als root (curl, flock, id und stat sind dabei Attrappen –
-es gibt keinen Netzzugriff).
+Prüft die Meldungstexte mit `TARGET_NAME`, die Schwelle von Fehlschlägen,
+was als Fehlschlag zählt (keine Verbindung, HTTP-Fehler, falsche Nonce,
+`ok=0`), die Wiederholung einer gescheiterten Bark-Meldung, eine Antwort
+eines älteren `alive.php`, die Prüfung der Konfiguration und die
+Rechteprüfung als root (curl, flock, sleep, id und stat sind dabei
+Attrappen – es gibt keinen Netzzugriff).

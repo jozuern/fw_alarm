@@ -8,7 +8,12 @@
 // Es antwortet auf version, check-config, check-state, flush und health;
 // FAKE_FAIL="<Etikett>-<Befehl> …" lässt einzelne Aufrufe scheitern
 // (Etikett new = frisch gebaut, old = vorher installiert; <Etikett>-start:
-// systemctl kann dieses Programm nicht starten).
+// systemctl kann dieses Programm nicht starten; prev-<Befehl>: nur der
+// Aufruf als fw-alarm.prev scheitert, etwa prev-check-state;
+// prev-<Befehl>-schema: ebenso, mit der Meldung "neueres Schema").
+// FAKE_SSH_FAIL=<Teilstück>: ein ssh-Aufruf, dessen Befehl es enthält,
+// scheitert wie eine abgerissene Verbindung (Rückgabe 255).
+// Die VM hat die systemd-Units des Repos unter /etc/systemd/system/.
 // Keine echte VM, kein echtes ssh, kein Netz.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +25,7 @@ export const fwd = (p) => p.replace(/\\/g, '/');
 const SSH = String.raw`#!/usr/bin/env bash
 for a in "$@"; do cmd=$a; done
 printf '%s\n' "$cmd" >> "$FAKE_SSH_LOG"
+if [ -n "${'$'}{FAKE_SSH_FAIL:-}" ] && [[ "$cmd" == *"$FAKE_SSH_FAIL"* ]]; then exit 255; fi
 unix() { cygpath -u "$1" 2>/dev/null || printf '%s' "$1"; }
 vm=$(unix "$FAKE_VM")
 map() {
@@ -112,8 +118,15 @@ label=${label}
 cmd=$1
 printf '%s %s\n' "$label" "$*" >> "$FAKE_VM/fw-alarm.log"
 fails() { case " ${'$'}{FAKE_FAIL:-} " in *" $1 "*) return 0 ;; esac; return 1; }
+case "$0" in
+    *.prev)
+        if fails "prev-$cmd-schema"; then echo "Fehler: state.json hat ein neueres Schema als dieses Programm: Schema 2 (prev)" >&2; exit 1; fi
+        if fails "prev-$cmd"; then echo "Fehler: $cmd (prev)" >&2; exit 1; fi ;;
+esac
 case "$cmd" in
-    version) echo "${version}" ;;
+    version)
+        if fails "$label-version"; then exit 1; fi
+        echo "${version}" ;;
     check-config|check-state|flush)
         if fails "$label-$cmd"; then echo "Fehler: $cmd ($label)" >&2; exit 1; fi
         echo "ok $cmd ($label)" ;;
@@ -172,6 +185,8 @@ export function makeBench(prefix) {
   return { tmp, bin, vmbin, template };
 }
 
+export const UNITS = ['fw-alarm.service', 'fw-alarm-ballast.service'];
+
 let seq = 0;
 // Eine VM: /usr/local/bin/fw-alarm = altes Programm (läuft), Konfiguration
 // und ein Zustand. old = false: frische VM ohne Programm und Dienst.
@@ -186,6 +201,7 @@ export function makeVm(bench, { old = true } = {}) {
     chmodSync(join(vm, 'usr/local/bin/fw-alarm'), 0o755);
     writeFileSync(join(vm, 'running'), fakeProgram('old', 'alt0000'));
     writeFileSync(join(vm, 'etc/systemd/system/multi-user.target.wants/fw-alarm.service'), '');
+    for (const u of UNITS) writeFileSync(join(vm, 'etc/systemd/system', u), readFileSync(new URL(`../../server/systemd/${u}`, import.meta.url)));
     writeFileSync(join(vm, 'etc/fw-alarm/config.toml'), 'state_dir = "/var/lib/fw-alarm"\n');
     writeFileSync(join(vm, 'var/lib/fw-alarm/state.json'), '{"schema": 1, "recipients": []}\n');
     writeFileSync(join(vm, 'var/lib/fw-alarm/history.jsonl'), '{"event":"created","log_at":1}\n');
@@ -193,7 +209,7 @@ export function makeVm(bench, { old = true } = {}) {
   return { vm, dest: join(bench.tmp, `ziel${seq}`), sshLog: join(vm, 'ssh.log'), goLog: join(vm, 'go.log') };
 }
 
-// Eigenes kleines Repo mit server/ (deploy.sh, backup.sh), go.mod und
+// Eigenes kleines Repo mit server/ (deploy.sh, backup.sh, systemd/), go.mod und
 // einem lokalen "origin" (kein Netz). core.autocrlf=true und core.eol=crlf
 // stehen in seiner Konfiguration: Nur ein git archive mit beiden -c-Schaltern
 // liefert den Quellbaum ohne CR.
@@ -212,8 +228,9 @@ export function makeRepo(bench, t, files = {}) {
     writeFileSync(join(work, name), content);
   }
   mkdirSync(join(work, 'server'), { recursive: true });
-  for (const f of ['deploy.sh', 'backup.sh']) {
+  for (const f of ['deploy.sh', 'backup.sh', ...UNITS.map((u) => `systemd/${u}`)]) {
     const src = new URL(`../../server/${f}`, import.meta.url);
+    mkdirSync(join(work, 'server', f, '..'), { recursive: true });
     if (existsSync(src)) writeFileSync(join(work, 'server', f), readFileSync(src));
   }
   const git = (args, cwd = work) => {
@@ -257,6 +274,7 @@ export function runScript(bench, t, script, args, env = {}, cwd = undefined) {
       FAKE_CUT: '',
       FAKE_TAR_EXIT: '',
       FAKE_GO_FAIL: '',
+      FAKE_SSH_FAIL: '',
       ...env,
     },
   });

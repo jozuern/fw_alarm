@@ -1,14 +1,19 @@
 <?php
 // Test-Gegenstelle für die Brücken-Tests: spielt den neuen Server.
-// Start: BRIDGE_UP_LOG=<datei> php -S 127.0.0.1:8791 upstream.php
-// Jeder Aufruf = eine JSON-Zeile im Log (Methode, Pfad, Query, Kopfzeilen,
-// Rumpf). Die Antwort richtet sich nach der Query:
+// Start: BRIDGE_UP_LOG=<datei> BRIDGE_UP_ID=<kennung> php -S 127.0.0.1:<port> upstream.php
+// /__bereit nennt nur die Kennung (der Test erkennt daran SEINEN Server).
+// Jeder andere Aufruf = eine JSON-Zeile im Log (Methode, Pfad, Query,
+// Kopfzeilen, Rumpf). Die Antwort richtet sich nach der Query:
 //   code=<n>     dieser Statuscode
 //   forbidden=1  403 mit dem Rumpf der App bei falschem Maschinen-Token ("FORBIDDEN")
 //   cfm=1        zusätzlich die Kopfzeile "cf-mitigated: challenge"
 //   redirect=1   303 mit relativer Location, CSP und einem Cookie
 //   slow=<s>     erst nach s Sekunden antworten
 //   sonst        200 text/plain "ok=1\nnonce=<nonce aus dem POST>"
+if (parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) === '/__bereit') {
+    header('Content-Type: text/plain; charset=utf-8');
+    exit((string)getenv('BRIDGE_UP_ID'));
+}
 $headers = [];
 foreach (getallheaders() as $name => $value) {
     $headers[strtolower($name)] = $value;

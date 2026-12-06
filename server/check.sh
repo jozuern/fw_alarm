@@ -15,9 +15,11 @@
 # = eingespielter Stand = Stand des laufenden Servers; Dienst aktiv und
 # eingeschaltet; nginx und php8.3-fpm nicht aktiv und maskiert oder gar
 # nicht installiert, der Wächter-Timer der PHP-Fassung weder aktiv noch
-# eingeschaltet (oder fort); auf
-# 127.0.0.1:8080 (bzw. der Adresse aus listen) lauscht fw-alarm und sonst
-# niemand. Danach die Seitenabrufe gegen den Server direkt.
+# eingeschaltet (oder fort); listen aus config.toml: Seit dem 06.12.2026 ist
+# das der Unix-Socket (unix:/run/fw-alarm/http.sock) – dann lauscht auf 8080
+# niemand mehr; bei einer TCP-Adresse (Rückweg, Standard 127.0.0.1:8080)
+# lauscht dort fw-alarm und sonst niemand. Danach die Seitenabrufe gegen den
+# Server direkt (über den Socket bzw. die Adresse).
 # public: die Seitenabrufe über die öffentliche Adresse, dazu ein Aufruf wie
 # von der Box (TLS 1.2, kein Accept), ein Kurzbefehl ohne Accept und TLS 1.2.
 #
@@ -117,12 +119,37 @@ if [ "$mode" = local ]; then
     if [ -z "$bad" ]; then pass old-services; else fail old-services "noch aktiv, eingeschaltet oder nicht maskiert:$bad"; fi
 
     # --- Port: genau fw-alarm -----------------------------------------------
-    listen="$(sed -n 's/^listen[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$conf" 2>/dev/null | tail -n 1)"
-    listen="${listen:-127.0.0.1:8080}"
+    # listen aus config.toml: nur Schlüssel vor der ersten [Tabelle], Wert in
+    # "…" oder '…', danach höchstens ein Kommentar. Fehlt die Zeile, gilt der
+    # Standard des Programms; steht sie da, ist aber so nicht lesbar: FAIL.
+    listen_raw="$(awk '
+        /^[ \t]*\[/ { exit }
+        /^[ \t]*listen[ \t]*=/ { n++ }
+        {
+            if (!match($0, /^[ \t]*listen[ \t]*=[ \t]*/)) next
+            rest = substr($0, RLENGTH + 1)
+            q = substr(rest, 1, 1)
+            if (q != "\"" && q != "\047") { v = ""; ok = 0; next }
+            rest = substr(rest, 2)
+            i = index(rest, q)
+            if (i == 0 || substr(rest, i + 1) !~ /^[ \t]*(#.*)?$/) { v = ""; ok = 0; next }
+            v = substr(rest, 1, i - 1); ok = 1
+        }
+        END { if (n == 0) print "-"; else if (ok) print "=" v; else print "?" }
+    ' "$conf" 2>/dev/null)"
+    listen_bad=""
+    case "$listen_raw" in
+        "=") listen_bad="listen in $conf ist leer" ;;
+        =*) listen="${listen_raw#=}" ;;
+        "-" | "") listen="127.0.0.1:8080" ;;
+        *) listen_bad="listen in $conf nicht lesbar (erwartet listen = \"…\")" ;;
+    esac
     sockets="$(ss -ltnpH 2>/dev/null || true)"
     on_port() { awk -v p=":$1" '{ n = length($4) - length(p); if (n > 0 && substr($4, n + 1) == p) print }' <<<"$sockets"; }
-    port_bad=""
+    port_bad="$listen_bad"
+    [ -z "$listen_bad" ] || listen="ungelesen:"
     case "$listen" in
+        ungelesen:) ;;
         unix:*)
             sock="${listen#unix:}"
             curl_via=(--unix-socket "$sock")

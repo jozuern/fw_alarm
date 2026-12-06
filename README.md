@@ -27,7 +27,7 @@ stören" aktiv ist.**
 8. [Testen](#8-testen)
 9. [Was die Einstellungen bedeuten](#9-was-die-einstellungen-bedeuten)
 10. [Heartbeat: der „ich lebe noch"-Ping](#10-heartbeat-der-ich-lebe-noch-ping)
-11. [NAS-Dashboard: Fernüberwachung und manueller Test](#11-nas-dashboard-fernüberwachung-und-manueller-test)
+11. [Dashboard: Fernüberwachung und manueller Test](#11-dashboard-fernüberwachung-und-manueller-test)
 12. [Troubleshooting (wenn etwas nicht klappt)](#12-troubleshooting)
 13. [Sicherheit & offene Punkte (TODO)](#13-sicherheit--offene-punkte-todo)
 
@@ -57,9 +57,9 @@ Stell dir eine Kette aus vier Gliedern vor:
 Mehr „Magie" steckt nicht dahinter. Es wird **kein Funk dekodiert** – der ESP32
 „hört" nur, ob der Schalter im Lader auf oder zu ist.
 
-Optional gibt es zusätzlich ein kleines **NAS-Dashboard**. Die Box bleibt dabei
-weiterhin **outbound-only**: Sie pusht Status zum NAS und pollt dort auf manuelle
-Befehle. Das Dashboard ist nur Überwachung und manueller Test/Trigger; der
+Optional gibt es zusätzlich ein kleines **Dashboard** auf einem Server im
+Internet (Abschnitt 11). Die Box bleibt dabei weiterhin **outbound-only**: Sie
+pusht Status zum Server und pollt dort auf manuelle Befehle. Das Dashboard ist nur Überwachung und manueller Test/Trigger; der
 eigentliche Bark-Alarmweg funktioniert unabhängig davon weiter.
 
 ---
@@ -243,7 +243,7 @@ static const char* BARK_KEYS_ALARM[] = {
 ```
 
 > 📋 `BARK_KEYS_ALARM` ist seit der Dashboard-Empfängerverwaltung nur noch die
-> **Startliste** für den allerersten Boot. Sobald im NAS-Dashboard Empfänger
+> **Startliste** für den allerersten Boot. Sobald im Dashboard Empfänger
 > gepflegt sind, übernimmt der ESP32 diese Liste automatisch und dauerhaft
 > (siehe Abschnitt 11).
 
@@ -253,18 +253,20 @@ static const char* BARK_KEYS_ALARM[] = {
 >
 > 🔐 **Sicherheit:** Behandle die Bark-Keys wie Passwörter – wer einen Key kennt,
 > kann diesem iPhone Nachrichten schicken. Trage sie nur in deine lokale `config.h`
-> (bzw. ins NAS-Dashboard) ein und teile sie nicht öffentlich. Landet ein Key doch
+> (bzw. ins Dashboard) ein und teile sie nicht öffentlich. Landet ein Key doch
 > einmal in falschen Händen, erstelle in der Bark-App einen neuen und ersetze ihn.
 
-**Optional für das NAS-Dashboard** – **ohne eigenes NAS** unbedingt
-`REMOTE_MONITOR_ENABLED false` setzen: Die Vorlage hat den Block
-eingeschaltet, und der Platzhalter-Host `dein-name.synology.me` ist ein
-öffentlich registrierbarer Name. Wer ihn besitzt, könnte über das
+**Optional für das Dashboard** – **ohne eigenen Server** unbedingt
+`REMOTE_MONITOR_ENABLED false` setzen: Steht in `REMOTE_BASE_URL` noch ein
+Platzhalter oder eine fremde Adresse, könnte deren Besitzer über das
 Poll-Protokoll Alarme auslösen oder die Empfängerliste ersetzen.
+`REMOTE_BASE_URL` ist die öffentliche Adresse des Dashboards plus `/api`
+(`public_base_url` in `config.toml` des Servers plus `api`, hier
+`https://alarm.tunero.dev/api`).
 
 ```c
 #define REMOTE_MONITOR_ENABLED true
-#define REMOTE_BASE_URL        "https://dein-name.synology.me/fw_alarm/api"
+#define REMOTE_BASE_URL        "https://<Server>/api"
 #define REMOTE_MACHINE_TOKEN   "DEIN_LANGER_ZUFAELLIGER_TOKEN"
 #define REMOTE_DEVICE_ID       "boss925-01"
 #define FW_BUILD_MARKER        "boss925-monitor-2026-07-07"
@@ -289,6 +291,17 @@ Dashboard.
 ## 6. Flashen – Variante A: Arduino IDE
 
 „Flashen" = das Programm auf den ESP32 übertragen.
+
+**Vor jedem Flashen kurz prüfen** (gilt auch für Variante B):
+
+- `config.h`: `REMOTE_BASE_URL` = öffentliche Adresse des Dashboards plus
+  `/api` (hier `https://alarm.tunero.dev/api`) – **nicht** mehr die alte
+  NAS-Adresse; `REMOTE_MACHINE_TOKEN` und `REMOTE_DEVICE_ID` unverändert.
+- Vom PC: `bash server/check.sh public https://alarm.tunero.dev` – `esp32-ua`
+  und `tls12` müssen `PASS` sein (so spricht die Box den Server an).
+- Danach: Im Zugriffsprotokoll des Servers (`journalctl -u fw-alarm`) stehen
+  `status.php`/`poll.php` ohne `bridge=1`; die Box-Pfade der Brücke fallen
+  dann weg (`nas_bridge/README.md`, „Nach dem Flashen der Box“).
 
 1. **Arduino IDE installieren** (Version 2.x) von arduino.cc.
 2. **ESP32-Unterstützung hinzufügen:**
@@ -377,7 +390,7 @@ Alle in `config.h`:
 |-------------|-----------|
 | `WIFI_SSID` / `WIFI_PASSWORD` | Dein WLAN-Zugang. |
 | `BARK_HOST` | Bark-Server. Standard `https://api.day.app`. Eigener Server möglich. |
-| `BARK_KEYS_ALARM[]` | Startliste der Empfänger-Keys für den allerersten Boot; danach ist die im NAS-Dashboard gepflegte Liste führend (Abschnitt 11). |
+| `BARK_KEYS_ALARM[]` | Startliste der Empfänger-Keys für den allerersten Boot; danach ist die im Dashboard gepflegte Liste führend (Abschnitt 11). |
 | `BARK_KEY_STATUS` | Nur dein Key für leise Status-/Heartbeat-Pings. |
 | `ALARM_TITLE` / `ALARM_BODY` | Überschrift und Text des Alarms. |
 | `ALARM_SOUND` | Bark-Soundname (z. B. `alarm`, `alarm_fw`, `bell`). |
@@ -396,7 +409,7 @@ Alle in `config.h`:
 | `WIFI_RECONNECT_MS` | Bei WLAN-Abbruch verbindet der ESP32 zuerst selbst neu; erst nach dieser Zeit ohne Verbindung baut die Firmware sie hart neu auf (Standard 60 s). |
 | `HEARTBEAT_*` | Täglicher „ich lebe noch"-Ping (siehe unten), inkl. Wiederholung nach Fehlversuch (`HEARTBEAT_RETRY_MS`). |
 | `NTP_*` | Holt die Uhrzeit aus dem Internet (für Zeitstempel & Heartbeat-Uhrzeit). |
-| `REMOTE_*` | Optionales NAS-Dashboard: Status-Push, Command-Polling, kurze Timeouts und Backoff (Status-Push mit eigenem Backoff). `REMOTE_ACK_MAX_TRIES`: so viele Fehlversuche, dann wird eine Befehls-Quittung verworfen (Standard 10). `KEY_SYNC_REJECT_BACKOFF_MS`: Pause nach einer verworfenen Empfängerliste (Standard 60 s). |
+| `REMOTE_*` | Optionales Dashboard (`REMOTE_BASE_URL` = öffentliche Adresse des Dashboards plus `/api`): Status-Push, Command-Polling, kurze Timeouts und Backoff (Status-Push mit eigenem Backoff). `REMOTE_ACK_MAX_TRIES`: so viele Fehlversuche, dann wird eine Befehls-Quittung verworfen (Standard 10). `KEY_SYNC_REJECT_BACKOFF_MS`: Pause nach einer verworfenen Empfängerliste (Standard 60 s). |
 | `FW_BUILD_MARKER` | Frei wählbare Kennung, die im Dashboard angezeigt wird (z. B. Datum/Version des Flashs); die Firmware hängt automatisch Datum und Uhrzeit des Kompilierens an. |
 | `WDT_*` | Hardware-Watchdog: startet den ESP32 neu, falls er hängt. Mindestens 60 s (kleinere Werte hebt die Firmware an, weil ein einzelner HTTPS-Versuch im ungünstigsten Fall knapp 50 s dauern kann). Eine offene Alarm-Zustellung läuft nach dem Neustart weiter. |
 
@@ -478,16 +491,22 @@ Das Dashboard ist ein einzelnes Go-Programm, `fw-alarm` (Quelltext unter
 `cmd/` und `internal/`, die Oberfläche unter `web/` ist ins Programm
 eingebettet). Es braucht keine Datenbank, kein Docker und keinen Webserver
 davor; es läuft auf einem kleinen Linux-Server hinter einem Cloudflare
-Tunnel (Einrichtung, Einspielen, Sicherung: `server/README.md`). Das NAS zu
-Hause bleibt als Brücke für die alte Adresse (`nas_bridge/README.md`) und
-als Außen-Wächter (`cloud_watcher/README.md`). (Bis 11/2026 lief das
+Tunnel (Einrichtung, Einspielen, Sicherung: `server/README.md`), hier unter
+`https://alarm.tunero.dev/`. Das NAS zu Hause hält keine Daten des
+Dashboards mehr: Es reicht die Aufrufe der Box weiter, bis sie mit der neuen
+`REMOTE_BASE_URL` geflasht ist, und alte Kurzbefehl-Links
+(`nas_bridge/README.md`), und es ist der Außen-Wächter
+(`cloud_watcher/README.md`). (Bis 11/2026 lief das
 Dashboard als PHP auf dem NAS, bis 03.12.2026 als PHP auf dem Server; der
 PHP-Code steht nur noch in der Git-Geschichte.) Bei jedem Push prüft GitHub
 (`.github/workflows/ci.yml`) das Programm – gofmt, `go mod tidy -diff`,
 `go vet`, staticcheck, govulncheck, `go test -race` und den Bau für
 `linux/arm64` und `windows/amd64` –, lässt die Server-Tests unter
 `tests/backend/` gegen das gebaute Programm und die Node-Tests unter
-`tests/dashboard/`, `tests/server/` und `tests/watcher/` laufen; auf dem PC
+`tests/dashboard/`, `tests/server/`, `tests/watcher/` und `tests/bridge/`,
+die Ende-zu-Ende-Szenarien im Browser (`tests/dashboard/e2e/`) laufen und
+baut die Firmware (PlatformIO mit Core 2.0.17, `arduino-cli` mit Core 3.x);
+auf dem PC
 prüft `bash tools/check-go.sh` das Programm (gofmt, `go mod tidy -diff`,
 `go vet` auch für `linux/arm64`, staticcheck, govulncheck, `go test` ohne
 Race-Detektor) und `bash tools/test-go.sh` die Server-Tests.
@@ -502,9 +521,9 @@ Funktionen:
   größtem freien Block.
 - Command-Polling über `api/poll.php`: `TEST` läuft über den ESP32 (wartet auf
   dessen Poll) und sendet eine leise Bark-Nachricht nur an `BARK_KEY_STATUS` –
-  damit wird die halbe Kette (WLAN, NAS-Anbindung, Bark-Versand vom ESP32)
+  damit wird die halbe Kette (WLAN, Anbindung an den Server, Bark-Versand vom ESP32)
   mitgetestet.
-- `REAL ALARM` wird dagegen **direkt vom NAS** per Bark Critical Alert an alle
+- `REAL ALARM` wird dagegen **direkt vom Server** per Bark Critical Alert an alle
   Empfänger gesendet – bewusst ohne Umweg über den ESP32, denn manuell
   alarmieren muss man vor allem dann, wenn die ESP32-Kette gerade klemmt.
 - `ENTWARNUNG (Fehlalarm)`: schickt allen Empfängern ebenfalls einen **Critical
@@ -525,7 +544,7 @@ Funktionen:
   „Empfänger“ hinzufügen und löschen. Die Liste ist versioniert und gilt
   für beide Alarmwege; der ESP32 sieht die Version bei jedem Poll, holt sich
   Änderungen automatisch über `api/keys.php` und speichert sie dauerhaft im
-  NVS-Flash (übersteht Reboot und NAS-Ausfall). Ändern sich dabei die Empfänger
+  NVS-Flash (übersteht Reboot und Ausfall des Servers). Ändern sich dabei die Empfänger
   selbst, meldet er das mit einer leisen Statusmeldung (reine Stumm-Wechsel
   laufen still). `BARK_KEYS_ALARM` in `config.h` ist nur noch die
   Startliste für den allerersten Boot; sobald die Dashboard-Liste gepflegt ist,
@@ -536,7 +555,7 @@ Funktionen:
   Abbrechen-Knopf für noch nicht abgeholte Befehle.
 - **Demo-Modus** (Einstellungen → „Demo-Modus“, nur Admin): leitet **alle**
   Alarme –
-  Relaisalarm über den ESP32 und `REAL ALARM` vom NAS – auf genau **einen**
+  Relaisalarm über den ESP32 und `REAL ALARM` vom Server – auf genau **einen**
   Test-Empfänger aus der gepflegten Liste um, damit du gefahrlos üben kannst.
   Der Alarm ist dabei zeichengenau identisch mit einem echten (gleicher
   Text/Ton/Level), nur die Empfängerliste ist kürzer. Ein Warn-Banner zeigt, ob
@@ -552,8 +571,11 @@ Funktionen:
   weiterhin. Umschaltbar im Dashboard (dreiteiliger Schalter
   „Laut | Stumm | Dauerhaft stumm" am Eintrag; beenden = „Laut" wählen) oder per
   persönlichem Kurzbefehl-Link, siehe Abschnitt unten. Sicherheitsnetz: Nach
-  12 Stunden (im Dashboard einstellbar, Standard `mute_max_seconds` in
-  `config.toml`) schaltet der Server automatisch
+  der Höchstdauer (im Dashboard unter Einstellungen wählbar: 2, 4, 6, 8, 12,
+  16 oder 24 Stunden oder der Wert aus `config.toml`; ohne Auswahl gilt
+  `mute_max_seconds` aus `config.toml`, Standard 12 Stunden – ganz
+  abschalten lässt sich die Rückschaltung nur dort mit
+  `mute_max_seconds = 0`) schaltet der Server automatisch
   zurück auf laut, und der Offline-Wächter erinnert dich max. 1×/Tag, solange
   jemand stumm ist.
 - **Dauerhaft stumm** (Stellung „Dauerhaft stumm" des Schalters am Eintrag, nur
@@ -561,7 +583,7 @@ Funktionen:
   genau dieses Sicherheitsnetz **für einen einzelnen Empfänger ab** – gedacht für
   längere Abwesenheiten (Schichtdienst, Krankheit, Urlaub), bei denen jemand in
   der Liste bleiben, aber auf unbestimmte Zeit keinen Ton bekommen soll. Die
-  Stummschaltung läuft dann **nicht** mehr nach 12 Stunden aus, sondern gilt, bis
+  Stummschaltung läuft dann **nicht** mehr nach der Höchstdauer aus, sondern gilt, bis
   ein Mensch sie beendet: am Schalter („Laut" wählen – oder „Stumm", dann gilt
   wieder die automatische Rückschaltung) oder über den persönlichen
   Laut-Kurzbefehl der Person. Der Alarm kommt weiterhin als
@@ -586,15 +608,18 @@ Funktionen:
 Jeder Empfänger kann seinen Eintrag selbst stumm/laut schalten, indem er einen
 persönlichen Link aufruft. Den fertigen Link kopierst du als Admin im Dashboard:
 Bereich „Empfänger“ → Person antippen → „Kurzbefehl-Link „Stumm““ bzw.
-„Kurzbefehl-Link „Laut““ – als Kennung dient ein zufälliger Geheim-Token:
+„Kurzbefehl-Link „Laut““ – als Kennung dient ein zufälliger Geheim-Token. Die
+Adresse vorne ist `public_base_url` aus `config.toml` des Servers:
 
 ```text
-https://dein-name.synology.me/fw_alarm/api/mute.php?t=GEHEIM_TOKEN&state=on    (stumm)
-https://dein-name.synology.me/fw_alarm/api/mute.php?t=GEHEIM_TOKEN&state=off   (wieder laut)
+https://alarm.tunero.dev/api/mute.php?t=GEHEIM_TOKEN&state=on    (stumm)
+https://alarm.tunero.dev/api/mute.php?t=GEHEIM_TOKEN&state=off   (wieder laut)
 ```
 
 (Die ältere Link-Form `?key=EIGENER_BARK_KEY` funktioniert weiterhin, damit
-bestehende Kurzbefehle nicht kaputtgehen.)
+bestehende Kurzbefehle nicht kaputtgehen. Ebenso Links, die noch auf die
+alte NAS-Adresse zeigen – die Brücke auf dem NAS reicht sie weiter,
+`nas_bridge/README.md`.)
 
 Ist ein Link in falsche Hände geraten (weitergeleitete Nachricht,
 Bildschirmfoto, altes Handy), erzeugst du am Empfänger mit „Neue Links
@@ -610,8 +635,8 @@ Das lässt sich auf dem iPhone vollautomatisch machen (App **Kurzbefehle**):
 Beim Umschalten kommt bewusst **keine** Bestätigungs-Nachricht mehr aufs
 iPhone (das störte nur). Ob es geklappt hat, sieht man im Dashboard am
 Badge „Stumm bis ~HH:MM" (bzw. „Dauerhaft stumm") am Eintrag; die
-**automatische** Rückschaltung nach spätestens 12 Stunden
-(falls die Verlassen-Automation mal nicht auslöst) meldet sich weiterhin –
+**automatische** Rückschaltung nach der eingestellten Höchstdauer
+(Standard 12 Stunden; falls die Verlassen-Automation mal nicht auslöst) meldet sich weiterhin –
 die passiert ja ohne eigenes Zutun.
 
 Hinweis zur Technik: „Stumm" heißt derselbe Critical Alert wie sonst, nur mit
@@ -622,22 +647,24 @@ Sperrbildschirm. Der ESP32 übernimmt jeden Wechsel wie eine Listenänderung bei
 nächsten Poll (wenige Sekunden); das Dashboard zeigt stumme Empfänger mit dem
 Badge „Stumm bis ~HH:MM" bzw. „Dauerhaft stumm".
 
-Die Dashboard-URL sieht typischerweise so aus:
+Die Dashboard-URL ist die öffentliche Adresse des Servers
+(`public_base_url`), hier:
 
 ```text
-https://dein-name.synology.me/fw_alarm/
+https://alarm.tunero.dev/
 ```
 
-Die ESP32-API-Basis-URL für `config.h`:
+Die ESP32-API-Basis-URL für `config.h` (`REMOTE_BASE_URL`) ist dieselbe
+Adresse plus `api`:
 
 ```text
-https://dein-name.synology.me/fw_alarm/api
+https://alarm.tunero.dev/api
 ```
 
-(Das ist die alte Adresse, die die Brücke auf dem NAS weiterreicht.) Für das
-Dashboard auf dem Server ist keine Portweiterleitung nötig – dort ist
-`REMOTE_BASE_URL` die öffentliche Adresse des Dashboards plus `/api`
-(`server/README.md`).
+Eine Portweiterleitung ist nicht nötig: Der Server ist nur über den
+Cloudflare Tunnel erreichbar (`server/README.md`). Bis die Box mit dieser
+Adresse geflasht ist, ruft sie noch die alte NAS-Adresse
+(`https://<NAS>/fw_alarm/api`) auf, die die Brücke auf dem NAS weiterreicht.
 
 ### Design
 
@@ -650,14 +677,14 @@ id=17
 type=TEST
 ```
 
-Jeder Befehl bekommt auf dem NAS eine monotone ID. Der ESP32 schickt pro Poll eine
-Nonce, die das NAS spiegeln muss; alte Antworten mit falscher Nonce werden
+Jeder Befehl bekommt auf dem Server eine monotone ID. Der ESP32 schickt pro Poll eine
+Nonce, die der Server spiegeln muss; alte Antworten mit falscher Nonce werden
 verworfen. Beim Poll wird ein `pending` Befehl sofort und gesichert als
 `delivered` markiert; der ESP32 führt nur IDs aus, die größer als die zuletzt im
 laufenden Boot gesehene ID sind, und schickt danach eine ACK. Alte oder bereits
 ausgelieferte Kommandos werden nicht erneut gesendet. Diese Entscheidung schützt
 vor Replay-Doppelalarmen; wenn eine ACK verloren geht, zeigt das Dashboard den
-Zustand an, aber das NAS feuert denselben Befehl nicht heimlich noch einmal.
+Zustand an, aber der Server feuert denselben Befehl nicht heimlich noch einmal.
 Holt der ESP32 einen `pending`-Befehl nicht innerhalb von 5 Minuten ab
 (einstellbar über `pending_command_ttl_seconds`), verfällt er automatisch als
 `expired` – er darf nicht Stunden später noch „nachschlagen". Über das
@@ -666,9 +693,9 @@ Dashboard lässt er sich auch manuell abbrechen.
 Status wird alle 60 Sekunden und zusätzlich bei wichtigen Ereignissen gepusht
 (Alarm, WLAN wieder da, Heartbeat-Ergebnis). Polling läuft alle 10 Sekunden; bei
 Fehlern gibt es 30 Sekunden Backoff und 4 Sekunden HTTP-Timeout (der
-TLS-Handshake ESP32↔Synology braucht typischerweise 1–3 s, knappere Timeouts
+TLS-Handshake des ESP32 braucht typischerweise 1–3 s, knappere Timeouts
 würden dauernd fehlschlagen). So bleibt der manuelle TEST flott, ohne bei
-NAS-Ausfall die Relais-Erkennung oder den Bark-Alarmweg zu blockieren. Das
+einem Ausfall des Servers die Relais-Erkennung oder den Bark-Alarmweg zu blockieren. Das
 Dashboard markiert die Box nach 180 Sekunden ohne Status-Push als offline.
 
 Zustand, Verlauf und Laufzeitdaten speichert der Server in einem eigenen
@@ -694,7 +721,7 @@ separates Login mit Passwort-Hash und CSRF-Schutz.
 | **WLAN verbindet nicht** | SSID/Passwort prüfen (Groß/Klein!). ESP32 kann **nur 2,4-GHz-WLAN**, **kein** reines 5-GHz. Ggf. im Router ein 2,4-GHz-Netz aktivieren. |
 | **Bark-POST liefert nicht HTTP 200** | Im Monitor erscheint z. B. `HTTP 400/404`. → Device-Key falsch/Tippfehler. `HTTP -1`/`-11` → kein Internet/Timeout. |
 | **Dashboard bleibt OFFLINE** | Prüfe `REMOTE_BASE_URL` und `REMOTE_MACHINE_TOKEN`. Ruft die Box noch die alte NAS-Adresse auf: zuerst die Brücke auf dem NAS prüfen (`nas_bridge/README.md`). Auf dem Server: `bash server/check.sh public https://alarm.tunero.dev` und `sudo -u fwalarm fw-alarm health` (`server/README.md`). Ist in `config.toml` `box_device_id` gesetzt, muss es exakt `REMOTE_DEVICE_ID` aus `config.h` entsprechen – sonst gilt die Box als „fremdes Board". |
-| **Dashboard-Befehl bleibt „delivered"** | Der ESP32 hat den Befehl vom NAS abgeholt, aber die ACK kam nicht zurück. Aus Sicherheitsgründen wird dieselbe ID nicht erneut ausgeliefert; bei Bedarf neuen Befehl senden. |
+| **Dashboard-Befehl bleibt „delivered"** | Der ESP32 hat den Befehl vom Server abgeholt, aber die ACK kam nicht zurück. Aus Sicherheitsgründen wird dieselbe ID nicht erneut ausgeliefert; bei Bedarf neuen Befehl senden. |
 | **Dashboard-Befehl wird „expired"** | Der ESP32 hat innerhalb der TTL (Standard 5 min) nicht gepollt – Box offline? Absichtliches Verhalten: Ein liegengebliebener Befehl darf nicht Stunden später noch ausgeführt werden. |
 | **Nachricht kommt, aber leise / kein Alarm bei Stumm** | „**Kritische Hinweise**" für Bark im iPhone **nicht** aktiviert (siehe Abschnitt 4). Das ist der häufigste Fehler! |
 | **Alarm löst „grundlos" aus** | Eingang schwingt/prellt. `DEBOUNCE_MS` erhöhen (z. B. 500). Verkabelung/Masseverbindung prüfen. |

@@ -1,5 +1,7 @@
 # Umzug des Dashboards auf die Oracle-VM — Design
 
+> **Historisch:** Umzug abgeschlossen am 16.11.2026 (Aufräumen 17.11.2026); das Dashboard läuft seit 03.12.2026 als Go-Programm. Pfade und Namen sind die ihrer Zeit (PHP, Nginx, `nas_dashboard/`) – maßgeblich ist CLAUDE.md.
+
 Stand: 2026-11-16 · Status: freigegeben (Antworten des Nutzers zur alten
 Adresse und zu Passkeys eingearbeitet), Umsetzung nicht begonnen. Maßgeblich für den
 heutigen Stand bleibt CLAUDE.md; dieses Dokument beschreibt die Planung.

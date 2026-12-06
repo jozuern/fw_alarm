@@ -1,5 +1,7 @@
 # Go Server (Neubau) Implementation Plan
 
+> **Historisch:** umgesetzt, live seit 03.12.2026 (drei ruhige Tage bestätigt am 06.12.2026). Pfade und Namen sind die ihrer Zeit (`server/go/`, `nas_dashboard/`, PHP) – maßgeblich ist CLAUDE.md.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace the dashboard server (PHP 8.3 behind Nginx and PHP-FPM, plus the watchdog script on a timer) by one Go program `fw-alarm` that is built new inside and behaves the same outside — proven by the black-box tests in `tests/backend/` — and switch the Oracle VM over after a one-time import of the existing data.

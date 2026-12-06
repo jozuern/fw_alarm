@@ -19,8 +19,10 @@
 # Ein Archiv zählt erst nach der Prüfung auf diesem PC: lesbar, enthält
 # state.json (nicht leer) und config.toml; liegt ein gebautes bin/fw-alarm
 # im Repo (bash tools/test-go.sh), muss dessen check-state die state.json
-# des Archivs streng lesen können. Eine gescheiterte Sicherung löscht keine
-# ältere und hinterlässt nichts.
+# des Archivs streng lesen können – außer es ist nur älter als das Programm
+# auf der VM ("neueres Schema"): Dann zählt die Prüfung auf der VM, mit
+# Hinweis. Eine gescheiterte Sicherung löscht keine ältere und hinterlässt
+# nichts.
 #
 # Zielordner: FW_BACKUP_DIR  (Standard ~/fw-alarm-backups)
 # Anzahl:     FW_BACKUP_KEEP (Standard 30; ältere Sicherungen dieser Art,
@@ -66,12 +68,23 @@ while [ ! -d "$probe" ]; do
     probe="$(dirname "$probe")"
 done
 dest="$(cd "$probe" && pwd -P)$rest"
-case "$dest/" in
-    "$repo"/*)
-        echo "Abbruch: Der Zielordner $dest liegt im Repo. Sicherungen enthalten Geheimnisse und gehören nicht dorthin (FW_BACKUP_DIR ändern)." >&2
-        exit 2
-        ;;
+# Ohne Rücksicht auf Groß-/Kleinschreibung (unter Windows ist C:/Users/X/Repo
+# derselbe Ordner wie c:/users/x/repo) und zusätzlich über git selbst: Liegt
+# der nächste vorhandene Ordner in einem Arbeitsbaum, dessen Wurzel dieses
+# Repo ist (auch über einen anderen Pfad dorthin), ebenfalls Abbruch.
+in_repo=0
+case "${dest,,}/" in
+    "${repo,,}"/*) in_repo=1 ;;
 esac
+top="$(git -C "$probe" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -n "$top" ]; then
+    top="$(cd "$top" && pwd -P)"
+    [ "${top,,}" != "${repo,,}" ] || in_repo=1
+fi
+if [ "$in_repo" = 1 ]; then
+    echo "Abbruch: Der Zielordner $dest liegt im Repo. Sicherungen enthalten Geheimnisse und gehören nicht dorthin (FW_BACKUP_DIR ändern)." >&2
+    exit 2
+fi
 # … und in keinem Ordner, den ein Cloud-Dienst abgleicht.
 if grep -qiE 'onedrive|dropbox|icloud|google[ _-]?drive' <<<"$dest"; then
     echo "Abbruch: Der Zielordner $dest liegt in einem Cloud-Ordner. Sicherungen enthalten Geheimnisse und gehören nicht dorthin (FW_BACKUP_DIR ändern)." >&2
@@ -81,7 +94,9 @@ fi
 bin=/usr/local/bin/fw-alarm
 conf=/etc/fw-alarm/config.toml
 
-ssh_vm() { ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=15 "$host" "$@"; }
+# ServerAlive*: Bricht die Verbindung mitten im Holen weg, merkt ssh das nach
+# etwa einer Minute, statt ewig zu warten.
+ssh_vm() { ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$host" "$@"; }
 fail() {
     echo "FEHLER: Sicherung gescheitert - $*" >&2
     exit 1
@@ -135,8 +150,18 @@ if [ -n "$local_bin" ]; then
     if command -v cygpath >/dev/null 2>&1; then sdir="$(cygpath -m "$sdir")"; fi
     case "$sdir" in *'"'* | *'\'*) fail "unbrauchbarer Pfad für die Prüfung: $sdir" ;; esac
     printf 'state_dir = "%s"\n' "$sdir" > "$check/check.toml"
-    if ! "$local_bin" check-state --config "$check/check.toml" >&2; then
-        fail "bin/fw-alarm check-state kann die state.json der Sicherung nicht lesen (Meldung oben) - ältere Sicherungen bleiben."
+    if ! local_out="$("$local_bin" check-state --config "$check/check.toml" 2>&1)"; then
+        printf '%s\n' "$local_out" >&2
+        # Ein älteres bin/fw-alarm auf dem PC kennt ein neueres Schema nicht.
+        # Das eingespielte Programm hat die Datei auf der VM eben gelesen
+        # (check-state oben) - dann ist nur das Programm auf dem PC veraltet.
+        if grep -q 'neueres Schema' <<<"$local_out"; then
+            echo "Hinweis: bin/fw-alarm auf diesem PC ist älter als das Programm auf der VM (kennt das Schema nicht) - geprüft hat das Programm auf der VM. Neu bauen: bash tools/test-go.sh" >&2
+        else
+            fail "bin/fw-alarm check-state kann die state.json der Sicherung nicht lesen (Meldung oben) - ältere Sicherungen bleiben."
+        fi
+    else
+        printf '%s\n' "$local_out" >&2
     fi
 fi
 rm -rf "$check"

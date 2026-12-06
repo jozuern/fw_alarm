@@ -13,13 +13,26 @@ config.php*
 # Passwort-Hashes, Bark-Keys und Kurzbefehl-Tokens. Sie leben nur auf der
 # VM bzw. als Sicherung außerhalb des Repos (~/fw-alarm-backups); die
 # Vorlage server/config.example.toml bleibt drin.
+# Dazu ihre Nebendateien: Temp-Dateien beim Sichern (*.tmp), beiseitegelegte
+# Fassungen (*.corrupt-<Zeit>.json, *.unreadable-<Zeit>.json,
+# state.schema-<n>.json) und die Kopie,
+# die "fw-alarm edit-config" neben config.toml bearbeitet
+# (.config.toml.<Zahl>.edit samt Nebendateien des Editors).
 config.toml
-config.last-good.toml
+config.toml.*
+.config.toml.*
+config.last-good.toml*
 state*.json
-runtime.json
-sessions.json
-recipients.rescue.json
+state*.json.*
+runtime*.json
+runtime*.json.*
+sessions*.json
+sessions*.json.*
+recipients.rescue.json*
 history.jsonl*
+*.edit
+*.edit.*
+*.tmp
 *.tgz
 
 # PlatformIO Build-Artefakte
@@ -43,13 +56,13 @@ nas_bridge/bridge_hold.php
 # bewusst nicht im Repo)
 server/deploy.local
 
-# Außen-Wächter: die echte Konfiguration (Token + Bark-Key) lebt nur auf der VM
-# (auch Kopien wie fw-alarm-watch.conf.bak, egal in welchem Ordner)
+# Außen-Wächter: die echte Konfiguration (Token + Bark-Key) lebt nur auf dem
+# NAS (auch Kopien wie fw-alarm-watch.conf.bak, egal in welchem Ordner)
 cloud_watcher/*.conf
 fw-alarm-watch.conf*
 !cloud_watcher/fw-alarm-watch.conf.example
 
-# Schlüssel und Zertifikate (z.B. SSH-Schlüssel der Cloud-VM)
+# Schlüssel und Zertifikate (z.B. SSH-Schlüssel der Oracle-VM)
 *.key
 *.pem
 id_rsa*

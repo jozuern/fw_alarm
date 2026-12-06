@@ -15,6 +15,9 @@
 # "systemctl restart fw-alarm-ballast".
 [Unit]
 Description=FW-Alarm Speicher-Ballast (Oracle-20-%%-Regel)
+# Nur mit der Merk-Datei: Wer sie löscht, schaltet den Ballast beim nächsten
+# Start ab, auch wenn die Unit noch eingeschaltet ist.
+ConditionPathExists=/etc/fw-alarm/ballast
 
 [Service]
 Type=exec

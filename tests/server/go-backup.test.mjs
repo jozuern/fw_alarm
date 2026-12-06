@@ -177,10 +177,12 @@ test('ein unbrauchbares Ziel (FW_DEPLOY_HOST) wird abgelehnt, bevor die VM anges
 
 // --- Prüfung auf dem PC mit bin/fw-alarm -----------------------------------
 // Ein lokales bin/fw-alarm (Attrappe): liest state_dir aus der übergebenen
-// Konfiguration und verlangt dort eine state.json mit "schema".
+// Konfiguration und verlangt dort eine state.json mit "schema". Mit
+// LOCAL_NEWER=1 lehnt es ab wie ein Programm, das älter ist als der Zustand.
 const LOCAL = `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$LOCAL_LOG"
 [ "$1" = check-state ] && [ "$2" = --config ] || exit 2
+if [ -n "\${LOCAL_NEWER:-}" ]; then echo "Fehler: state.json hat ein neueres Schema als dieses Programm: Schema 2" >&2; exit 1; fi
 dir=$(sed -n 's/^state_dir = "\\(.*\\)"$/\\1/p' "$3")
 grep -q '"schema"' "$dir/state.json" 2>/dev/null || { echo "Fehler: state.json nicht lesbar" >&2; exit 1; }
 echo "Zustand lesbar: 0 Empfänger, Listen-Version 1."
@@ -203,6 +205,26 @@ test('mit bin/fw-alarm prüft ein lokales check-state die state.json des Archivs
   assert.match(calls[0], /^check-state --config /);
   // Die ausgepackte Kopie (Geheimnisse!) ist danach weg; im Zielordner nur das Archiv.
   assert.equal(filesIn(t.dest).length, 1, filesIn(t.dest).join(' '));
+});
+
+test('ist bin/fw-alarm nur älter als das Programm auf der VM (neueres Schema), zählt die Prüfung auf der VM – mit Hinweis', () => {
+  const t = setup();
+  writeFileSync(join(t.vm, 'var/lib/fw-alarm/state.json'), '{"schema": 2, "recipients": []}\n');
+  const env = withLocal(t);
+  const r = backup(t, { ...env, LOCAL_NEWER: '1' });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.err, /neueres Schema/);
+  assert.match(r.err, /Hinweis: bin\/fw-alarm auf diesem PC ist älter/);
+  assert.equal(filesIn(t.dest).length, 1);
+});
+
+test('ein Zielordner im Repo wird auch in anderer Schreibweise abgelehnt (Windows)', { skip: process.platform === 'win32' ? false : 'nur unter Windows sind Pfade ohne Groß-/Kleinschreibung' }, () => {
+  const t = setup();
+  const inside = fwd(join(t.work, 'sicherung')).toUpperCase();
+  const r = backup(t, { FW_BACKUP_DIR: inside });
+  assert.equal(r.code, 2, r.out + r.err);
+  assert.match(r.err, /liegt im Repo/);
+  assert.equal(existsSync(t.sshLog), false);
 });
 
 test('lehnt das lokale check-state die state.json ab, ist das keine Sicherung', () => {
@@ -235,7 +257,11 @@ test('mit dem echten bin/fw-alarm: eine gültige state.json zählt, eine abgesch
     commands: { next_id: 8, current: command, recent_types: [{ id: 7, type: 'TEST' }] },
     outbox: [],
   }, null, 2) + '\n');
-  for (const [state, want] of [[good, 0], [good.subarray(0, good.length - 20), 1]]) {
+  // Ein Zustand aus der Zukunft (neueres Schema): Das Programm auf dem PC ist
+  // dann nur veraltet – es zählt die Prüfung auf der VM (Hinweis, keine Absage).
+  const newer = Buffer.from(good.toString('utf8').replace('"schema": 1', '"schema": 99'));
+  assert.notDeepEqual(newer, good);
+  for (const [state, want] of [[good, 0], [good.subarray(0, good.length - 20), 1], [newer, 0]]) {
     const t = setup();
     writeFileSync(join(t.vm, 'var/lib/fw-alarm/state.json'), state);
     mkdirSync(join(t.work, 'bin'), { recursive: true });

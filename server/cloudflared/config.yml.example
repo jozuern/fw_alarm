@@ -1,8 +1,9 @@
-# Cloudflare Tunnel "fw-alarm" (lokal verwaltet) – Fassung für den
-# Unix-Socket von fw-alarm (das Ziel, Entwurf §12.6; Schritt und Prüfung:
-# server/README.md, „Unix-Socket statt Port 8080“). Solange fw-alarm noch
-# auf TCP lauscht (listen = "127.0.0.1:8080"), steht unten statt der
-# unix:-Zeile: service: http://127.0.0.1:8080
+# Cloudflare Tunnel "fw-alarm" (lokal verwaltet) – fw-alarm lauscht seit dem
+# 06.12.2026 auf dem Unix-Socket (Entwurf §12.6; Rückweg und Prüfung:
+# server/README.md, „Unix-Socket statt Port 8080“). Lauscht fw-alarm auf TCP
+# (listen = "127.0.0.1:8080", z. B. auf einer neuen VM, deren config.toml aus
+# der Vorlage stammt), steht unten statt der unix:-Zeile:
+# service: http://127.0.0.1:8080
 #
 # Vorlage für /etc/cloudflared/config.yml auf der VM – <UUID> durch die
 # Tunnel-ID ersetzen (steht in der bisherigen config.yml bzw. kommt von
@@ -20,8 +21,13 @@
 #     "cloudflared service install" ein), geht das; sonst braucht es eine
 #     eigene Gruppe für den Socket – nie fwalarm (als wer cloudflared
 #     läuft, zeigt: ps -o user= -C cloudflared).
-# Zurück zu TCP: die vorige config.yml (service: http://127.0.0.1:8080) und
-# listen = "127.0.0.1:8080", dann fw-alarm und cloudflared neu starten.
+# Zurück zu TCP: /etc/cloudflared/config.yml.tcp (die Fassung mit
+# service: http://127.0.0.1:8080) wieder als config.yml, mit
+# "sudo fw-alarm edit-config" listen = "127.0.0.1:8080" – über TCP müssen
+# dort auch trusted_proxies = ["127.0.0.1", "::1"] und
+# proxy_client_ip_header = "CF-Connecting-IP" stehen (sonst teilen sich alle
+# eine Login-Bremse und das Sitzungs-Cookie geht ohne Secure raus) –, dann
+# "sudo systemctl restart fw-alarm cloudflared".
 tunnel: <UUID>
 credentials-file: /etc/cloudflared/<UUID>.json
 

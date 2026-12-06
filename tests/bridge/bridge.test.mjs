@@ -1,21 +1,37 @@
-// Tests für die NAS-Brücke (nas_bridge/): zwei echte PHP-Server.
-//   Brücke     127.0.0.1:8790  (Kopie von nas_bridge/ in einem Temp-Ordner)
-//   Gegenstelle 127.0.0.1:8791 (tests/bridge/upstream.php, spielt den Server)
-//   Brücke 2   127.0.0.1:8792  (Ziel 127.0.0.1:8799 - dort hört niemand)
+// Tests für die NAS-Brücke (nas_bridge/): echte PHP-Server (php -S) auf
+// freien Ports, die der Test beim Start sucht:
+//   Brücke      (Kopie von nas_bridge/ in einem Temp-Ordner)
+//   Gegenstelle (tests/bridge/upstream.php, spielt den Server)
+//   Brücke 2    (Ziel ein freier Port, auf dem niemand hört)
+// Bereit ist ein Server erst, wenn er unter /__bereit seine eigene Kennung
+// nennt - ein fremdes Programm auf demselben Port zählt nicht.
 // Aufruf: node --test "tests/bridge/*.test.mjs"
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..');
-const BRIDGE = 8790, UPSTREAM = 8791, BRIDGE_DOWN = 8792, DEAD = 8799;
+let BRIDGE = 0, UPSTREAM = 0, BRIDGE_DOWN = 0, DEAD = 0;
+
+// Ein Port, den das System gerade frei meldet (gleich wieder freigegeben).
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
 
 const tmp = mkdtempSync(join(tmpdir(), 'fw-bridge-'));
 const upLog = join(tmp, 'upstream.log');
@@ -24,8 +40,8 @@ const bridgeDir = join(tmp, 'bridge');
 const bridgeDownDir = join(tmp, 'bridge-down');
 const procs = [];
 
-// PHP-Aufruf wie im Prüfstand (tests/backend/harness.mjs): Unter Windows ist
-// cURL nicht von selbst geladen.
+// Unter Windows lädt PHP die Erweiterung cURL (und openssl) nicht von
+// selbst: dann ausdrücklich mitgeben.
 function phpArgs() {
   const mods = execFileSync('php', ['-m'], { encoding: 'utf8' }).toLowerCase();
   if (/^curl$/m.test(mods)) return [];
@@ -67,16 +83,20 @@ function call({ port = BRIDGE, method = 'GET', path, headers = {}, body = null }
   });
 }
 
-async function waitFor(port) {
+// Wartet, bis auf port genau der eigene Server antwortet (Kennung id).
+async function waitFor(port, id) {
+  let last = 'keine Antwort';
   for (let i = 0; i < 100; i += 1) {
     try {
-      await call({ port, path: '/__bereit' });
-      return;
-    } catch {
-      await new Promise((r) => setTimeout(r, 100));
+      const r = await call({ port, path: '/__bereit' });
+      if (r.status === 200 && r.body.trim() === id) return;
+      last = `HTTP ${r.status} ${r.body.slice(0, 60)}`;
+    } catch (e) {
+      last = e.code || String(e);
     }
+    await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error(`Server auf Port ${port} startet nicht`);
+  throw new Error(`Server auf Port ${port} meldet sich nicht mit seiner Kennung (${last})`);
 }
 
 // Was die Gegenstelle bisher gesehen hat (ohne die Bereitschaftsprüfung).
@@ -91,14 +111,20 @@ const sha12 = (s) => createHash('sha256').update(s).digest('hex').slice(0, 12);
 const heldLines = () => (existsSync(heldLog) ? readFileSync(heldLog, 'utf8').split('\n').filter((l) => l !== '') : []);
 
 before(async () => {
+  [BRIDGE, UPSTREAM, BRIDGE_DOWN, DEAD] = [await freePort(), await freePort(), await freePort(), await freePort()];
+  assert.equal(new Set([BRIDGE, UPSTREAM, BRIDGE_DOWN, DEAD]).size, 4);
+  const ids = { up: randomBytes(8).toString('hex'), bridge: randomBytes(8).toString('hex'), down: randomBytes(8).toString('hex') };
   cpSync(join(repo, 'nas_bridge'), bridgeDir, { recursive: true });
   cpSync(join(repo, 'nas_bridge'), bridgeDownDir, { recursive: true });
+  // php -S liefert Dateien des Ordners selbst aus: /__bereit nennt die Kennung.
+  writeFileSync(join(bridgeDir, '__bereit'), ids.bridge);
+  writeFileSync(join(bridgeDownDir, '__bereit'), ids.down);
   writeConfig(bridgeDir, `http://127.0.0.1:${UPSTREAM}`);
   writeConfig(bridgeDownDir, `http://127.0.0.1:${DEAD}`);
-  startPhp(UPSTREAM, [join(here, 'upstream.php')], { BRIDGE_UP_LOG: upLog });
+  startPhp(UPSTREAM, [join(here, 'upstream.php')], { BRIDGE_UP_LOG: upLog, BRIDGE_UP_ID: ids.up });
   startPhp(BRIDGE, ['-t', bridgeDir]);
   startPhp(BRIDGE_DOWN, ['-t', bridgeDownDir]);
-  await Promise.all([waitFor(UPSTREAM), waitFor(BRIDGE), waitFor(BRIDGE_DOWN)]);
+  await Promise.all([waitFor(UPSTREAM, ids.up), waitFor(BRIDGE, ids.bridge), waitFor(BRIDGE_DOWN, ids.down)]);
 });
 
 after(() => {
