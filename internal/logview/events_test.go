@@ -1,6 +1,9 @@
 package logview
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -119,4 +122,73 @@ func fieldOf(t *testing.T, event, name string) Field {
 	}
 	t.Fatalf("%s: kein Feld %q", event, name)
 	return Field{}
+}
+
+// Die ganze Tabelle samt Reihenfolge der Ereignisse (model.AllEvents) als
+// Vorgabe-Datei: Namen der Ereignisse, Kategorie, Versand-Ereignis, nur für
+// den Admin und je Feld Name, Typ, Pfad, optional und Standard. Bis zur
+// Aufgabe 37 verglich TestEventTableMatchesPHP die Tabelle mit
+// log_event_types() in common.php; die Datei ist der Stand, der dort gleich
+// war. Neu schreiben (nur, wenn eine Änderung gewollt ist):
+//
+//	FW_WRITE_GOLDEN=1 go test ./internal/logview -run TestEventTableMatchesGolden
+func TestEventTableMatchesGolden(t *testing.T) {
+	type field struct {
+		Name     string `json:"name"`
+		Type     string `json:"type"`
+		Path     string `json:"path"`
+		Optional bool   `json:"optional"`
+		Default  any    `json:"default"`
+	}
+	type event struct {
+		Event  string  `json:"event"`
+		Cat    string  `json:"cat"`
+		Core   bool    `json:"core"`
+		Admin  bool    `json:"admin"`
+		Fields []field `json:"fields"`
+	}
+	table := []event{}
+	for _, name := range model.AllEvents {
+		ev := Events[name]
+		fields := []field{}
+		for _, f := range ev.Fields {
+			fields = append(fields, field(f))
+		}
+		table = append(table, event{name, ev.Cat, ev.Core, ev.Admin, fields})
+	}
+	raw, err := json.MarshalIndent(table, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw) + "\n"
+	path := filepath.Join("testdata", "events.golden.json")
+	want, err := os.ReadFile(path)
+	if os.Getenv("FW_WRITE_GOLDEN") == "1" && (err != nil || string(want) != got) {
+		if err := os.MkdirAll("testdata", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s neu geschrieben", path)
+		return
+	}
+	if err != nil {
+		t.Fatalf("%v (schreiben mit FW_WRITE_GOLDEN=1)", err)
+	}
+	if string(want) != got {
+		gl, wl := strings.Split(got, "\n"), strings.Split(string(want), "\n")
+		for i := range max(len(gl), len(wl)) {
+			var g, w string
+			if i < len(gl) {
+				g = gl[i]
+			}
+			if i < len(wl) {
+				w = wl[i]
+			}
+			if g != w {
+				t.Fatalf("Tabelle weicht von %s ab (Zeile %d):\n Go:    %q\n Datei: %q\n(neu schreiben mit FW_WRITE_GOLDEN=1, wenn die Änderung gewollt ist)", path, i+1, g, w)
+			}
+		}
+	}
 }

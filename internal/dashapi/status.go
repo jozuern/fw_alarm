@@ -17,14 +17,17 @@ import (
 
 func init() { Register("status", Action{Handle: handleStatus}) }
 
-// statusPartNames: die Teile der Antwort, die andere Aufgaben liefern
-// (StatusPart): command (Befehle, Aufgabe 18), demo, nas_keys_version,
-// demo_sync_ok (Empfänger und Demo-Modus, Aufgabe 16), device_hint (Boards,
-// Aufgabe 17), watchdog (Prüf-Lauf, Aufgabe 21).
+// statusPartNames: die Teile der Antwort, die ihr Paket über StatusPart
+// liefert, jedes in seinem init(): command (Befehle), demo, nas_keys_version,
+// demo_sync_ok (Empfänger und Demo-Modus) hier in dashapi, device_hint
+// (Boards) in box, watchdog (Prüf-Lauf) in watch.
 var statusPartNames = []string{"command", "demo", "nas_keys_version", "demo_sync_ok", "device_hint", "watchdog"}
 
-// emptyParts: was PHP für diese Teile auf einem frischen Datenordner
-// liefert – es gilt, bis die Aufgabe, der der Teil gehört, ihn liefert.
+// emptyParts: der Wert jedes Teils auf einem frischen Datenordner (wie ihn
+// die PHP-Fassung lieferte). Im Programm überschreiben alle sechs Teile ihn
+// schon in init() (dashapi, box, watch); er dient nur den Unit-Tests eines
+// Pakets, das nicht jedes liefernde Paket einbindet (etwa dashapi ohne box
+// und watch).
 var emptyParts = map[string]func(x *Ctx) any{
 	// command_state_default(): kein laufender Befehl.
 	"command": func(*Ctx) any { return nil },
@@ -52,7 +55,7 @@ var emptyParts = map[string]func(x *Ctx) any{
 }
 
 // partSet: die Teile der Antwort – je Name die geltende Funktion (anfangs
-// die aus emptyParts) und ob eine Aufgabe ihn schon geliefert hat.
+// die aus emptyParts) und ob sein Paket ihn schon geliefert hat.
 type partSet struct {
 	mu    sync.RWMutex
 	fns   map[string]func(x *Ctx) any
@@ -89,8 +92,9 @@ var parts = newPartSet()
 // Anfrage samt Sitzung (die Rolle kann den Teil ändern) und gibt den Wert
 // zurück, wie er im JSON stehen soll (web.Object für Objekte in fester
 // Reihenfolge). Nur die Teile aus statusPartNames, jeder einmal – alles
-// andere ist ein Fehler im Aufbau des Programms (Abbruch beim Start). Vor dem
-// ersten Aufruf gilt PHPs Wert für einen frischen Datenordner.
+// andere ist ein Fehler im Aufbau des Programms (Abbruch beim Start). Im
+// Programm rufen es alle liefernden Pakete in init(); ohne Aufruf (nur in
+// Unit-Tests, die das Paket nicht einbinden) gilt der Wert aus emptyParts.
 func StatusPart(name string, fn func(x *Ctx) any) { parts.set(name, fn) }
 
 func (p *partSet) set(name string, fn func(x *Ctx) any) {

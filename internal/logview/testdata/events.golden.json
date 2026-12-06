@@ -1,0 +1,982 @@
+[
+  {
+    "event": "created",
+    "cat": "command",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "id",
+        "type": "int",
+        "path": "command.id",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "type",
+        "type": "str",
+        "path": "command.type",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "by",
+        "type": "str",
+        "path": "command.created_by",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "delivered",
+    "cat": "command",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "id",
+        "type": "int",
+        "path": "command.id",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "type",
+        "type": "str",
+        "path": "command.type",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "by",
+        "type": "str",
+        "path": "command.created_by",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "acked",
+    "cat": "command",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "id",
+        "type": "int",
+        "path": "command.id",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "type",
+        "type": "str",
+        "path": "command.type",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "by",
+        "type": "str",
+        "path": "command.created_by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "result",
+        "type": "str",
+        "path": "command.ack_result",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "message",
+        "type": "str",
+        "path": "command.ack_message",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "expired",
+    "cat": "command",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "id",
+        "type": "int",
+        "path": "command.id",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "type",
+        "type": "str",
+        "path": "command.type",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "by",
+        "type": "str",
+        "path": "command.created_by",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "cancelled",
+    "cat": "command",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "id",
+        "type": "int",
+        "path": "command.id",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "type",
+        "type": "str",
+        "path": "command.type",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "by",
+        "type": "str",
+        "path": "command.cancelled_by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "message",
+        "type": "str",
+        "path": "command.cancel_reason",
+        "optional": true,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "late_ack",
+    "cat": "command",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "id",
+        "type": "int",
+        "path": "id",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "result",
+        "type": "str",
+        "path": "result",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "type",
+        "type": "str",
+        "path": "type",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "demo_enabled",
+    "cat": "system",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "demo_disabled",
+    "cat": "system",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "demo_repaired",
+    "cat": "system",
+    "core": false,
+    "admin": false,
+    "fields": []
+  },
+  {
+    "event": "key_added",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "key",
+        "type": "str",
+        "path": "key",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "key_removed",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "key",
+        "type": "str",
+        "path": "key",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "key_renamed",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "old_label",
+        "type": "str",
+        "path": "old_label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "key",
+        "type": "str",
+        "path": "key",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "key_replaced",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "key",
+        "type": "str",
+        "path": "key",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "old_key",
+        "type": "str",
+        "path": "old_key",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "key_phone_changed",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "key_token_renewed",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "key_muted",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "key",
+        "type": "str",
+        "path": "key",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "source",
+        "type": "str",
+        "path": "source",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "key_unmuted",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "key",
+        "type": "str",
+        "path": "key",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "source",
+        "type": "str",
+        "path": "source",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "key_mute_volume",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "volume",
+        "type": "int",
+        "path": "volume",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "key_mute_permanent",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "permanent",
+        "type": "bool",
+        "path": "permanent",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "source",
+        "type": "str",
+        "path": "source",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "key_test",
+    "cat": "keys",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "ok",
+        "type": "bool",
+        "path": "ok",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "notify_changed",
+    "cat": "system",
+    "core": false,
+    "admin": true,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "key",
+        "type": "str",
+        "path": "key",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "option",
+        "type": "str",
+        "path": "option",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "value",
+        "type": "str",
+        "path": "value",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "setting_changed",
+    "cat": "system",
+    "core": false,
+    "admin": true,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "value",
+        "type": "str",
+        "path": "value",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "box_restart",
+    "cat": "system",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "reason",
+        "type": "str",
+        "path": "reason",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "nas_alarm_started",
+    "cat": "alarm",
+    "core": true,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "resend",
+        "type": "int",
+        "path": "resend",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "demo",
+        "type": "bool",
+        "path": "demo",
+        "optional": true,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "false_alarm_started",
+    "cat": "alarm",
+    "core": true,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "resend",
+        "type": "int",
+        "path": "resend",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "demo",
+        "type": "bool",
+        "path": "demo",
+        "optional": true,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "nas_alarm",
+    "cat": "alarm",
+    "core": true,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "ok",
+        "type": "bool",
+        "path": "ok",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "message",
+        "type": "str",
+        "path": "message",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "resend",
+        "type": "int",
+        "path": "resend",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "demo",
+        "type": "bool",
+        "path": "demo",
+        "optional": true,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "false_alarm",
+    "cat": "alarm",
+    "core": true,
+    "admin": false,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "ok",
+        "type": "bool",
+        "path": "ok",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "message",
+        "type": "str",
+        "path": "message",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "resend",
+        "type": "int",
+        "path": "resend",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "demo",
+        "type": "bool",
+        "path": "demo",
+        "optional": true,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "relay_alarm",
+    "cat": "alarm",
+    "core": true,
+    "admin": false,
+    "fields": [
+      {
+        "name": "info",
+        "type": "str",
+        "path": "info",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "source",
+        "type": "str",
+        "path": "source",
+        "optional": false,
+        "default": "relay"
+      }
+    ]
+  },
+  {
+    "event": "box_offline",
+    "cat": "system",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "minutes",
+        "type": "int",
+        "path": "minutes",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "box_recovered",
+    "cat": "system",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "minutes",
+        "type": "int",
+        "path": "minutes",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "nas_web_recovered",
+    "cat": "system",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "minutes",
+        "type": "int",
+        "path": "minutes",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "watcher_silent",
+    "cat": "system",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "minutes",
+        "type": "int",
+        "path": "minutes",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "watcher_recovered",
+    "cat": "system",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "minutes",
+        "type": "int",
+        "path": "minutes",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "nas_web_failed",
+    "cat": "system",
+    "core": false,
+    "admin": false,
+    "fields": [
+      {
+        "name": "detail",
+        "type": "str",
+        "path": "detail",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "state_rewound",
+    "cat": "system",
+    "core": false,
+    "admin": true,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "source",
+        "type": "str",
+        "path": "source",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "send_interrupted",
+    "cat": "alarm",
+    "core": true,
+    "admin": false,
+    "fields": [
+      {
+        "name": "kind",
+        "type": "str",
+        "path": "kind",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "started_at",
+        "type": "int",
+        "path": "started_at",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "demo",
+        "type": "bool",
+        "path": "demo",
+        "optional": true,
+        "default": null
+      }
+    ]
+  }
+]

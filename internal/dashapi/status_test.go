@@ -218,8 +218,9 @@ func TestPartSetNeedsEmptyValue(t *testing.T) {
 	}
 }
 
-// Für jeden Teil, den noch keine Aufgabe liefert: der Wert, den PHP auf
-// einem frischen Datenordner gibt.
+// Die Werte aus emptyParts (frischer Datenordner, wie die PHP-Fassung sie
+// gab) – sie gelten nur in Unit-Tests, die ein lieferndes Paket nicht
+// einbinden.
 func TestStatusEmptyParts(t *testing.T) {
 	b := newBench(t)
 	_, s := b.login("leser", "readonly")
