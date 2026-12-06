@@ -103,9 +103,14 @@
 
   function useRoute() {
     const [route, setRoute] = useState(currentRoute);
+    const seenHash = useRef(root.location.hash);
     useEffect(() => {
       const on = () => setRoute(currentRoute());
       root.addEventListener('hashchange', on);
+      // Der Effekt läuft erst nach dem ersten Bild: Wechselte die Adresse
+      // dazwischen (Tipp gleich nach dem Laden), ging dieser hashchange
+      // verloren und die Ansicht bliebe stehen - deshalb einmal nachlesen.
+      if (root.location.hash !== seenHash.current) on();
       return () => root.removeEventListener('hashchange', on);
     }, []);
     return route;

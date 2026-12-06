@@ -139,6 +139,8 @@ jobs:
       - name: Szenarien
         env:
           FW_GO_BIN: ${{ github.workspace }}/bin/fw-alarm
+          # Nachgestellte Touch-Gesten bewegen hier keinen Regler (recipients.mjs).
+          FW_E2E_NO_TOUCH: '1'
         run: |
           rc=0
           for f in tests/dashboard/e2e/scenarios/*.mjs; do
