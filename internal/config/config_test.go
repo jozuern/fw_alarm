@@ -1118,6 +1118,18 @@ func TestPasskeyRP(t *testing.T) {
 		{"https://[::1]:8443", "", "", false},
 		{"https://user:pw@h.example", "", "", false},
 		{"ftp://h.example", "", "", false},
+		{"https://h.example./", "", "", false},
+		{"https://Bücher.example", "", "", false},
+		{"https://1.2", "", "", false},
+		{"https://127.1", "", "", false},
+		{"https://2130706433", "", "", false},
+		{"https://0x7f.1", "", "", false},
+		{"https://h.example:0", "", "", false},
+		{"https://h.example:99999", "", "", false},
+		{"https://h.example:00443", "", "", false},
+		{"https://h.example:0443", "", "", false},
+		{"https://a..example", "", "", false},
+		{"https://a_b.example", "", "", false},
 		{"", "", "", false},
 	}
 	for _, tc := range cases {
@@ -1140,6 +1152,11 @@ func TestPasskeyRPHint(t *testing.T) {
 	}
 	if n := count(mustParse(t, tomlFile(map[string]string{"public_base_url": `"http://example.com"`}))); n != 1 {
 		t.Errorf("unbrauchbar: %d Hinweise", n)
+	}
+	for _, bad := range []string{"https://h.example./", "https://Bücher.example", "https://127.1", "https://h.example:0", "https://h.example:00443"} {
+		if n := count(mustParse(t, tomlFile(map[string]string{"public_base_url": `"` + bad + `"`}))); n != 1 {
+			t.Errorf("%s: %d Hinweise", bad, n)
+		}
 	}
 	if n := count(mustParse(t, tomlFile(nil))); n != 0 {
 		t.Errorf("leer: %d Hinweise", n)

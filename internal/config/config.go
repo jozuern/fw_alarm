@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -343,6 +344,17 @@ func parseGuardUntil(s string, loc *time.Location) (time.Time, error) {
 	return time.ParseInLocation(guardLayout, s, loc)
 }
 
+var passkeyHostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+
+func allDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
 // PasskeyRP ist die „Relying Party“ für Passkeys: RP-ID (Name ohne Port) und
 // erwarteter Ursprung (Schema, Name, Port ohne Standardport).
 type PasskeyRP struct{ ID, Origin string }
@@ -360,9 +372,12 @@ func (c *Config) PasskeyRP() (PasskeyRP, bool) {
 	if host == "" {
 		return PasskeyRP{}, false
 	}
-	if _, err := netip.ParseAddr(host); err != nil {
-		// kein IP-Literal
-	} else {
+	if _, err := netip.ParseAddr(host); err == nil || !passkeyHostPattern.MatchString(host) {
+		return PasskeyRP{}, false
+	}
+	// Der Browser liest eine letzte Marke aus Ziffern (auch 0x…) als IPv4-Adresse.
+	last := host[strings.LastIndex(host, ".")+1:]
+	if allDigits(last) || strings.HasPrefix(last, "0x") {
 		return PasskeyRP{}, false
 	}
 	switch u.Scheme {
@@ -375,7 +390,14 @@ func (c *Config) PasskeyRP() (PasskeyRP, bool) {
 		return PasskeyRP{}, false
 	}
 	origin := u.Scheme + "://" + host
-	if port := u.Port(); port != "" && !(u.Scheme == "https" && port == "443") && !(u.Scheme == "http" && port == "80") {
+	port := u.Port()
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || port[0] == '0' || n < 1 || n > 65535 || !allDigits(port) {
+			return PasskeyRP{}, false
+		}
+	}
+	if port != "" && !(u.Scheme == "https" && port == "443") && !(u.Scheme == "http" && port == "80") {
 		origin += ":" + port
 	}
 	return PasskeyRP{ID: host, Origin: origin}, true
