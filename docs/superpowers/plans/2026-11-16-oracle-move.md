@@ -10,7 +10,7 @@
 
 **Tech Stack:** Ubuntu 24.04 aarch64, nginx, PHP 8.3 FPM/CLI, cloudflared, systemd timers, Bash + curl, Node 24 `node --test`, existing sandbox/e2e harness under `tests/dashboard/`.
 
-**Spec:** `docs/superpowers/specs/2026-11-16-oracle-move-design.md` (German; § numbers below refer to it). Passkey login is a separate plan: `docs/superpowers/plans/2026-11-16-passkey-login.md`, executed after this one.
+**Spec:** `docs/superpowers/specs/2026-11-16-oracle-move-design.md` (German; § numbers below refer to it). Passkey login is a separate plan: `docs/superpowers/plans/2026-12-06-passkey-login.md` (replaced the PHP-era plan of 2026-11-16), executed after this one.
 
 ## Global Constraints
 
