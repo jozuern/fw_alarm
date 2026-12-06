@@ -1102,3 +1102,49 @@ func TestRequireBarkHost(t *testing.T) {
 		}
 	}
 }
+
+func TestPasskeyRP(t *testing.T) {
+	cases := []struct {
+		in, id, origin string
+		ok             bool
+	}{
+		{"https://alarm.tunero.dev/", "alarm.tunero.dev", "https://alarm.tunero.dev", true},
+		{"https://Alarm.Tunero.DEV:443/x?y#z", "alarm.tunero.dev", "https://alarm.tunero.dev", true},
+		{"https://h.example:8443", "h.example", "https://h.example:8443", true},
+		{"http://localhost:8787/", "localhost", "http://localhost:8787", true},
+		{"http://example.com", "", "", false},
+		{"http://127.0.0.1:8787", "", "", false},
+		{"https://192.0.2.1", "", "", false},
+		{"https://[::1]:8443", "", "", false},
+		{"https://user:pw@h.example", "", "", false},
+		{"ftp://h.example", "", "", false},
+		{"", "", "", false},
+	}
+	for _, tc := range cases {
+		c := &Config{PublicBaseURL: tc.in}
+		rp, ok := c.PasskeyRP()
+		if ok != tc.ok || rp.ID != tc.id || rp.Origin != tc.origin {
+			t.Errorf("%q: %+v, %v; erwartet %q %q %v", tc.in, rp, ok, tc.id, tc.origin, tc.ok)
+		}
+	}
+}
+
+func TestPasskeyRPHint(t *testing.T) {
+	count := func(c *Config) (n int) {
+		for _, w := range c.Warnings() {
+			if strings.Contains(w, "Passkeys") {
+				n++
+			}
+		}
+		return n
+	}
+	if n := count(mustParse(t, tomlFile(map[string]string{"public_base_url": `"http://example.com"`}))); n != 1 {
+		t.Errorf("unbrauchbar: %d Hinweise", n)
+	}
+	if n := count(mustParse(t, tomlFile(nil))); n != 0 {
+		t.Errorf("leer: %d Hinweise", n)
+	}
+	if n := count(mustParse(t, tomlFile(map[string]string{"public_base_url": `"https://alarm.example.org/"`}))); n != 0 {
+		t.Errorf("brauchbar: %d Hinweise", n)
+	}
+}

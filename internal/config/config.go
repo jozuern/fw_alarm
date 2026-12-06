@@ -26,7 +26,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/netip"
 	"net/textproto"
+	"net/url"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -341,6 +343,44 @@ func parseGuardUntil(s string, loc *time.Location) (time.Time, error) {
 	return time.ParseInLocation(guardLayout, s, loc)
 }
 
+// PasskeyRP ist die „Relying Party“ für Passkeys: RP-ID (Name ohne Port) und
+// erwarteter Ursprung (Schema, Name, Port ohne Standardport).
+type PasskeyRP struct{ ID, Origin string }
+
+// PasskeyRP leitet die Relying Party allein aus public_base_url ab (nur
+// Schema, Name und Port; ein Pfad dahinter zählt nicht). Brauchbar ist
+// https://<Name> und http://localhost – keine IP-Adresse, keine
+// Zugangsdaten. false = Anmelden mit Passkey ist aus.
+func (c *Config) PasskeyRP() (PasskeyRP, bool) {
+	u, err := url.Parse(strings.TrimSpace(c.PublicBaseURL))
+	if err != nil || u.User != nil || u.Opaque != "" {
+		return PasskeyRP{}, false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return PasskeyRP{}, false
+	}
+	if _, err := netip.ParseAddr(host); err != nil {
+		// kein IP-Literal
+	} else {
+		return PasskeyRP{}, false
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if host != "localhost" {
+			return PasskeyRP{}, false
+		}
+	default:
+		return PasskeyRP{}, false
+	}
+	origin := u.Scheme + "://" + host
+	if port := u.Port(); port != "" && !(u.Scheme == "https" && port == "443") && !(u.Scheme == "http" && port == "80") {
+		origin += ":" + port
+	}
+	return PasskeyRP{ID: host, Origin: origin}, true
+}
+
 // Warnings nennt, was an der Datei nicht stimmt, ohne sie fehlerhaft zu
 // machen – ohne einen Wert, nur Schlüssel (kein Hash, kein Token, kein Key).
 // Die Probe-Sperre wird am Zeitpunkt des Ladens gemessen. Leer = nichts zu
@@ -392,6 +432,11 @@ func (c *Config) Warnings() []string {
 				": alle Besucher über den Proxy zählen als ein Absender")
 		} else if !c.clientIPHeaderKnown() {
 			w = append(w, c.unknownClientIPHeader()+" Fehlt sie in den Anfragen, zählen alle Besucher über den Proxy als ein Absender")
+		}
+	}
+	if c.PublicBaseURL != "" {
+		if _, ok := c.PasskeyRP(); !ok {
+			w = append(w, fmt.Sprintf("public_base_url „%s“ taugt nicht für Passkeys (nur https://<Name> oder http://localhost) – Anmelden mit Passkey ist aus", c.PublicBaseURL))
 		}
 	}
 	if !path.IsAbs(c.StateDir) && !filepath.IsAbs(c.StateDir) {

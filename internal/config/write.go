@@ -171,7 +171,9 @@ einstellbar; dieser Wert gilt, solange dort nichts gewählt ist.`,
 "https://alarm.example.org/". Daraus baut das Dashboard die kopierbaren
 Kurzbefehl-Links. Leer = die Adresse, unter der das Dashboard gerade
 geöffnet ist – wer es über eine LAN-Adresse öffnet, kopiert dann aber Links,
-die unterwegs nicht funktionieren.`,
+die unterwegs nicht funktionieren. Passkeys sind an genau diese Adresse
+gebunden (https://<Name> oder http://localhost): Ändert sie sich, gelten alle
+Passkeys nicht mehr.`,
 		[]string{"public_base_url"}},
 	{`==== Befehle an die Box ===================================================
 Ausgelieferte Befehle werden nicht erneut ausgeliefert. Nach dieser Zeit
