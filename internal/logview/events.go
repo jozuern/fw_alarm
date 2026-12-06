@@ -8,7 +8,7 @@
 // Tokens). Die Lese-Rolle bekommt weniger als der Admin.
 //
 // Ein NEUES Ereignis braucht eine Konstante in model (AllEvents), eine Zeile
-// hier und einen Text in nas_dashboard/assets/app/logic.js (describeLogEntry)
+// hier und einen Text in web/assets/app/logic.js (describeLogEntry)
 // – sonst taucht es im Verlauf nicht auf.
 package logview
 
@@ -96,8 +96,9 @@ func sent() Event {
 
 // Events ist die Tabelle (PHP: log_event_types), dazu die beiden Ereignisse
 // des Go-Servers (Spec §7): state_rewound (System, nur Admin) und
-// send_interrupted (Alarm, Versand-Ereignis). TestEventTableMatchesPHP
-// vergleicht sie mit der Funktion in PHP.
+// send_interrupted (Alarm, Versand-Ereignis). TestEventTableMatchesGolden
+// vergleicht sie mit testdata/events.golden.json (neu schreiben:
+// FW_WRITE_GOLDEN=1).
 var Events = map[string]Event{
 	model.EvCreated:   command("created_by"),
 	model.EvDelivered: command("created_by"),

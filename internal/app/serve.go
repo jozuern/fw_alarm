@@ -522,10 +522,10 @@ func healthHints(c *core.Core, info store.StartInfo, saved store.SaveHealth) []s
 		switch info.RewindSource {
 		case model.RewindRestore:
 			hints = append(hints, "Gestartet nach fw-alarm state-bump (zurückgespielte Sicherung) – Nummern um 1000 angehoben, die letzte Änderung vor der Sicherung kann fehlen")
-		case model.RewindImport:
-			hints = append(hints, "Gestartet nach einer erneuten Übernahme der PHP-Daten – Nummern um 1000 angehoben")
-		default:
+		case model.RewindPrev:
 			hints = append(hints, "Gestartet auf der Vorfassung (state.prev.json) – state.json fehlte oder war nicht lesbar; Nummern um 1000 angehoben, die letzte Änderung kann fehlen (Empfänger, Stumm/Laut prüfen)")
+		default: // ältere Quelle (model.RewindSource)
+			hints = append(hints, "Gestartet auf einem zurückgesetzten Stand – Nummern um 1000 angehoben, die letzte Änderung kann fehlen (Empfänger, Stumm/Laut prüfen)")
 		}
 	}
 	if net, list := len(dashapi.ConfigRecipients(cfg).Targets), listLength(c); net < list {

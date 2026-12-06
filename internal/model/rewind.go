@@ -9,8 +9,13 @@ type RewindSource string
 const (
 	RewindPrev    RewindSource = "prev"    // Rückfall auf state.prev.json
 	RewindRestore RewindSource = "restore" // zurückgespielte Sicherung (fw-alarm state-bump)
-	RewindImport  RewindSource = "import"  // erneute Übernahme der PHP-Daten
 )
+
+// Ältere Einträge state_rewound können eine andere Quelle tragen: "import"
+// schrieb die einmalige Übernahme der PHP-Daten (bis 12/2026). Ein Start
+// liest jede Quelle außer RewindPrev als Rücksprung durch ein anderes
+// Programm (store.startCheck); Meldung und Hinweis nennen dann nur den
+// Rücksprung, nicht woher er kam.
 
 // RewindJump: um so viel springen Listen-Version, id-Zähler und
 // Befehlsnummer bei einem Rücksprung.

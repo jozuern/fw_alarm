@@ -157,7 +157,10 @@ func TestOwnFaultMessages(t *testing.T) {
 	t.Run("Rücksprung: woraus gestartet wurde", func(t *testing.T) {
 		for src, start := range map[model.RewindSource]string{
 			model.RewindRestore: "Der Server ist auf einer zurueckgespielten Sicherung gestartet (fw-alarm state-bump). ",
-			model.RewindImport:  "Der Server ist nach einer erneuten Uebernahme der PHP-Daten gestartet. ",
+			// Ältere Quelle (die Übernahme der PHP-Daten schrieb "import")
+			// und jede unbekannte: nur der Rücksprung, nicht woher.
+			"import": "Der Server ist auf einem zurueckgesetzten Stand gestartet (Nummern um 1000 angehoben). ",
+			"anders": "Der Server ist auf einem zurueckgesetzten Stand gestartet (Nummern um 1000 angehoben). ",
 		} {
 			if got := rewindBody(src); !strings.HasPrefix(got, start) || !strings.HasSuffix(textRewindPrev, strings.TrimPrefix(got, start)) {
 				t.Errorf("%s: %q", src, got)

@@ -184,7 +184,7 @@ var enabledSpec = OptionDef{Key: "enabled", Label: "Meldung",
 const scopeGlobal = "global"
 
 // CheckSetting prüft eine Einstellung, bevor sie gespeichert wird (PHP:
-// notify_set; dazu die Übernahme der PHP-Daten): kind ist eine Art aus Types
+// notify_set): kind ist eine Art aus Types
 // (für diese Konfiguration) oder "global", key eine ihrer Einstellungen
 // ("enabled" = Art ein/aus), value einer der angebotenen Werte, genau so
 // geschrieben. Sonst ErrUnknownSetting bzw. *InvalidValueError – nie still

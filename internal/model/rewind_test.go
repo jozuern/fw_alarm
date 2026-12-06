@@ -10,7 +10,7 @@ func TestRewind(t *testing.T) {
 	if RewindCancelReason != reason {
 		t.Errorf("Grund: %q", RewindCancelReason)
 	}
-	for _, src := range []RewindSource{RewindPrev, RewindRestore, RewindImport} {
+	for _, src := range []RewindSource{RewindPrev, RewindRestore, "import"} {
 		for _, state := range []string{CommandPending, CommandDelivered, CommandAcked, CommandCancelled, CommandExpired, ""} {
 			s := sampleState() // keys_version 12, next_id 14, commands.next_id 8
 			if state == "" {

@@ -814,8 +814,8 @@ func TestAuthStamp(t *testing.T) {
 	}
 }
 
-// Ein zu aufwendiger Hash ist ein Hinweis, der den Grund nennt (die Übernahme
-// zeigt ihn später ebenso) – ohne den Hash zu zitieren.
+// Ein zu aufwendiger Hash ist ein Hinweis, der den Grund nennt (health und
+// check-config zeigen ihn ebenso) – ohne den Hash zu zitieren.
 func TestHashWarningsNameTheReason(t *testing.T) {
 	expensive := "$2y$14$" + testBcrypt[7:]
 	const reason = "Hash zu aufwendig (Argon2id höchstens 64 MiB, 4 Durchläufe und 4 Fäden, bcrypt höchstens Kosten 13)"

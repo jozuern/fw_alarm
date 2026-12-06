@@ -236,3 +236,47 @@ func TestOpenTrimsSessionsPerAccount(t *testing.T) {
 		t.Errorf("sessions.json nach dem Start nicht gekürzt gesichert")
 	}
 }
+
+// Ein älterer Eintrag state_rewound mit der Quelle "import" (so schrieb
+// ihn die einmalige Übernahme der PHP-Daten bis 12/2026) liest ein Start
+// weiter, ohne sich zu verweigern: als Rücksprung durch ein anderes
+// Programm – Start normal, Rücksprung gemeldet, alle Sitzungen beendet,
+// der Eintrag kommt einmal in den Verlauf.
+func TestOldImportRewindMarker(t *testing.T) {
+	ss := model.NewSessions()
+	ss.Sessions["ab12"] = session("admin")
+
+	f := storetest.New()
+	plant(t, f, "state.json", sample(12))
+	plant(t, f, "sessions.json", ss)
+	if _, err := store.Bump(dir, f, clockAt(), quiet()); err != nil {
+		t.Fatalf("Bump: %v", err)
+	}
+	raw, _ := f.Get(at("state.json"))
+	var old []byte
+	for _, restore := range []string{`"source":"restore"`, `"source": "restore"`} {
+		if bytes.Count(raw, []byte(restore)) == 1 {
+			old = bytes.Replace(raw, []byte(restore), []byte(strings.Replace(restore, "restore", "import", 1)), 1)
+		}
+	}
+	if old == nil {
+		t.Fatalf("state.json ohne genau ein source=restore:\n%s", raw)
+	}
+	f.Put(at("state.json"), old)
+
+	s, info := open(t, f)
+	if info.Mode != store.StartNormal || !info.Rewound || info.RewindSource != "import" || !info.SessionsEnded {
+		t.Errorf("Start mit altem Eintrag: %+v", info)
+	}
+	if n := len(s.Sessions().Sessions); n != 0 {
+		t.Errorf("%d Sitzungen nach dem Rücksprung", n)
+	}
+	flush(t, s)
+	closeStore(t, s)
+	if n := strings.Count(strings.Join(fileLines(f, "history.jsonl"), "\n"), `"source":"import"`); n != 1 {
+		t.Errorf("state_rewound mit source=import %d-mal im Verlauf", n)
+	}
+	if _, info := open(t, f); info.Rewound {
+		t.Errorf("zweiter Start meldet den Rücksprung erneut: %+v", info)
+	}
+}

@@ -45,7 +45,7 @@ type StartInfo struct {
 	Rewound                             bool
 	RewindSource                        model.RewindSource
 	RuntimeDiscarded, SessionsDiscarded bool
-	SessionsEnded                       bool      // Rücksprung aus einer Sicherung oder Übernahme: alle Sitzungen beendet
+	SessionsEnded                       bool      // Rücksprung durch ein anderes Programm (state-bump): alle Sitzungen beendet
 	LockUnavailable                     bool      // Sperre ließ sich nicht anlegen (Ordner nicht beschreibbar)
 	HistoryUnreadable                   bool      // history.jsonl (oder history.1.jsonl) war beim Start nicht lesbar
 	LastLifebeat                        time.Time // null = unbekannt
@@ -95,11 +95,12 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 	info.HistoryUnreadable = !s.openHistory()
 	if src := s.startCheck(); src != "" && !info.Rewound {
 		// Ein Rücksprung, den ein anderes Programm in die outbox von
-		// state.json schrieb (fw-alarm state-bump, erneute Übernahme) und
-		// der noch nicht im Verlauf steht: Dieser Start meldet ihn.
+		// state.json schrieb (fw-alarm state-bump; ältere Quellen siehe
+		// model.RewindSource) und der noch nicht im Verlauf steht: Dieser
+		// Start meldet ihn.
 		info.Rewound, info.RewindSource = true, src
 	}
-	if info.Rewound && (info.RewindSource == model.RewindRestore || info.RewindSource == model.RewindImport) {
+	if info.Rewound && info.RewindSource != model.RewindPrev {
 		info.SessionsEnded = s.endSessions()
 	}
 	s.trimSessions()
@@ -125,7 +126,7 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 }
 
 // endSessions beendet beim Start alle Sitzungen: Eine zurückgespielte
-// Sicherung (oder Übernahme) bringt sessions.json mit – samt Sitzungen, die
+// Sicherung bringt sessions.json mit – samt Sitzungen, die
 // nach der Sicherung endeten (Abmelden, Ablauf); mit zurückgespielter
 // config.toml gälte für sie sogar ein inzwischen geändertes Passwort nicht
 // mehr. Jeder meldet sich einmal neu an. Gesichert wird über den Schreiber
@@ -436,8 +437,8 @@ func (s *Store) moveAside(name, base string, now time.Time) error {
 	return fmt.Errorf("kein freier Name für %s", stem)
 }
 
-// CheckState liest state.json aus dir streng (fw-alarm check-state, Ende
-// der Übernahme): Nur eine lesbare state.json zählt, ein Rückfall auf die
+// CheckState liest state.json aus dir streng (fw-alarm check-state, auch
+// zur Prüfung einer Sicherung): Nur eine lesbare state.json zählt, ein Rückfall auf die
 // Vorfassung nicht. Ein älteres Schema mit Umstellung ist lesbar (der
 // Start hebt es an). Schreibt nichts, nimmt keine Sperre.
 func CheckState(dir string, fsys FS) (*model.State, error) {

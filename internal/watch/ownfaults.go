@@ -75,10 +75,10 @@ func rewindBody(src model.RewindSource) string {
 	switch src {
 	case model.RewindRestore:
 		from = "Der Server ist auf einer zurueckgespielten Sicherung gestartet (fw-alarm state-bump). "
-	case model.RewindImport:
-		from = "Der Server ist nach einer erneuten Uebernahme der PHP-Daten gestartet. "
-	default:
+	case model.RewindPrev:
 		from = "Der Server ist auf der Vorfassung gestartet (state.prev.json) - state.json fehlte oder war nicht lesbar. "
+	default: // ältere Quelle (model.RewindSource)
+		from = "Der Server ist auf einem zurueckgesetzten Stand gestartet (Nummern um 1000 angehoben). "
 	}
 	return from + "Die letzte Aenderung kann fehlen (z.B. Stumm/Laut, Empfaenger): bitte die Empfaenger pruefen. " +
 		"Ein offener Befehl an die Box wurde ggf. abgebrochen."

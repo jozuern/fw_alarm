@@ -970,8 +970,8 @@
         return mk(`ENTWARNUNG (Fehlalarm) gesendet: ${entry.message || ''}${who}`, 'warn', 'clear');
       case 'state_rewound':
         // Nur der Go-Server: Er startete nicht auf seinem zuletzt selbst
-        // geschriebenen Stand (Vorfassung, zurückgespielte Sicherung,
-        // erneute Übernahme) - Nummern sprangen um 1000.
+        // geschriebenen Stand (Vorfassung, zurückgespielte Sicherung; bis
+        // 12/2026 auch die Übernahme der PHP-Daten) - Nummern sprangen um 1000.
         return mk('Server: Stand zurückgesetzt – die letzte Änderung kann fehlen', 'warn', 'box');
       case 'send_interrupted':
         // Ein Versand lief, als der Server neu startete (kind: nas_alarm |

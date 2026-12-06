@@ -5,7 +5,7 @@
 // Zeitpunkt.
 //
 // Die JSON-Namen der Felder sind die der PHP-Fassung (Plan "File formats"):
-// Übernahme und Prüfstand verlassen sich darauf. Jedes Feld wird immer
+// Sicherungen und Prüfstand verlassen sich darauf. Jedes Feld wird immer
 // geschrieben (kein omitempty), damit das Geschriebene streng zurückgelesen
 // und verglichen werden kann.
 package model

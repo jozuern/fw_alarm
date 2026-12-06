@@ -291,6 +291,18 @@ func TestHealthHints(t *testing.T) {
 		has(t, hints(h), "Gestartet auf der Vorfassung (state.prev.json)")
 	})
 
+	t.Run("Rücksprung mit älterer Quelle", func(t *testing.T) {
+		// "import" schrieb die Übernahme der PHP-Daten bis 12/2026: nur der
+		// Rücksprung, weder Vorfassung noch state-bump.
+		h := newHealthSetup(t, nil, nil)
+		h.info = store.StartInfo{Rewound: true, RewindSource: "import"}
+		got := hints(h)
+		has(t, got, "Gestartet auf einem zurückgesetzten Stand – Nummern um 1000 angehoben")
+		if s := strings.Join(got, " | "); strings.Contains(s, "Vorfassung") || strings.Contains(s, "state-bump") || strings.Contains(s, "PHP") {
+			t.Errorf("Hinweis nennt eine falsche Quelle: %s", s)
+		}
+	})
+
 	t.Run("Sperre nicht anlegbar", func(t *testing.T) {
 		h := newHealthSetup(t, nil, func(f *storetest.FaultFS) {
 			f.Fail(filepath.Join(healthDir, "server.lock"), errors.New("keine Rechte"))
