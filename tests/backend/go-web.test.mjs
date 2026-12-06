@@ -50,7 +50,7 @@ describe('Adressen und Rümpfe (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur 
     const targets = [
       '/api/health.php', '/config.toml', '/state.json', '/lib/common.php', '/data/x', '/.git/config',
       '/assets/', '/assets', '/assets/app/', '/api/', '/api', '/api/poll.php/', '/API/POLL.PHP',
-      '/api/poll.php.bak', '/api/poll', '/manifest.json/', '/nas_dashboard/manifest.json',
+      '/api/poll.php.bak', '/api/poll', '/manifest.json/', '/nas_dashboard/manifest.json', '/web/manifest.json',
       '/config.last-good.toml', '/runtime.json', '/sessions.json', '/history.jsonl', '/cron/check_offline.php',
     ];
     for (const target of targets) {

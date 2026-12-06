@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const css = read('../../nas_dashboard/assets/app.css').replace(/\/\*[\s\S]*?\*\//g, '');
-const uiJs = read('../../nas_dashboard/assets/app/ui.js');
+const css = read('../../web/assets/app.css').replace(/\/\*[\s\S]*?\*\//g, '');
+const uiJs = read('../../web/assets/app/ui.js');
 
 // ---- CSS in Regeln zerlegen (@media aufgelöst, @keyframes übersprungen) ----
 function rules(text, media = '') {

@@ -25,7 +25,7 @@ import (
 const (
 	testBcrypt  = "$2y$04$r60I68m5mVq98EDvnpGXGeS1SZtBd2wWlr0dy0MuX73YPDZ27VzZy" // "test"
 	otherBcrypt = "$2y$04$arQ57ZxGZu0qqkyhgNiBc.Ri6mtxzvUCvCwP8PvCH/TfBrFX9abKO" // "anderes"
-	examplePath = "../../server/go/config.example.toml"
+	examplePath = "../../server/config.example.toml"
 )
 
 func sha(s string) string {

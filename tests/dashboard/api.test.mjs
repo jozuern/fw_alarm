@@ -1,10 +1,10 @@
-// Tests für nas_dashboard/assets/app/api.js (FW.api): Fehlerarten, Zeitlimits,
+// Tests für web/assets/app/api.js (FW.api): Fehlerarten, Zeitlimits,
 // CSRF, Poller. fetch/AbortSignal/FormData/document sind Attrappen.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadScripts } from './helpers.mjs';
 
-const FILES = ['nas_dashboard/assets/app/logic.js', 'nas_dashboard/assets/app/api.js'];
+const FILES = ['web/assets/app/logic.js', 'web/assets/app/api.js'];
 
 // Antwort im Stil von fetch(): status, ok, text().
 function reply(status, body, textError) {

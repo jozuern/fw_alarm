@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadScripts, plain } from './helpers.mjs';
 
-const L = loadScripts(['nas_dashboard/assets/app/logic.js']).FW.logic;
+const L = loadScripts(['web/assets/app/logic.js']).FW.logic;
 const base = { relay: 'open', wifi: 'up', rssi: '-61', alarm_pending: '0', key_progress: '0/0', last_alarm: 'nie',
   heartbeat_ok: '0', last_heartbeat: 'nie', uptime_s: '360000', free_heap: '180000', reset_reason: 'poweron', keys_version: '3' };
 const v = (o) => L.verdict({ authLost: false, statusError: null, stale: false, alarmInFlight: false, offline: false,

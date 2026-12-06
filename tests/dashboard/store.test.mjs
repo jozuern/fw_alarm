@@ -1,4 +1,4 @@
-// Tests für nas_dashboard/assets/app/store.js (FW.store): Zustand, Polling,
+// Tests für web/assets/app/store.js (FW.store): Zustand, Polling,
 // Bestätigungen, Alarm-Versand. Ohne Preact-Bundle: fetch, Timer, Uhr,
 // localStorage, document und location sind Attrappen.
 import test from 'node:test';
@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { loadScripts, plain } from './helpers.mjs';
 
-const FILES = ['nas_dashboard/assets/app/logic.js', 'nas_dashboard/assets/app/api.js', 'nas_dashboard/assets/app/store.js'];
+const FILES = ['web/assets/app/logic.js', 'web/assets/app/api.js', 'web/assets/app/store.js'];
 const T0 = 1800000000;   // Server-Zeit (s) der Attrappen
 
 function reply(status, body) {

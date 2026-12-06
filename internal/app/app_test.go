@@ -12,7 +12,7 @@ import (
 	"fwalarm/internal/config"
 )
 
-const examplePath = "../../server/go/config.example.toml"
+const examplePath = "../../server/config.example.toml"
 
 func checkConfig(t *testing.T, path string) (code int, stdout, stderr string) {
 	t.Helper()

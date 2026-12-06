@@ -11,12 +11,12 @@ import { loadScripts } from './helpers.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
-const L = loadScripts(['nas_dashboard/assets/app/logic.js']).FW.logic;
+const L = loadScripts(['web/assets/app/logic.js']).FW.logic;
 
 // Die Oberfläche, wie sie ausgeliefert wird - ohne die Vendor-Bibliothek.
-const dash = path.join(root, 'nas_dashboard');
+const dash = path.join(root, 'web');
 const sources = fs.readdirSync(path.join(dash, 'assets', 'app')).filter((f) => f.endsWith('.js'))
-  .map((f) => `nas_dashboard/assets/app/${f}`);
+  .map((f) => `web/assets/app/${f}`);
 
 // Die Go-Fassung des Servers: alle Go-Quellen unter internal/ und cmd/
 // (ohne Tests – die werden nicht ausgeliefert) und die Vorlagen der Seiten.

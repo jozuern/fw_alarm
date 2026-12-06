@@ -1,4 +1,4 @@
-// Tests für server/go/check.sh local: die Prüfungen auf der VM selbst
+// Tests für server/check.sh local: die Prüfungen auf der VM selbst
 // (health, Rechte, Stand, Dienste, Port). check.sh läuft als Kopie, deren
 // Pfade (Zeilen bin=, conf=, state_dir=, rev_file=) in einen Test-Ordner
 // zeigen; id, sudo, systemctl, ss, stat und curl sind Attrappen (curl
@@ -74,7 +74,7 @@ function check(env = {}) {
     'esac',
     '',
   ].join('\n'));
-  const src = readFileSync(join(repo, 'server/go/check.sh'), 'utf8');
+  const src = readFileSync(join(repo, 'server/check.sh'), 'utf8');
   const mapped = src
     .replace(/^bin=.*$/m, `bin=${fwd(join(root, 'fw-alarm'))}`)
     .replace(/^conf=.*$/m, `conf=${fwd(join(root, 'config.toml'))}`)
@@ -213,7 +213,7 @@ function publicLogin(setCookie) {
     'exit 7',
     '',
   ].join('\n'));
-  const r = spawnSync('bash', [fwd(join(repo, 'server/go/check.sh')), 'public', 'https://alarm.example.org'], {
+  const r = spawnSync('bash', [fwd(join(repo, 'server/check.sh')), 'public', 'https://alarm.example.org'], {
     encoding: 'utf8',
     env: { ...process.env, PATH: fake + delimiter + process.env.PATH, HOME: fwd(root), CHECK_USER: 'admin', CHECK_PASS: 'x', FAKE_COOKIE: setCookie },
   });

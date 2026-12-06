@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	webassets "fwalarm/nas_dashboard"
+	webassets "fwalarm/web"
 )
 
 // embeddedFiles nennt jede eingebettete Datei (assets/… und manifest.json).
@@ -38,7 +38,7 @@ func embeddedFiles(t *testing.T) []string {
 	return files
 }
 
-// Jede Datei unter nas_dashboard/assets hat einen Typ aus der festen
+// Jede Datei unter web/assets hat einen Typ aus der festen
 // Tabelle und wird genau mit ihm ausgeliefert – nie geraten.
 func TestStaticTypes(t *testing.T) {
 	want := map[string]string{
@@ -84,10 +84,10 @@ func TestStaticTypes(t *testing.T) {
 		t.Error("manifest.json nicht eingebettet")
 	}
 
-	// Auch von der Platte aus: Jede Datei unter nas_dashboard/assets ist
+	// Auch von der Platte aus: Jede Datei unter web/assets ist
 	// eingebettet (go:embed übergeht Namen mit "." oder "_" am Anfang still)
 	// und hat einen Typ.
-	root := filepath.Join("..", "..", "nas_dashboard")
+	root := filepath.Join("..", "..", "web")
 	onDisk := 0
 	err := filepath.WalkDir(filepath.Join(root, "assets"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -111,7 +111,7 @@ func TestStaticTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if onDisk < 10 {
-		t.Errorf("nur %d Dateien unter nas_dashboard/assets gefunden", onDisk)
+		t.Errorf("nur %d Dateien unter web/assets gefunden", onDisk)
 	}
 }
 

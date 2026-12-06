@@ -1,4 +1,4 @@
-// Tests für server/go/backup.sh (Zustand und config.toml der Go-Fassung auf
+// Tests für server/backup.sh (Zustand und config.toml der Go-Fassung auf
 // den PC sichern). ssh, sudo und das Programm sind Attrappen (go-vm.mjs);
 // tar läuft echt gegen den Test-Ordner der "VM".
 // Aufruf: node --test "tests/server/*.test.mjs"
@@ -20,7 +20,7 @@ function setup(files) {
   const t = makeVm(bench);
   return { ...t, ...makeRepo(bench, t, files) };
 }
-const backup = (t, env) => runScript(bench, t, 'server/go/backup.sh', [], env, t.work);
+const backup = (t, env) => runScript(bench, t, 'server/backup.sh', [], env, t.work);
 
 function unpack(archive) {
   const out = mkdtempSync(join(bench.tmp, 'aus-'));

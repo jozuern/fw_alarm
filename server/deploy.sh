@@ -2,8 +2,8 @@
 # Spielt einen Stand der Go-Fassung (Programm fw-alarm) auf die Oracle-VM ein.
 #
 # Aufruf vom PC (Git Bash), im Repo:
-#     bash server/go/deploy.sh <git-rev>                  z.B. HEAD
-#     bash server/go/deploy.sh --install-only <git-rev>   vor dem Umschalten
+#     bash server/deploy.sh <git-rev>                  z.B. HEAD
+#     bash server/deploy.sh --install-only <git-rev>   vor dem Umschalten
 #
 # Ablauf (Entwurf §13):
 #   1. Nur ein Stand, der auf origin/main liegt (erst pushen).
@@ -41,7 +41,7 @@
 set -euo pipefail
 
 usage() {
-    echo "Aufruf: bash server/go/deploy.sh [--install-only] <git-rev>" >&2
+    echo "Aufruf: bash server/deploy.sh [--install-only] <git-rev>" >&2
     exit 2
 }
 mode=deploy
@@ -119,7 +119,7 @@ if [ "$mode" = deploy ]; then
     # startete ein Neustart fw-alarm neben PHP (dann --install-only).
     enabled="$(ssh_vm 'systemctl is-enabled fw-alarm' 2>/dev/null || true)"
     if [ "$enabled" != enabled ]; then
-        echo "Abbruch: fw-alarm.service ist auf der VM nicht eingeschaltet (${enabled:-keine Antwort}). Vor dem Umschalten nur: bash server/go/deploy.sh --install-only <git-rev>" >&2
+        echo "Abbruch: fw-alarm.service ist auf der VM nicht eingeschaltet (${enabled:-keine Antwort}). Vor dem Umschalten nur: bash server/deploy.sh --install-only <git-rev>" >&2
         exit 1
     fi
     # Vor jeder Änderung auf dem Server: Zustand und config.toml sichern.
@@ -292,6 +292,6 @@ if [ "$mode" = install-only ]; then
 fi
 echo "deployed $sha: fw-alarm sha256 $sum ok"
 if [ "$backup_ok" != 1 ]; then
-    echo "ACHTUNG: Eingespielt, aber die Sicherung ist gescheitert (Meldung weiter oben) - 'bash server/go/backup.sh' erneut versuchen." >&2
+    echo "ACHTUNG: Eingespielt, aber die Sicherung ist gescheitert (Meldung weiter oben) - 'bash server/backup.sh' erneut versuchen." >&2
     exit 3
 fi

@@ -30,7 +30,7 @@ check() {
 # gofmt -l meldet unformatierte Dateien, scheitert aber nicht daran.
 gofmt_clean() {
     local out
-    out="$(gofmt -l cmd internal nas_dashboard)" || return 1
+    out="$(gofmt -l cmd internal web)" || return 1
     if [ -n "$out" ]; then
         printf 'nicht gofmt-formatiert:\n%s\n' "$out"
         return 1
@@ -39,7 +39,7 @@ gofmt_clean() {
 
 vet_linux_arm64() { GOOS=linux GOARCH=arm64 go vet ./...; }
 
-check "gofmt -l cmd internal nas_dashboard" gofmt_clean
+check "gofmt -l cmd internal web" gofmt_clean
 # go.mod/go.sum so, wie go mod tidy sie schriebe (sonst Unterschied und Fehler).
 check "go mod tidy -diff" go mod tidy -diff
 check "go vet ./..." go vet ./...

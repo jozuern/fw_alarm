@@ -1,4 +1,4 @@
-// Tests für server/go/deploy.sh (Go-Fassung einspielen). ssh, go, sudo,
+// Tests für server/deploy.sh (Go-Fassung einspielen). ssh, go, sudo,
 // systemctl und das Programm selbst sind Attrappen (go-vm.mjs); git, tar und
 // sha256sum laufen echt. Die echte VM wird nie angesprochen.
 // Aufruf: node --test "tests/server/*.test.mjs"
@@ -17,7 +17,7 @@ function setup(opts = {}) {
   const r = makeRepo(bench, t);
   return { ...t, ...r };
 }
-const deploy = (t, args, env) => runScript(bench, t, 'server/go/deploy.sh', args, env, t.work);
+const deploy = (t, args, env) => runScript(bench, t, 'server/deploy.sh', args, env, t.work);
 const binOf = (t, suffix = '') => join(t.vm, 'usr/local/bin', `fw-alarm${suffix}`);
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const lastLine = (s) => s.trim().split('\n').at(-1);
@@ -94,7 +94,7 @@ test('git archive mit beiden -c-Schaltern: der Quellbaum kommt ohne CR an, auch 
   const r = deploy(t, ['--install-only', 'HEAD']);
   assert.equal(r.code, 0, r.out + r.err);
   assert.doesNotMatch(r.err, /CR im Quellbaum/);
-  const src = readFileSync(join(t.work, 'server/go/deploy.sh'), 'utf8');
+  const src = readFileSync(join(t.work, 'server/deploy.sh'), 'utf8');
   assert.match(src, /git -c core\.autocrlf=false -c core\.eol=lf archive/);
 });
 
@@ -213,7 +213,7 @@ test('scheitert der Bau, wird nichts hochgeladen', () => {
 
 test('das Skript findet seinen Ordner selbst (Aufruf von außerhalb des Repos)', () => {
   const t = setup();
-  const r = runScript(bench, t, fwd(join(t.work, 'server/go/deploy.sh')), ['--install-only', 'HEAD'], {}, bench.tmp);
+  const r = runScript(bench, t, fwd(join(t.work, 'server/deploy.sh')), ['--install-only', 'HEAD'], {}, bench.tmp);
   assert.equal(r.code, 1, r.out + r.err); // VM hat einen eingeschalteten Dienst
   assert.doesNotMatch(r.err, /not a git repository|Unbekannter Stand/);
 });

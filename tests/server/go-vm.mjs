@@ -1,4 +1,4 @@
-// Prüfstand für die Skripte unter server/go/ (deploy.sh, backup.sh): Die VM
+// Prüfstand für die Skripte unter server/ (deploy.sh, backup.sh): Die VM
 // ist ein Ordner, ssh eine Attrappe. Die Attrappe schreibt jeden Befehl ins
 // Protokoll und führt ihn dann WIRKLICH aus – nur mit den Pfaden der VM
 // (/usr/local/, /etc/, /var/lib/fw-alarm, /home/ubuntu/) im Test-Ordner und
@@ -193,7 +193,7 @@ export function makeVm(bench, { old = true } = {}) {
   return { vm, dest: join(bench.tmp, `ziel${seq}`), sshLog: join(vm, 'ssh.log'), goLog: join(vm, 'go.log') };
 }
 
-// Eigenes kleines Repo mit server/go/ (deploy.sh, backup.sh), go.mod und
+// Eigenes kleines Repo mit server/ (deploy.sh, backup.sh), go.mod und
 // einem lokalen "origin" (kein Netz). core.autocrlf=true und core.eol=crlf
 // stehen in seiner Konfiguration: Nur ein git archive mit beiden -c-Schaltern
 // liefert den Quellbaum ohne CR.
@@ -211,10 +211,10 @@ export function makeRepo(bench, t, files = {}) {
     mkdirSync(join(work, name, '..'), { recursive: true });
     writeFileSync(join(work, name), content);
   }
-  mkdirSync(join(work, 'server', 'go'), { recursive: true });
+  mkdirSync(join(work, 'server'), { recursive: true });
   for (const f of ['deploy.sh', 'backup.sh']) {
-    const src = new URL(`../../server/go/${f}`, import.meta.url);
-    if (existsSync(src)) writeFileSync(join(work, 'server', 'go', f), readFileSync(src));
+    const src = new URL(`../../server/${f}`, import.meta.url);
+    if (existsSync(src)) writeFileSync(join(work, 'server', f), readFileSync(src));
   }
   const git = (args, cwd = work) => {
     const r = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8' });

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadScripts, plain } from './helpers.mjs';
 
-const L = loadScripts(['nas_dashboard/assets/app/logic.js']).FW.logic;
+const L = loadScripts(['web/assets/app/logic.js']).FW.logic;
 
 test('alarm info with clearing', () => {
   const e = [{ event: 'false_alarm', at: 200, ok: true, demo: false }, { event: 'nas_alarm', at: 100, ok: false, demo: false }];

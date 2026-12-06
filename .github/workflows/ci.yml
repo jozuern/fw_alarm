@@ -35,7 +35,7 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
       - name: gofmt
         run: |
-          out="$(gofmt -l cmd internal nas_dashboard)"
+          out="$(gofmt -l cmd internal web)"
           if [ -n "$out" ]; then echo "nicht gofmt-formatiert:"; echo "$out"; exit 1; fi
       # go.mod/go.sum so, wie go mod tidy sie schriebe – sonst Unterschied und Fehler.
       - name: go mod tidy

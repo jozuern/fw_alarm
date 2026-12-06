@@ -31,7 +31,7 @@ func TestRun(t *testing.T) {
 	if code, _, _ := call("version", "überzählig"); code != 2 {
 		t.Errorf("überzählige Angabe: %d", code)
 	}
-	if code, out, _ := call("check-config", "--config", "../../server/go/config.example.toml"); code != 0 ||
+	if code, out, _ := call("check-config", "--config", "../../server/config.example.toml"); code != 0 ||
 		!strings.HasSuffix(out, "Konfiguration in Ordnung.\n") {
 		t.Errorf("check-config mit --config: %d %q", code, out)
 	}

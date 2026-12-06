@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadScripts } from './helpers.mjs';
 
-const L = loadScripts(['nas_dashboard/assets/app/logic.js']).FW.logic;
+const L = loadScripts(['web/assets/app/logic.js']).FW.logic;
 
 test('every known log event has a text', () => {
   for (const ev of ['created','delivered','acked','expired','cancelled','late_ack','demo_enabled','demo_disabled','demo_repaired',

@@ -129,7 +129,7 @@ func TestOnlyTableAddressesAnswer(t *testing.T) {
 		"/api/health.php", "/config.toml", "/state.json", "/lib/common.php", "/data/x", "/.git/config",
 		"/assets/", "/assets", "/assets/app", "/assets/app/", "/assets/vendor/",
 		"/api/", "/api", "/api/poll.php/", "/API/POLL.PHP", "/api/poll.php.bak", "/api/poll",
-		"/assets/../manifest.json", "/assets/./app.css", "/manifest.json/", "/nas_dashboard/manifest.json",
+		"/assets/../manifest.json", "/assets/./app.css", "/manifest.json/", "/nas_dashboard/manifest.json", "/web/manifest.json",
 		"/config.last-good.toml", "/server.lock", "/history.jsonl", "/runtime.json", "/sessions.json",
 		"/webassets.go", "/vendor/modules.txt", "/assets/app.css%00", "/assets/app.css.map",
 	} {

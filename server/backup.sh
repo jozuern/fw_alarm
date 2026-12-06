@@ -3,8 +3,8 @@
 # diesen PC.
 #
 # Aufruf vom PC (Git Bash), im Repo:
-#     bash server/go/backup.sh
-# server/go/deploy.sh ruft es vor jedem Einspielen selbst auf.
+#     bash server/backup.sh
+# server/deploy.sh ruft es vor jedem Einspielen selbst auf.
 #
 # Ablauf: auf der VM "fw-alarm flush" (alles Ausstehende liegt danach auf der
 # Platte; läuft der Server nicht, gilt der Stand auf der Platte ohnehin) und

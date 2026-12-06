@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	webassets "fwalarm/nas_dashboard"
+	webassets "fwalarm/web"
 )
 
 // contentTypes ist die feste Typ-Tabelle der statischen Dateien (wie die

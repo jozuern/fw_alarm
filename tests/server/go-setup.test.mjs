@@ -1,4 +1,4 @@
-// Tests für server/go/setup.sh und die Units unter server/go/systemd/.
+// Tests für server/setup.sh und die Units unter server/systemd/.
 // setup.sh läuft als Kopie, deren Zielordner (Zeilen unit_dir=, conf_dir=,
 // trial_conf_dir=) in einen Test-Ordner zeigen; id, useradd, install, stat
 // und systemctl sind Attrappen. Kein root, keine echte VM.
@@ -17,7 +17,7 @@ const fwd = (p) => p.replace(/\\/g, '/');
 const tmp = mkdtempSync(join(homedir(), '.fw-go-setup-'));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
-const LIVE = readFileSync(join(repo, 'server/go/systemd/fw-alarm.service'), 'utf8');
+const LIVE = readFileSync(join(repo, 'server/systemd/fw-alarm.service'), 'utf8');
 const directives = (text) => text.split('\n').filter((l) => l && !l.startsWith('#'));
 
 // Die Probe-Unit: Das Programm selbst verlangt bei jedem Laden der
@@ -52,7 +52,7 @@ test('die Unit hat genau die Werte aus dem Plan (Aufgabe 30)', () => {
 });
 
 test('die Ballast-Unit hält BALLAST_MB (64) belegt, darf nicht auslagern und geht vor dem Dashboard', () => {
-  const b = readFileSync(join(repo, 'server/go/systemd/fw-alarm-ballast.service'), 'utf8');
+  const b = readFileSync(join(repo, 'server/systemd/fw-alarm-ballast.service'), 'utf8');
   assert.match(b, /^Environment=BALLAST_MB=64$/m);
   assert.match(b, /^MemoryMax=96M$/m);
   assert.match(b, /^MemorySwapMax=0$/m);
@@ -63,7 +63,7 @@ test('die Ballast-Unit hält BALLAST_MB (64) belegt, darf nicht auslagern und ge
   assert.doesNotMatch(exec, /[$%\\]/);
 });
 
-function run(args, env = {}, script = join(repo, 'server/go/setup.sh')) {
+function run(args, env = {}, script = join(repo, 'server/setup.sh')) {
   const r = spawnSync('bash', [fwd(script), ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
@@ -137,8 +137,12 @@ let seq = 0;
 function setupRun(args, env = {}) {
   seq += 1;
   const root = join(tmp, `root${seq}`);
-  const copy = join(tmp, `fw-server-go${seq}`);
-  cpSync(join(repo, 'server/go'), copy, { recursive: true });
+  // Nur, was setup.sh braucht (im Ordner server/ liegt auch die nicht
+  // versionierte deploy.local).
+  const copy = join(tmp, `fw-server${seq}`);
+  mkdirSync(copy);
+  cpSync(join(repo, 'server/setup.sh'), join(copy, 'setup.sh'));
+  cpSync(join(repo, 'server/systemd'), join(copy, 'systemd'), { recursive: true });
   const script = join(copy, 'setup.sh');
   const src = readFileSync(script, 'utf8');
   const mapped = src
@@ -161,14 +165,14 @@ test('installiert beide Units und /etc/fw-alarm (root:fwalarm 0750) – schaltet
   assert.equal(r.code, 0, r.out + r.err);
   assert.equal(readFileSync(join(r.root, 'units/fw-alarm.service'), 'utf8'), LIVE);
   assert.equal(readFileSync(join(r.root, 'units/fw-alarm-ballast.service'), 'utf8'),
-    readFileSync(join(repo, 'server/go/systemd/fw-alarm-ballast.service'), 'utf8'));
+    readFileSync(join(repo, 'server/systemd/fw-alarm-ballast.service'), 'utf8'));
   assert.equal(existsSync(join(r.root, 'units/fw-alarm-trial.service')), false);
   assert.ok(r.calls.some((c) => /^install -d -o root -g fwalarm -m 0750 \S*etc-fw-alarm$/.test(c)), r.calls.join('\n'));
   assert.ok(r.calls.some((c) => /^install -o root -g root -m 0644 \S*fw-alarm\.service \S*units\/fw-alarm\.service$/.test(c)), r.calls.join('\n'));
   assert.deepEqual(r.calls.filter((c) => c.startsWith('systemctl ')), ['systemctl daemon-reload']);
   assert.deepEqual(r.calls.filter((c) => c.startsWith('useradd')), []);
   // Nginx und PHP fasst es nicht an.
-  assert.doesNotMatch(readFileSync(join(repo, 'server/go/setup.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n'),
+  assert.doesNotMatch(readFileSync(join(repo, 'server/setup.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n'),
     /nginx|php8|php-fpm|apt-get/);
 });
 
@@ -202,11 +206,11 @@ test('verweigert den Start aus /tmp, bevor es etwas anlegt', () => {
   // Kopie nach /tmp (unter Git Bash ist das der Temp-Ordner von MSYS).
   const r = spawnSync('bash', ['-c', [
     'set -u; d=$(mktemp -d /tmp/fw-setup.XXXXXXXX) || exit 90',
-    'cp -r "$SRC" "$d/go" || exit 91',
-    'bash "$d/go/setup.sh"; rc=$?; rm -rf "$d"; exit $rc',
+    'mkdir "$d/srv" && cp "$SRC/setup.sh" "$d/srv/" && cp -r "$SRC/systemd" "$d/srv/" || exit 91',
+    'bash "$d/srv/setup.sh"; rc=$?; rm -rf "$d"; exit $rc',
   ].join('\n')], {
     encoding: 'utf8',
-    env: { ...process.env, SRC: fwd(join(repo, 'server/go')), PATH: bin + delimiter + process.env.PATH, LOG: fwd(join(tmp, 'tmp-run.log')), FAKE_USER: '1' },
+    env: { ...process.env, SRC: fwd(join(repo, 'server')), PATH: bin + delimiter + process.env.PATH, LOG: fwd(join(tmp, 'tmp-run.log')), FAKE_USER: '1' },
   });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stderr, /Ordner für alle Benutzer/);

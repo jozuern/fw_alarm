@@ -7,7 +7,7 @@
 # Unit eingeschaltet. Sie hält BALLAST_MB MB belegt (jede Seite beschrieben,
 # nicht auslagerbar) und schläft dann.
 #
-# Installiert von server/go/setup.sh, NICHT eingeschaltet. Eingeschaltet
+# Installiert von server/setup.sh, NICHT eingeschaltet. Eingeschaltet
 # wird sie beim Umschalten, wenn die Datei /etc/fw-alarm/ballast existiert.
 # Größe ändern: BALLAST_MB UND MemoryMax (etwa 32M darüber – Python selbst
 # braucht etwa 10 MB), dann "systemctl daemon-reload" und

@@ -3,7 +3,7 @@
 # auszulösen.
 #
 #     sudo bash check.sh local                       auf der VM
-#     bash server/go/check.sh public https://alarm.tunero.dev    von überall
+#     bash server/check.sh public https://alarm.tunero.dev    von überall
 #
 # Pro Fall eine Zeile "PASS <fall>" oder "FAIL <fall>: <warum>"; Rückgabe 1,
 # sobald ein Fall scheitert. "INFO …"-Zeilen sind keine Fehler: Eine aktive

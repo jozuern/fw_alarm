@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-// Kopf jeder geschriebenen Datei (auch der Vorlage server/go/config.example.toml).
+// Kopf jeder geschriebenen Datei (auch der Vorlage server/config.example.toml).
 const writeHeader = `# Konfiguration des Alarm-Servers fw-alarm.
 # Auf dem Server: /etc/fw-alarm/config.toml (root:fwalarm, Rechte 0640).
 # Enthält Geheimnisse (Hashes, Bark-Keys) – nie öffentlich teilen, nie ins Git.
-# Vorlage im Repo: server/go/config.example.toml. Prüfen: sudo fw-alarm check-config
+# Vorlage im Repo: server/config.example.toml. Prüfen: sudo fw-alarm check-config
 #
 # ===========================================================================
 # >>>>>>>>>>  HIER STEHEN ALLE WERTE, DIE DU EDITIEREN MUSST/KANNST  <<<<<<<<<

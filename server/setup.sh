@@ -4,11 +4,13 @@
 # fw-alarm-ballast.service – und mit --trial die Probe-Unit
 # fw-alarm-trial.service samt /etc/fw-alarm-trial.
 #
-# Aufruf auf der VM (als root), aus einer Kopie des Ordners server/go im
+# Aufruf auf der VM (als root), aus einer Kopie des Ordners server/ im
 # EIGENEN Home-Ordner – nicht in /tmp: Dort könnte ein anderer Benutzer der
-# VM den Ordner vorher anlegen und root fremde Units unterschieben.
-#     ssh ubuntu@<IP der VM> 'rm -rf ~/fw-server-go' && scp -r server/go ubuntu@<IP der VM>:fw-server-go
-#     ssh ubuntu@<IP der VM> 'sudo bash ~/fw-server-go/setup.sh [--trial]'
+# VM den Ordner vorher anlegen und root fremde Units unterschieben. Kopiert
+# wird mit git archive, also nur, was im Repo steht (nie die nicht
+# versionierte server/deploy.local):
+#     git archive HEAD server | ssh ubuntu@<IP der VM> 'rm -rf ~/fw-server && mkdir -m 0700 ~/fw-server && tar -x --strip-components=1 -C ~/fw-server'
+#     ssh ubuntu@<IP der VM> 'sudo bash ~/fw-server/setup.sh [--trial]'
 #
 # Was es bewusst NICHT tut: einen Dienst einschalten oder starten (das tut
 # das Umschalten), Nginx oder PHP anfassen (laufen bis zum Umschalten
@@ -146,7 +148,7 @@ if [ -z "$here_unsafe" ] && [ -n "$(find "$here" ! -type l -perm -0002 -print -q
     here_unsafe="enthält Dateien, die jeder ändern darf"
 fi
 if [ -n "$here_unsafe" ]; then
-    echo "Abbruch: $here $here_unsafe. Den Ordner server/go in den eigenen Home-Ordner kopieren (siehe Kopf dieser Datei)." >&2
+    echo "Abbruch: $here $here_unsafe. Den Ordner server/ in den eigenen Home-Ordner kopieren (siehe Kopf dieser Datei)." >&2
     exit 1
 fi
 
@@ -183,4 +185,4 @@ systemctl daemon-reload
 
 echo
 echo "setup.sh fertig. Eingeschaltet oder gestartet wurde nichts."
-[ -x /usr/local/bin/fw-alarm ] || echo "Programm fehlt noch: vom PC aus bash server/go/deploy.sh --install-only <git-rev>"
+[ -x /usr/local/bin/fw-alarm ] || echo "Programm fehlt noch: vom PC aus bash server/deploy.sh --install-only <git-rev>"
