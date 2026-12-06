@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lässt die Server-Tests (tests/backend/) gegen die Go-Fassung laufen.
+# Lässt die Server-Tests (tests/backend/) gegen das Programm fw-alarm laufen.
 #
 # Aufruf im Repo (Git Bash oder Linux):
 #     bash tools/test-go.sh                      alle tests/backend/*.test.mjs
@@ -8,7 +8,6 @@
 # Baut zuerst bin/fw-alarm wie das Produkt (ohne CGO, -trimpath, mit den
 # mitgelieferten Modulen aus vendor/), dann
 #     FW_BACKEND=go FW_GO_BIN=<absoluter Pfad> node --test <dateien>
-# Die Dateien nur für PHP (php-*.test.mjs) überspringen sich unter Go selbst.
 set -euo pipefail
 
 # Unter Windows liegt Go pro Benutzer installiert und nicht im PATH.

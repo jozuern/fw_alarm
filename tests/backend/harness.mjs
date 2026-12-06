@@ -4,33 +4,25 @@
 // Testprozess - eigene Ports, eigener Temp-Ordner, nichts bleibt liegen.
 // Die Tests sprechen HTTP und sagen über backend.state / backend.storage,
 // WAS sie brauchen ("der letzte Status ist 200 s alt", "Sichern scheitert");
-// WO das liegt, weiß allein der Treiber (FW_BACKEND): PHP in
-// harness-php.mjs, Go in harness-go.mjs. Hier stehen der Prüfstand, die
-// Bark-Attrappe, die Helfer für die Tests und die Prüfungen, die jeder
-// Treiber teilt; die Tests importieren nur von hier. backend.data (die
-// Dateien von PHP) fasst unter tests/backend/ nur php-*.test.mjs an - die
-// Chrome-Szenarien (tests/dashboard/e2e/) noch, bis sie auf dieselben Helfer
-// umgestellt sind; backend.files (der Datenordner von Go) nur go-*.test.mjs.
+// WO das liegt, weiß allein der Treiber für den Go-Server (harness-go.mjs).
+// Hier stehen der Prüfstand, die Bark-Attrappe, die Helfer für die Tests und
+// die Prüfungen der Eingaben; die Tests importieren nur von hier.
+// backend.files (der Datenordner von Go, roh) fassen nur go-*.test.mjs an.
 //
-// Aufruf: node --test "tests/backend/*.test.mjs"            (PHP)
-//         bash tools/test-go.sh [dateien…]                   (Go)
+// Aufruf: bash tools/test-go.sh [dateien…]   (baut bin/fw-alarm, setzt FW_GO_BIN)
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
-const here = dirname(fileURLToPath(import.meta.url));
-// Für die Treiber: das Repo (PHP kopiert nas_dashboard/ von dort).
-export const REPO = join(here, '..', '..');
-
-// Welche Server-Fassung geprüft wird. Eine Datei, die nur für eine Fassung
-// gilt, hängt alles an EIN describe:
-//   describe('…', { skip: BACKEND_KIND !== 'php' && 'nur PHP' }, () => { … });
-// (backend gibt es beim Einlesen der Datei noch nicht.)
-export const BACKEND_KIND = process.env.FW_BACKEND || 'php';
+// Welche Server-Fassung geprüft wird: seit die PHP-Fassung fort ist
+// (Aufgabe 37) nur noch 'go' (FW_BACKEND kennt nur diesen Wert). Die
+// go-*.test.mjs hängen alles an EIN describe mit
+//   { skip: BACKEND_KIND !== 'go' && 'nur Go' }
+// (backend gibt es beim Einlesen der Datei noch nicht).
+export const BACKEND_KIND = process.env.FW_BACKEND || 'go';
 
 export const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 export const now = () => Math.floor(Date.now() / 1000);
@@ -62,7 +54,7 @@ export const TEST_PASSWORD_HASH = '$2y$04$r60I68m5mVq98EDvnpGXGeS1SZtBd2wWlr0dy0
 // bcrypt-Hash von "anderes" (cost 4): ein geändertes Passwort in der Konfiguration.
 export const OTHER_PASSWORD_HASH = '$2y$04$arQ57ZxGZu0qqkyhgNiBc.Ri6mtxzvUCvCwP8PvCH/TfBrFX9abKO';
 
-// Ein freier Port, den das System vergibt (Bark-Attrappe, PHP-Server).
+// Ein freier Port, den das System vergibt (Bark-Attrappe).
 export function freePort() {
   return new Promise((resolve, reject) => {
     const probe = createTcpServer();
@@ -150,13 +142,12 @@ export async function startBarkMock() {
 }
 
 // ============================ ABSICHTS-HELFER ===============================
-// Vertrag für JEDEN Treiber (PHP: harness-php.mjs, Go: harness-go.mjs):
-// backend.state, backend.storage, backend.words. Alle Helfer sind async.
-// Sekunden sind ganze Zahlen und heißen "so lange her"; eine negative Zahl
-// liegt in der Zukunft. Die Namen der Felder sind überall die von PHP – wo
-// Go anders speichert (recipients statt keys, keys_version statt version,
-// die Felder der Box als Liste von Paaren), übersetzt der Go-Treiber; die
-// Tests sehen unter beiden dieselben Formen.
+// Vertrag des Treibers (harness-go.mjs): backend.state, backend.storage,
+// backend.words. Alle Helfer sind async. Sekunden sind ganze Zahlen und
+// heißen "so lange her"; eine negative Zahl liegt in der Zukunft. Die Namen
+// der Felder sind die der früheren PHP-Fassung – wo Go anders speichert
+// (recipients statt keys, keys_version statt version, die Felder der Box als
+// Liste von Paaren), übersetzt der Treiber.
 //
 // backend.state
 //   Zeit verschieben (der Eintrag muss schon da sein, sonst Fehler - außer
@@ -169,8 +160,8 @@ export async function startBarkMock() {
 //     ageCommand(which, s)     laufender Befehl: which 'created' | 'delivered' vor s
 //     ageWatcher(s)            Außen-Wächter zuletzt gesehen vor s (bark_failed_at bleibt)
 //     ageMark(name, s)         Merker des Wächters (WATCH_MARKS) = vor s; nur Zeitpunkte
-//                              (ein Wahrheitswert oder Zähler wirft, unter beiden Fassungen)
-//     ageRetry(kind, s)        nur Go (PHP wirft): Sperrfrist nach gescheitertem Versand einer
+//                              (ein Wahrheitswert oder Zähler wirft)
+//     ageRetry(kind, s)        Sperrfrist nach gescheitertem Versand einer
 //                              Meldung dieser Art (ADMIN_KINDS: box_offline, nas_web,
 //                              outside_watcher …) = frühester neuer Versuch vor s
 //     ageMuteThrottle(s)       gezählte Fehlversuche am Kurzbefehl-Link begannen vor s
@@ -181,7 +172,7 @@ export async function startBarkMock() {
 //                              Angabe alle Einträge. Passt keiner, ändert sich nichts.
 //                              Wirft, wenn ein passender Eintrag kein log_at als Zahl hat
 //                              (dann ändert sich auch sonst nichts).
-//     ageSession(cookie, s)    nur Go (PHP wirft): die Sitzung mit diesem Cookie
+//     ageSession(cookie, s)    die Sitzung mit diesem Cookie
 //                              ('name=wert', wie es die Anmeldung setzt) ist seit s untätig
 //   Herstellen:
 //     setWatcher({ seenAgo, barkFailedAt = 0 })   Außen-Wächter zuletzt gesehen vor seenAgo
@@ -193,22 +184,22 @@ export async function startBarkMock() {
 //                                                  log_at); rotated = die ältere Datei
 //     seedRecipients(entries, { version = 1, nextId = größte id + 1 })
 //                                                  Empfängerliste ersetzen, nur gültige Einträge
-//                                                  (unter Go bekommt ein Eintrag ohne mute_token
-//                                                  einen neuen, fehlende Felder ihren Standard).
+//                                                  (ein Eintrag ohne mute_token bekommt einen
+//                                                  neuen, fehlende Felder ihren Standard).
 //                                                  Version und nextId nie unter die gespeicherten
 //                                                  senken - darauf darf sich kein Test verlassen.
 //   Lesen - wie gespeichert, nicht wie angezeigt:
 //     boxStatus()      gepushte Felder als Objekt + seen_at (Zahl) + via_bridge ('0'|'1'),
 //                      ohne remote_addr; null = nie
-//     recipients()     { version, keys: [...] } - Einträge mit den Feldern von PHP
+//     recipients()     { version, keys: [...] } - Einträge mit den Feldern der PHP-Fassung
 //                      (id, key, label, muted, muted_at …)
 //     recipient(id)    Eintrag oder null
 //     listVersion()    Version der Empfängerliste
 //     demo()           Demo-Zustand ({ enabled: false } ohne Eintrag)
-//     command()        laufender Befehl oder null (unter Go stehen alle COMMAND_FIELDS da,
+//     command()        laufender Befehl oder null (alle COMMAND_FIELDS stehen da,
 //                      nie gesetzte als 0 bzw. '')
 //     watcher()        { seen_at, bark_failed_at } oder null
-//     marks()          Merker des Wächters als Objekt (unter Go alle, nie gesetzte als 0
+//     marks()          Merker des Wächters als Objekt (alle, nie gesetzte als 0
 //                      bzw. false - also nur auf Wahrheit prüfen, nicht auf undefined)
 //     log()            alle Verlaufs-Einträge roh, älteste zuerst
 //     muteFailures()   Summe der gezählten Fehlversuche am Kurzbefehl-Link
@@ -217,23 +208,20 @@ export async function startBarkMock() {
 //   fail(what) / repair(what), what: 'selftest' | 'durable' | 'history' |
 //   'volatile' - das Sichern dieses Teils scheitert bzw. geht wieder;
 //   repair stellt den Stand von vor fail() her - außer an Zwischendateien
-//   (unter Go *.tmp): Sie sind nie Zustand, was beim fail() dort lag, ist
+//   (*.tmp): Sie sind nie Zustand, was beim fail() dort lag, ist
 //   verworfen, und repair lässt ihren Namen frei. Ein zweites fail(what) ohne
 //   repair dazwischen tut nichts, ebenso repair(what) ohne vorheriges fail.
 //   Beides wirkt im laufenden Betrieb, ohne Neustart.
 // backend.words
-//   configFile: Name der Konfigurationsdatei in Texten ('config.php' | 'config.toml').
+//   configFile: Name der Konfigurationsdatei in Texten ('config.toml').
 //
-// Die Eingaben prüft startBackend() für JEDEN Treiber gleich (STATE_INPUT,
-// STORAGE_INPUT unten): Dieselbe falsche Eingabe wirft unter PHP und Go
-// denselben Fehler, der Treiber bekommt nur geprüfte Werte - auch die Art
-// jedes Werts bei setMarks, setCommand und seedRecipients wird hier für
-// beide geprüft. Und jeder Helfer gibt zuerst die Kontrolle ab, bevor der
-// Treiber etwas anfasst: Ein Aufruf ohne await fällt so auch unter PHP auf
-// (unter Go liefe er in einen Neustart des Servers hinein).
+// Die Eingaben prüft startBackend() (STATE_INPUT, STORAGE_INPUT unten): Der
+// Treiber bekommt nur geprüfte Werte - auch die Art jedes Werts bei
+// setMarks, setCommand und seedRecipients wird hier geprüft. Und jeder
+// Helfer gibt zuerst die Kontrolle ab, bevor der Treiber etwas anfasst: Ein
+// Aufruf ohne await liefe sonst in einen Neustart des Servers hinein.
 //
-// Nur der Go-Treiber lehnt zusätzlich ab, was seine Ablage nicht speichern
-// kann (PHP schriebe es still hin):
+// Der Treiber lehnt zusätzlich ab, was seine Ablage nicht speichern kann:
 //   seedRecipients   bei eingeschaltetem Demo-Modus eine Liste ohne den
 //                    Demo-Empfänger (gleiche id, gleicher Key); eine Version
 //                    oder nextId unter der gespeicherten (unter Go sind sie
@@ -241,12 +229,12 @@ export async function startBarkMock() {
 //   setCommand       eine id außerhalb von 1 bis commands.next_id - 1
 const yieldFirst = () => new Promise((resolve) => setImmediate(resolve));
 
-// Die festen Tabellen unten (Name → Art des Werts) gelten für jeden Treiber;
-// der Go-Treiber baut aus ihnen auch die Felder, die er neu anlegt. Arten:
+// Die festen Tabellen unten (Name → Art des Werts); der Treiber baut aus
+// ihnen auch die Felder, die er neu anlegt. Arten:
 // 'time' (Unix-Sekunden), 'int' (ganze Zahl), 'bool', 'string'. Nur lesen.
 //
-// Merker des Wächters - die Namen aus watchdog_state.json von PHP, die auch
-// die Go-Fassung führt (Plan: "File formats", runtime.json "watch").
+// Merker des Wächters - die Namen aus watchdog_state.json der PHP-Fassung,
+// die auch die Go-Fassung führt (Plan: "File formats", runtime.json "watch").
 export const MARK_KINDS = new Map([
   ['last_run_at', 'time'], ['offline_notified', 'bool'], ['offline_since', 'time'],
   ['offline_seen_at', 'time'], ['offline_reminded_at', 'time'], ['offline_push_pending', 'bool'],
@@ -258,14 +246,13 @@ export const MARK_KINDS = new Map([
   ['last_send_ok_at', 'time'], ['last_send_failed_at', 'time'],
 ]);
 export const WATCH_MARKS = new Set(MARK_KINDS.keys());
-// Arten der Meldungen an den Admin (PHP: admin_notify_types()) - die
+// Arten der Meldungen an den Admin (internal/notify/types.go) - die
 // Schlüssel der Sperrfrist nach gescheitertem Versand (ageRetry).
 export const ADMIN_KINDS = new Set([
   'box_offline', 'nas_web', 'outside_watcher', 'demo_reminder', 'mute_reminder', 'permanent_mute_reminder',
   'login_lockout', 'login_success', 'mute_changed', 'mute_expired', 'box_restart', 'box_health', 'weekly_report',
 ]);
-// Felder des laufenden Befehls (wie api/poll.php, api/ack.php und
-// dashboard_api.php sie schreiben).
+// Felder des laufenden Befehls (model.Command).
 export const COMMAND_FIELDS = new Map([
   ['id', 'int'], ['type', 'string'], ['state', 'string'], ['created_at', 'time'], ['created_by', 'string'],
   ['demo_changed_at', 'time'], ['delivered_at', 'time'], ['delivered_to', 'string'], ['acked_at', 'time'],
@@ -453,33 +440,15 @@ function contractHelpers(kind, part, impl, inputs) {
 }
 
 // ============================ START =========================================
-// options.kind: welche Fassung ('php' | 'go') - überschreibt FW_BACKEND (der
-//   Gleichlauf in parity.mjs startet beide nebeneinander).
 // options.config: Abweichungen von der Standard-Konfiguration ab dem Start.
 // options.port: fester Port statt eines freien (Handarbeit, serve.mjs).
-// options.onRoot(root): erfährt den Temp-Ordner des Prüfstands, sobald es
-//   ihn gibt (noch vor dem Start des Servers).
-// options.seed: { data: <Datenordner der PHP-Fassung>, configJson: <config.php
-//   als JSON> } - statt leer startet der Server auf diesen Daten (nur gelesen,
-//   der Treiber arbeitet auf einer Kopie). PHP kopiert den Ordner in seinen
-//   Datenordner und legt das JSON über seine Konfiguration; Go übernimmt die
-//   Kopie mit fw-alarm import-php in seinen Datenordner und nimmt die dabei
-//   geschriebene config.toml. Beide ersetzen gleich (und nennen die Namen in
-//   backend.seedReplaced): bark_host (ihre eigene Bark-Attrappe), die Hashes
-//   der Tokens (Box, Außen-Wächter), die Zugänge des Dashboards (ADMIN,
-//   READER) - und jeder behält seinen eigenen Ablageort (PHP data_dir,
-//   health_check_url; Go state_dir, listen, control_socket,
-//   check_interval_seconds). reset() stellt die übernommenen Daten wieder
-//   her. Fremde Daten vorher von Bark-Keys befreien: das tut parity.mjs.
-// Jeder Treiber liefert backend.barkHost: das bark_host, das sein Server
+// Der Treiber liefert backend.barkHost: das bark_host, das sein Server
 // wirklich liest - geprüft, BEVOR der Server startet (sonst wirft der Start):
 // genau die eigene Bark-Attrappe.
 // Treiber-Vertrag: kind, base, dataDir, configure, runWatchdog, reset, stop,
 // stopServer()/startServer() (Server anhalten/wieder starten: gleicher Port,
 // Daten unberührt), serverLog() sowie state, storage und words (siehe
-// ABSICHTS-HELFER).
-//
-// Nur unter Go (unter PHP werfen sie):
+// ABSICHTS-HELFER), dazu:
 //   hardKill()             Server ohne Vorwarnung beenden (wie ein Absturz)
 //   writeRawConfig(text)   config.toml genau so schreiben (ein Tippfehler von Hand)
 //                          und warten, bis der Server sie beurteilt hat (höchstens
@@ -491,9 +460,9 @@ function contractHelpers(kind, part, impl, inputs) {
 //                          save_ok, config_ok, hints, text })
 //   cli(args)              ein fw-alarm-Befehl, immer mit --config und (wo er es
 //                          kennt) --last-good des Prüfstands
-//   files                  der Datenordner von Go roh (nur go-*.test.mjs)
+//   files                  der Datenordner roh (nur go-*.test.mjs)
 //   startServer({ expectUnhealthy: true })  nach Absicht Kaputtem starten
-// Unter Go gilt ohne Ausnahme: Jeder Konfigurationstext, gültig oder kaputt, trägt
+// Ohne Ausnahme gilt: Jeder Konfigurationstext, gültig oder kaputt, trägt
 // genau eine Zeile bark_host = "http://127.0.0.1:<port>" (oder bark_host = "") und
 // sonst nirgends bark_host vor einem =, nie """ oder ''' - configure, writeRawConfig
 // und files.write/corrupt auf *.toml werfen sonst, bevor etwas geschrieben ist (wer
@@ -503,40 +472,22 @@ function contractHelpers(kind, part, impl, inputs) {
 // wirft sonst. cli wirft bei einem eigenen Schalter für Konfiguration oder Kopie
 // (--config, -config, --config=…, -config=…, ebenso last-good), außer bei
 // check-config, das nur liest und urteilt.
-// Was die Go-Fassung dabei tut und prüft, steht oben in harness-go.mjs.
+// Was der Treiber dabei tut und prüft, steht oben in harness-go.mjs.
 //
-// Die Treiber werden erst hier geladen: harness-php.mjs und harness-go.mjs
-// importieren aus dieser Datei, nie umgekehrt.
+// Der Treiber wird erst hier geladen: harness-go.mjs importiert aus dieser
+// Datei, nie umgekehrt.
 const DRIVERS = {
-  php: async () => {
-    const mod = await import('./harness-php.mjs');
-    return { start: mod.startPhp, data: mod.dataAccess };
-  },
   go: async () => {
     const mod = await import('./harness-go.mjs');
     return { start: mod.startGo };
   },
 };
-const GO_ONLY = ['hardKill', 'writeRawConfig', 'configText', 'health', 'cli'];
-// Alle gerade laufenden Server-Prozesse (beide Treiber tragen ihr hartes
-// Beenden hier ein): killAllServers() beendet sie sofort - für einen
-// Abbruch mitten im Lauf (parity.mjs bei Strg+C), bevor Ordner gelöscht
-// werden; sonst hielte ein laufender Server seine Dateien noch fest.
-const liveServers = new Set();
-export function trackServer(kill) {
-  liveServers.add(kill);
-  return () => liveServers.delete(kill);
-}
-export function killAllServers() {
-  for (const kill of liveServers) {
-    try { kill(); } catch { /* schon beendet */ }
-  }
-}
 
-// Was jeder Treiber liefern muss (neben state und storage); fehlt etwas,
+// Was der Treiber liefern muss (neben state und storage); fehlt etwas,
 // scheitert schon der Start.
-const DRIVER_VALUES = ['kind', 'base', 'dataDir', 'words'];
-const DRIVER_FUNCTIONS = ['configure', 'runWatchdog', 'reset', 'stop', 'startServer', 'stopServer', 'serverLog'];
+const DRIVER_VALUES = ['kind', 'base', 'dataDir', 'words', 'files'];
+const DRIVER_FUNCTIONS = ['configure', 'runWatchdog', 'reset', 'stop', 'startServer', 'stopServer', 'serverLog',
+  'hardKill', 'writeRawConfig', 'configText', 'health', 'cli'];
 function checkDriver(kind, driver) {
   const missing = [
     ...DRIVER_VALUES.filter((name) => driver?.[name] === undefined || driver[name] === null),
@@ -545,59 +496,13 @@ function checkDriver(kind, driver) {
   if (missing.length) throw new Error(`Treiber "${kind}": ohne ${missing.join(', ')}`);
 }
 
-// Was als seed taugt: zwei vorhandene Pfade (Ordner und Datei).
-function checkSeed(seed) {
-  if (seed === undefined) return;
-  if (!seed || typeof seed !== 'object' || typeof seed.data !== 'string' || typeof seed.configJson !== 'string') {
-    throw new Error('startBackend: seed als { data: <Ordner>, configJson: <Datei> }');
-  }
-  if (!existsSync(seed.data) || !statSync(seed.data).isDirectory()) throw new Error(`startBackend: seed.data ist kein Ordner: ${seed.data}`);
-  if (!existsSync(seed.configJson) || !statSync(seed.configJson).isFile()) throw new Error(`startBackend: seed.configJson ist keine Datei: ${seed.configJson}`);
-}
-
-// Die Schlüssel der Konfiguration, die beide Treiber bei einem seed durch
-// ihre eigenen ersetzen (ohne den Ablageort, der je Fassung anders heißt).
-// Wert = was an ihre Stelle kommt; bark_host setzt jeder Treiber selbst.
-// Den Hash des Außen-Wächters nur, wenn die Daten selbst einen tragen (sonst
-// gäbe es die Meldungsart outside_watcher nur durch den Prüfstand - und die
-// Übernahme hätte ihre Einstellungen schon verworfen).
-export function seedOwnedConfig(bark, seedConfig) {
-  const owned = {
-    bark_host: bark.base,
-    machine_token_sha256: sha256(MACHINE_TOKEN),
-    watcher_token_sha256: sha256(WATCHER_TOKEN),
-    dashboard_user: ADMIN.user,
-    dashboard_password_hash: TEST_PASSWORD_HASH,
-    dashboard_readonly_user: READER.user,
-    dashboard_readonly_password_hash: TEST_PASSWORD_HASH,
-  };
-  const watcherHash = seedConfig?.watcher_token_sha256;
-  if (typeof watcherHash !== 'string' || watcherHash.trim() === '') delete owned.watcher_token_sha256;
-  return owned;
-}
-
-// config.json eines seed lesen: ein JSON-Objekt (wie json_encode(require
-// 'config.php')), sonst wirft es.
-// Der Fehler nennt nie einen Ausschnitt der Datei (JSON.parse zitierte die
-// Stelle - dort kann ein Geheimnis stehen).
-export function readSeedConfig(seed) {
-  let value = null;
-  try { value = JSON.parse(readFileSync(seed.configJson, 'utf8')); } catch { /* unten derselbe Fehler */ }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`seed.configJson nicht lesbar (kein gültiges JSON-Objekt): ${seed.configJson}`);
-  return value;
-}
-
 export async function startBackend(options = {}) {
-  const kind = options.kind ?? BACKEND_KIND;
-  checkSeed(options.seed);
+  const kind = BACKEND_KIND;
   if (!DRIVERS[kind]) {
     throw new Error(`Unbekanntes FW_BACKEND "${kind}" (vorhanden: ${Object.keys(DRIVERS).join(', ')})`);
   }
   const loaded = await DRIVERS[kind]();
   const root = mkdtempSync(join(tmpdir(), 'fw-backend-'));
-  // Wer den Ordner kennen muss, bevor der Start fertig ist (parity.mjs räumt
-  // ihn bei einem Abbruch mitten im Start weg).
-  options.onRoot?.(root);
   const bark = await startBarkMock();
   let driver;
   let state;
@@ -648,19 +553,6 @@ export async function startBackend(options = {}) {
       }
     },
   };
-  for (const name of GO_ONLY) {
-    if (typeof driver[name] !== 'function') {
-      backend[name] = () => { throw new Error(`backend.${name}: nur unter Go, nicht unter "${kind}"`); };
-    }
-  }
-  // Die Dateien von PHP - unter tests/backend/ nur für php-*.test.mjs; die von
-  // Go (backend.files) nur für go-*.test.mjs.
-  const absent = (name, owner) => ({
-    get() { throw new Error(`backend.${name}: nur unter ${owner}, nicht unter "${kind}"`); },
-  });
-  if (loaded.data) backend.data = loaded.data(driver.dataDir);
-  else Object.defineProperty(backend, 'data', absent('data', 'PHP'));
-  if (!driver.files) Object.defineProperty(backend, 'files', absent('files', 'Go'));
   return backend;
 }
 

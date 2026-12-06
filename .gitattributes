@@ -34,5 +34,4 @@ nas_dashboard/manifest.json text eol=lf
 # Module, Vergleichsdateien der Tests, eingebettete Bilder.
 vendor/** -text
 **/testdata/** -text
-tests/backend/fixtures/** -text
 nas_dashboard/assets/**/*.png -text

@@ -1,6 +1,6 @@
 // Aufruf: node run.mjs <scenario> [--out <dir>]
-// Startet das Dashboard über tests/backend/harness.mjs (FW_BACKEND wählt die
-// Fassung), führt das Szenario in Chrome (headless) aus und räumt alles ab.
+// Startet das Dashboard über tests/backend/harness.mjs (der Go-Server aus
+// FW_GO_BIN), führt das Szenario in Chrome (headless) aus und räumt alles ab.
 import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';

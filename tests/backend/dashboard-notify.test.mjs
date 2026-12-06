@@ -298,14 +298,7 @@ describe('Meldungen bei der Anmeldung', () => {
     assert.deepEqual(toStatus(mark), []);
   });
 
-  it('die Antwort auf die Anmeldung (302) wartet nicht auf Bark', async (t) => {
-    // Der Test-Server von PHP (php -S) schickt die Antwort erst, wenn auch die
-    // Arbeit "nach der Antwort" getan ist (fastcgi_finish_request() gibt es
-    // nur unter PHP-FPM) - dort lässt sich das nicht prüfen.
-    if (backend.kind === 'php') {
-      t.skip('php -S antwortet erst nach den Nachlauf-Aufgaben');
-      return;
-    }
+  it('die Antwort auf die Anmeldung (302) wartet nicht auf Bark', async () => {
     await setOk('login_success', 'enabled', '1');
     backend.bark.respond = (req) => (req.key === STATUS_KEY ? { status: 200, delayMs: 3000 } : null);
     const mark = backend.bark.mark();

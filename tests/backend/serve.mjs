@@ -2,7 +2,8 @@
 // läuft bis Strg+C. Zugänge wie in den Tests: Admin admin/test, Leser leser/test,
 // Maschinen-Token box-token.
 //   node tests/backend/serve.mjs [--port 8787]
-// FW_BACKEND wählt die Fassung, FW_KEEP=1 lässt den Datenordner liegen.
+// Der Server ist bin/fw-alarm aus FW_GO_BIN (absoluter Pfad; bauen mit
+// bash tools/test-go.sh), FW_KEEP=1 lässt den Datenordner liegen.
 import { startBackend, ADMIN, READER, MACHINE_TOKEN, STATUS_KEY } from './harness.mjs';
 
 const argv = process.argv.slice(2);

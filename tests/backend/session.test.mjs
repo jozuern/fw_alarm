@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  ADMIN, BACKEND_KIND, MACHINE_TOKEN, OTHER_PASSWORD_HASH, READER, postForm, rawLogin, request, session, sha256, startBackend,
+  ADMIN, MACHINE_TOKEN, OTHER_PASSWORD_HASH, READER, postForm, rawLogin, request, session, sha256, startBackend,
 } from './harness.mjs';
 
 let backend;
@@ -19,9 +19,9 @@ after(async () => { await backend.stop(); });
 beforeEach(async () => { await backend.reset(); });
 
 const NAME = 'boss925_dashboard';
-// Bei HTTPS heißt das Cookie unter Go __Host-boss925_dashboard (keine
-// Nachbar-Adresse kann so eins unterschieben); PHP behielt den Namen.
-const HTTPS_NAME = BACKEND_KIND === 'go' ? `__Host-${NAME}` : NAME;
+// Bei HTTPS heißt das Cookie __Host-boss925_dashboard (keine
+// Nachbar-Adresse kann so eins unterschieben).
+const HTTPS_NAME = `__Host-${NAME}`;
 const FAILED = 'Login fehlgeschlagen.';
 const IDLE_MAX = 43200;   // 12 Stunden
 
@@ -192,13 +192,7 @@ describe('Sitzung an die Zugangsdaten gebunden', () => {
     assert.equal((await admin.get('status')).http, 200);
   });
 
-  it('länger als 12 Std ohne Anfrage: abgemeldet', async (t) => {
-    // (Die Art des Servers steht erst nach dem Start fest - deshalb hier
-    // übersprungen und nicht schon beim Anlegen des Tests.)
-    if (backend.kind === 'php') {
-      t.skip('PHP-Sitzungen liegen außerhalb des Prüfstands');
-      return;
-    }
+  it('länger als 12 Std ohne Anfrage: abgemeldet', async () => {
     const cookie = await loginCookie();
     assert.equal((await status(cookie)).status, 200);
     // Als wäre die letzte Anfrage 12 Std und eine Minute her.

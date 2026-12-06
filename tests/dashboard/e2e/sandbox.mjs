@@ -1,7 +1,7 @@
 // Hilfen für die Szenarien: Status-Push der simulierten Box, ein Lauf des
 // Wächters, Bark-Anfragen des Prüfstands, Server an/aus.
-// Dünne Hüllen um tests/backend/harness.mjs - was dahinter läuft (PHP oder
-// Go), entscheidet FW_BACKEND dort.
+// Dünne Hüllen um tests/backend/harness.mjs (dahinter läuft der Go-Server,
+// Programm aus FW_GO_BIN).
 import { box } from '../../backend/harness.mjs';
 
 // Status-Push der Box. Mit session (apiSession des Admins) passen
