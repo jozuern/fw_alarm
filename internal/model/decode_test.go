@@ -201,6 +201,41 @@ func TestSchemaErrorFirst(t *testing.T) {
 	}
 }
 
+// Der SchemaError nennt gefunden und erwartet – erwartet ist die Nummer des
+// gelesenen Dokuments, nicht eine für alle.
+func TestSchemaErrorNamesWant(t *testing.T) {
+	_, err := DecodeRuntime([]byte(strings.Replace(runtimeText, `"schema": 1,`, `"schema": 7,`, 1)))
+	var se *SchemaError
+	if !errors.As(err, &se) || se.Found != 7 || se.Want != RuntimeSchema {
+		t.Fatalf("erwartet SchemaError{7, %d}, bekommen %#v", RuntimeSchema, err)
+	}
+	if !strings.Contains(err.Error(), "7 statt 1") {
+		t.Errorf("Text %q nennt nicht „7 statt 1“", err.Error())
+	}
+}
+
+// Jedes Dokument prüft gegen seine eigene Schema-Nummer.
+func TestEachDocumentChecksItsOwnSchema(t *testing.T) {
+	for _, doc := range []struct {
+		name   string
+		text   string
+		decode func([]byte) error
+		want   int
+	}{
+		{"State", stateText, func(b []byte) error { _, err := DecodeState(b); return err }, StateSchema},
+		{"Runtime", runtimeText, func(b []byte) error { _, err := DecodeRuntime(b); return err }, RuntimeSchema},
+		{"Sessions", sessionsText, func(b []byte) error { _, err := DecodeSessions(b); return err }, SessionsSchema},
+	} {
+		t.Run(doc.name, func(t *testing.T) {
+			err := doc.decode([]byte(strings.Replace(doc.text, `"schema": 1,`, `"schema": 99,`, 1)))
+			var se *SchemaError
+			if !errors.As(err, &se) || se.Found != 99 || se.Want != doc.want {
+				t.Fatalf("erwartet SchemaError{99, %d}, bekommen %#v", doc.want, err)
+			}
+		})
+	}
+}
+
 // Ein leeres oder abgeschnittenes Dokument ist ein Fehler, kein leerer
 // Zustand.
 func TestTruncatedIsError(t *testing.T) {

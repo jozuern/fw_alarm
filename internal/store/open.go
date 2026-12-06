@@ -227,7 +227,7 @@ func (s *Store) readState(name string) stateRead {
 	if err != nil {
 		return stateRead{status: docUnreadable, err: err}
 	}
-	doc, from, lifted, newer, err := decodeDoc(raw, model.DecodeState, stateMigrations)
+	doc, from, lifted, newer, err := decodeDoc(raw, model.DecodeState, stateMigrations, model.StateSchema)
 	switch {
 	case newer:
 		return stateRead{status: docNewer, raw: raw, from: from, err: err}
@@ -238,19 +238,20 @@ func (s *Store) readState(name string) stateRead {
 }
 
 // decodeDoc liest ein Dokument streng. Ein SchemaError wird zuerst
-// angesehen: neuer → newer; älter → über table anheben und dann streng
-// lesen (fehlt eine Stufe, ist es nicht lesbar).
+// angesehen: neuer als want (die Nummer, die dieses Programm für das
+// Dokument schreibt) → newer; älter → über table auf want anheben und dann
+// streng lesen (fehlt eine Stufe, ist es nicht lesbar).
 func decodeDoc[T any](raw []byte, decode func([]byte) (T, error),
-	table map[int]func([]byte) ([]byte, error)) (doc T, from int, lifted, newer bool, err error) {
+	table map[int]func([]byte) ([]byte, error), want int) (doc T, from int, lifted, newer bool, err error) {
 	doc, err = decode(raw)
 	var se *model.SchemaError
 	if !errors.As(err, &se) {
 		return doc, 0, false, false, err
 	}
-	if se.Found > model.Schema {
+	if se.Found > want {
 		return doc, se.Found, false, true, err
 	}
-	up, lerr := lift(table, raw, se.Found, model.Schema)
+	up, lerr := lift(table, raw, se.Found, want)
 	if lerr != nil {
 		return doc, se.Found, false, false, fmt.Errorf("%v: %w", err, lerr)
 	}
@@ -503,7 +504,7 @@ func CheckState(dir string, fsys FS) (*model.State, error) {
 	if err != nil {
 		return nil, fmt.Errorf("state.json nicht lesbar: %w", err)
 	}
-	st, _, _, newer, err := decodeDoc(raw, model.DecodeState, stateMigrations)
+	st, _, _, newer, err := decodeDoc(raw, model.DecodeState, stateMigrations, model.StateSchema)
 	if newer {
 		return nil, fmt.Errorf("state.json hat ein neueres Schema als dieses Programm: %w", err)
 	}

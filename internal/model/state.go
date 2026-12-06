@@ -13,8 +13,10 @@ package model
 import "encoding/json"
 
 const (
-	// Schema ist die Nummer des Dateiformats, die jedes Dokument trägt.
-	Schema = 1
+	// StateSchema ist die Nummer des Dateiformats von state.json. Jedes
+	// Dokument hat seine eigene (RuntimeSchema, SessionsSchema,
+	// RescueSchema) und hebt sie unabhängig von den anderen.
+	StateSchema = 1
 	// MaxRecipients: höchstens so viele Empfänger (PHP: MAX_ALARM_KEYS,
 	// die Firmware nimmt nicht mehr).
 	MaxRecipients = 10
@@ -129,7 +131,7 @@ type Commands struct {
 // NewState liefert den leeren Zustand einer ersten Inbetriebnahme
 // (PHP: alarm_keys_default, command_state_default).
 func NewState() *State {
-	return (&State{Schema: Schema, NextID: 1, Commands: Commands{NextID: 1}}).Clone()
+	return (&State{Schema: StateSchema, NextID: 1, Commands: Commands{NextID: 1}}).Clone()
 }
 
 // Log hängt einen Verlaufseintrag an die Outbox; über MaxOutbox fallen die

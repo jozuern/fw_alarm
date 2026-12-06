@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+// RescueSchema ist die Nummer des Dateiformats von recipients.rescue.json.
+// Gelesen wird die Not-Kopie nachsichtig, die Nummer dort nicht geprüft.
+const RescueSchema = 1
+
 // Rescue ist die Not-Kopie nur für den Alarm (recipients.rescue.json):
 // gelesen nur im Notbetrieb, und dann nachsichtig.
 type Rescue struct {
@@ -67,7 +71,7 @@ func (n NotifyChoices) Clone() NotifyChoices {
 // der Zeitpunkt des Schreibens. Was Targets daraus macht, ist genau das, was
 // Effective aus dem Zustand macht (TestRescueFrom).
 func RescueFrom(st *State, now time.Time) Rescue {
-	r := Rescue{Schema: Schema, WrittenAt: now.Unix(), Recipients: make([]RescueRecipient, 0, len(st.Recipients)),
+	r := Rescue{Schema: RescueSchema, WrittenAt: now.Unix(), Recipients: make([]RescueRecipient, 0, len(st.Recipients)),
 		Notify: st.Notify.Clone(), Settings: st.Settings}
 	if st.Demo.Enabled {
 		r.DemoKeyID = st.Demo.KeyID

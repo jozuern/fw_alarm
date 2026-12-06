@@ -38,14 +38,15 @@ func (e *DecodeError) Error() string {
 	return "Feld \"" + e.Field + "\": " + e.Problem
 }
 
-// SchemaError: Das Dokument trägt eine andere Schema-Nummer als das
-// Programm. Geprüft vor allem anderen – ein Dokument eines anderen Programms
-// darf Felder haben, die dieses nicht kennt, oder welche nicht haben. Fehlt
-// schema, ist das ein fehlendes Feld (DecodeError), kein SchemaError.
-type SchemaError struct{ Found int }
+// SchemaError: Das Dokument trägt eine andere Schema-Nummer (Found) als
+// die, die dieses Programm für dieses Dokument schreibt (Want). Geprüft vor
+// allem anderen – ein Dokument eines anderen Programms darf Felder haben,
+// die dieses nicht kennt, oder welche nicht haben. Fehlt schema, ist das
+// ein fehlendes Feld (DecodeError), kein SchemaError.
+type SchemaError struct{ Found, Want int }
 
 func (e *SchemaError) Error() string {
-	return fmt.Sprintf("Feld \"schema\": %d statt %d", e.Found, Schema)
+	return fmt.Sprintf("Feld \"schema\": %d statt %d", e.Found, e.Want)
 }
 
 // DecodeState liest state.json streng und prüft den Inhalt wie vor dem
@@ -53,7 +54,7 @@ func (e *SchemaError) Error() string {
 // (Spec §7).
 func DecodeState(data []byte) (*State, error) {
 	var s State
-	if err := decodeStrict(data, &s); err != nil {
+	if err := decodeStrict(data, &s, StateSchema); err != nil {
 		return nil, err
 	}
 	c := s.Clone()
@@ -66,7 +67,7 @@ func DecodeState(data []byte) (*State, error) {
 // DecodeRuntime liest runtime.json streng.
 func DecodeRuntime(data []byte) (*Runtime, error) {
 	var r Runtime
-	if err := decodeStrict(data, &r); err != nil {
+	if err := decodeStrict(data, &r, RuntimeSchema); err != nil {
 		return nil, err
 	}
 	return r.Clone(), nil
@@ -75,18 +76,18 @@ func DecodeRuntime(data []byte) (*Runtime, error) {
 // DecodeSessions liest sessions.json streng.
 func DecodeSessions(data []byte) (*Sessions, error) {
 	var s Sessions
-	if err := decodeStrict(data, &s); err != nil {
+	if err := decodeStrict(data, &s, SessionsSchema); err != nil {
 		return nil, err
 	}
 	return s.Clone(), nil
 }
 
 // decodeStrict prüft data gegen den Typ, auf den v zeigt, und liest es
-// dann ein. Die Schema-Nummer prüft peekSchema; ihr Fehlen fällt dem
-// Durchgang als fehlendes Feld auf.
-func decodeStrict(data []byte, v any) error {
-	if found, ok := peekSchema(data); ok && found != Schema {
-		return &SchemaError{Found: found}
+// dann ein. Die Schema-Nummer prüft peekSchema gegen want, die Nummer
+// dieses Dokuments; ihr Fehlen fällt dem Durchgang als fehlendes Feld auf.
+func decodeStrict(data []byte, v any, want int) error {
+	if found, ok := peekSchema(data); ok && found != want {
+		return &SchemaError{Found: found, Want: want}
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()

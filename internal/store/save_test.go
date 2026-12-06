@@ -581,7 +581,7 @@ func TestSaveVolatileAndRescue(t *testing.T) {
 	rt.LifebeatAt = t0.Unix()
 	ss := model.NewSessions()
 	ss.Sessions["ab12"] = model.Session{User: "admin", Role: "admin", CSRF: "c", AuthStamp: "a", CreatedAt: 1, LastSeen: 2}
-	rc := model.Rescue{Schema: model.Schema, WrittenAt: t0.Unix(), DemoKeyID: 3,
+	rc := model.Rescue{Schema: model.RescueSchema, WrittenAt: t0.Unix(), DemoKeyID: 3,
 		Recipients: []model.RescueRecipient{{ID: 3, Key: "testkey-anna-01", Label: "Anna"}}}
 	for name, save := range map[string]func() error{
 		"runtime.json":           func() error { return s.SaveRuntime(rt) },

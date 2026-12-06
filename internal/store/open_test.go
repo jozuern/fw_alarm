@@ -140,7 +140,7 @@ func TestStartTable(t *testing.T) {
 			t.Fatalf("Start: %s", mode(info.Mode))
 		}
 		st := s.State()
-		if !sameList(st, sample(12)) || st.KeysVersion != 1012 || st.Schema != model.Schema {
+		if !sameList(st, sample(12)) || st.KeysVersion != 1012 || st.Schema != model.StateSchema {
 			t.Errorf("Zustand: Version %d, Schema %d", st.KeysVersion, st.Schema)
 		}
 		if got, _ := f.Get(at("state.schema-0.json")); !bytes.Equal(got, older) {

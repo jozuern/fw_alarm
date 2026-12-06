@@ -19,7 +19,7 @@ func (s *Store) openVolatile(now time.Time, info *StartInfo) {
 	for _, name := range []string{fileRuntime + tmpSuffix, fileSessions + tmpSuffix, fileSelfTest, fileLockProbe} {
 		s.dropTmp(s.path(name))
 	}
-	rt, st := readVolatile(s, fileRuntime, "runtime", model.DecodeRuntime, runtimeMigrations, now)
+	rt, st := readVolatile(s, fileRuntime, "runtime", model.DecodeRuntime, runtimeMigrations, model.RuntimeSchema, now)
 	if rt == nil {
 		rt = model.NewRuntime()
 	}
@@ -29,7 +29,7 @@ func (s *Store) openVolatile(now time.Time, info *StartInfo) {
 	}
 	s.runtime.Store(rt)
 
-	ss, st := readVolatile(s, fileSessions, "sessions", model.DecodeSessions, sessionsMigrations, now)
+	ss, st := readVolatile(s, fileSessions, "sessions", model.DecodeSessions, sessionsMigrations, model.SessionsSchema, now)
 	if ss == nil {
 		ss = model.NewSessions()
 	}
@@ -37,11 +37,11 @@ func (s *Store) openVolatile(now time.Time, info *StartInfo) {
 	s.sessions.Store(ss)
 }
 
-// readVolatile liest ein flüchtiges Dokument: docOK mit Inhalt, sonst nil
-// mit docMissing, docBroken oder docUnreadable (beide beiseitegelegt, soweit
-// das ging).
+// readVolatile liest ein flüchtiges Dokument mit der Schema-Nummer want:
+// docOK mit Inhalt, sonst nil mit docMissing, docBroken oder docUnreadable
+// (beide beiseitegelegt, soweit das ging).
 func readVolatile[T any](s *Store, name, base string, decode func([]byte) (*T, error),
-	table map[int]func([]byte) ([]byte, error), now time.Time) (*T, docStatus) {
+	table map[int]func([]byte) ([]byte, error), want int, now time.Time) (*T, docStatus) {
 	raw, err := s.fsys.ReadFile(s.path(name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, docMissing
@@ -57,7 +57,7 @@ func readVolatile[T any](s *Store, name, base string, decode func([]byte) (*T, e
 		}
 		return nil, docUnreadable
 	}
-	d, _, _, _, err := decodeDoc(raw, decode, table)
+	d, _, _, _, err := decodeDoc(raw, decode, table, want)
 	if err == nil {
 		return d, docOK
 	}

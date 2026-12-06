@@ -7,6 +7,9 @@ import (
 	"strings"
 )
 
+// SessionsSchema ist die Nummer des Dateiformats von sessions.json.
+const SessionsSchema = 1
+
 // Sessions sind die Sitzungen des Dashboards (sessions.json), Schlüssel =
 // SHA-256 (hex) der Sitzungs-ID – die ID selbst steht nirgends.
 type Sessions struct {
@@ -25,7 +28,7 @@ type Session struct {
 }
 
 // NewSessions liefert eine leere Sitzungsablage.
-func NewSessions() *Sessions { return (&Sessions{Schema: Schema}).Clone() }
+func NewSessions() *Sessions { return (&Sessions{Schema: SessionsSchema}).Clone() }
 
 // MarshalJSON schreibt über eine Kopie, nie null für die Tabelle (wie
 // State.MarshalJSON).

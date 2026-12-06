@@ -6,6 +6,9 @@ import (
 	"reflect"
 )
 
+// RuntimeSchema ist die Nummer des Dateiformats von runtime.json.
+const RuntimeSchema = 1
+
 // Runtime sind die flüchtigen Daten (runtime.json): Sie gelten sofort im
 // Speicher und werden nebenher gesichert.
 type Runtime struct {
@@ -173,7 +176,7 @@ type ThrottleEntry struct {
 }
 
 // NewRuntime liefert leere Laufzeitdaten.
-func NewRuntime() *Runtime { return (&Runtime{Schema: Schema}).Clone() }
+func NewRuntime() *Runtime { return (&Runtime{Schema: RuntimeSchema}).Clone() }
 
 // Log hängt einen Verlaufseintrag an die Outbox; über MaxOutbox fallen die
 // ältesten weg.

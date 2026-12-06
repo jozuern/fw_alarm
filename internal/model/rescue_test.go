@@ -150,7 +150,7 @@ func TestRescueFrom(t *testing.T) {
 	const muteMax = 43200 // 12 h
 	st := sampleState()
 	r := RescueFrom(st, t0)
-	if r.Schema != Schema || r.WrittenAt != t0.Unix() || r.DemoKeyID != 0 {
+	if r.Schema != RescueSchema || r.WrittenAt != t0.Unix() || r.DemoKeyID != 0 {
 		t.Errorf("Kopf: %+v", r)
 	}
 	if len(r.Recipients) != len(st.Recipients) {
@@ -197,7 +197,7 @@ func TestRescueFrom(t *testing.T) {
 
 // Was der Server schreibt, liest der nachsichtige Leser unverändert.
 func TestRescueRoundTrip(t *testing.T) {
-	in := Rescue{Schema: Schema, WrittenAt: 9, DemoKeyID: 3, Recipients: []RescueRecipient{
+	in := Rescue{Schema: RescueSchema, WrittenAt: 9, DemoKeyID: 3, Recipients: []RescueRecipient{
 		{ID: 3, Key: keyAnna, Label: "Anna"},
 		{ID: 7, Key: keyBert, Label: "Bert", Muted: true, MutedAt: 4, MuteVolume: 3, MutePermanent: true},
 	}}
@@ -245,7 +245,7 @@ func TestRescueCarriesNotify(t *testing.T) {
 	}
 
 	// Rundweg mit Einstellungen und ohne (nil schreibt leere Tabellen).
-	for _, in := range []Rescue{RescueFrom(st, t0), {Schema: Schema}} {
+	for _, in := range []Rescue{RescueFrom(st, t0), {Schema: RescueSchema}} {
 		b := mustJSON(t, in)
 		if again := mustJSON(t, DecodeRescueLenient(b)); string(again) != string(b) {
 			t.Errorf("verändert:\n%s\n%s", b, again)

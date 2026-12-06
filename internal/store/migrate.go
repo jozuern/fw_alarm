@@ -4,9 +4,11 @@ import "fmt"
 
 // Umstellungen älterer Schemata (Spec §6.3): je Dokument eine Tabelle, der
 // Schlüssel n hebt ein Dokument von Schema n auf n+1 (Bytes rein, Bytes
-// raus). Heute gibt es nur Schema 1, alle Tabellen sind leer. Ein neues
-// Feld braucht ein neues Schema und hier seine Umstellung – der strenge
-// Leser lehnt ein fehlendes Feld ab.
+// raus), bis zu seiner eigenen Nummer (model.StateSchema,
+// model.RuntimeSchema, model.SessionsSchema). Heute tragen alle Dokumente
+// Schema 1, alle Tabellen sind leer. Ein neues Feld braucht ein neues
+// Schema dieses Dokuments und hier seine Umstellung – der strenge Leser
+// lehnt ein fehlendes Feld ab.
 //
 // Vor dem Anheben von state.json wird das Original einmal als
 // state.schema-<n>.json abgelegt (open.go). Ein flüchtiges Dokument, dessen

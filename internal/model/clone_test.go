@@ -86,27 +86,27 @@ func TestMarshalNeverNull(t *testing.T) {
 			t.Errorf("%s: null geschrieben: %s", name, b)
 		}
 	}
-	b := mustJSON(t, &State{Schema: Schema, Commands: Commands{NextID: 1}})
+	b := mustJSON(t, &State{Schema: StateSchema, Commands: Commands{NextID: 1}})
 	noNull("State", b, `"current":null`)
 	if _, err := DecodeState(b); err != nil {
 		t.Errorf("nicht zurückzulesen: %v\n%s", err, b)
 	}
-	b = mustJSON(t, &Runtime{Schema: Schema})
+	b = mustJSON(t, &Runtime{Schema: RuntimeSchema})
 	noNull("Runtime", b, `"box":null`, `"watcher":null`)
 	if _, err := DecodeRuntime(b); err != nil {
 		t.Errorf("Laufzeitdaten nicht zurückzulesen: %v\n%s", err, b)
 	}
-	b = mustJSON(t, &Runtime{Schema: Schema, Box: &BoxStatus{}, Watcher: &OutsideWatcher{}})
+	b = mustJSON(t, &Runtime{Schema: RuntimeSchema, Box: &BoxStatus{}, Watcher: &OutsideWatcher{}})
 	noNull("Runtime mit Status", b)
 	if _, err := DecodeRuntime(b); err != nil {
 		t.Errorf("Laufzeitdaten mit Status nicht zurückzulesen: %v\n%s", err, b)
 	}
-	b = mustJSON(t, &Sessions{Schema: Schema})
+	b = mustJSON(t, &Sessions{Schema: SessionsSchema})
 	noNull("Sessions", b)
 	if _, err := DecodeSessions(b); err != nil {
 		t.Errorf("Sitzungen nicht zurückzulesen: %v\n%s", err, b)
 	}
-	b = mustJSON(t, Rescue{Schema: Schema})
+	b = mustJSON(t, Rescue{Schema: RescueSchema})
 	noNull("Rescue", b)
 	if !bytes.Contains(b, []byte(`"recipients":[]`)) {
 		t.Errorf("Not-Kopie: %s", b)

@@ -71,7 +71,7 @@ func TestOutboxCap(t *testing.T) {
 // Neue Dokumente tragen das Schema und lesen sich zurück.
 func TestNewDocuments(t *testing.T) {
 	s := NewState()
-	if s.Schema != Schema || s.NextID != 1 || s.Commands.NextID != 1 || s.KeysVersion != 0 {
+	if s.Schema != StateSchema || s.NextID != 1 || s.Commands.NextID != 1 || s.KeysVersion != 0 {
 		t.Errorf("leerer Zustand: %+v", s)
 	}
 	if _, err := DecodeState(mustJSON(t, s)); err != nil {
