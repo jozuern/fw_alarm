@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Prüft den Aufbau der Go-Fassung des Dashboard-Servers – ohne etwas
-# auszulösen.
+# Prüft den Aufbau des Alarm-Servers fw-alarm – ohne etwas auszulösen.
 #
-#     sudo bash check.sh local                       auf der VM
+#     sudo bash ~/fw-server/check.sh local                    auf der VM
 #     bash server/check.sh public https://alarm.tunero.dev    von überall
 #
 # Pro Fall eine Zeile "PASS <fall>" oder "FAIL <fall>: <warum>"; Rückgabe 1,
 # sobald ein Fall scheitert. "INFO …"-Zeilen sind keine Fehler: Eine aktive
-# Probe-Sperre steht als "INFO send-guard aktiv bis <HH:MM>" da (am Abend
-# des Umschaltens erwartet, in den ruhigen Tagen danach darf sie nicht mehr
-# erscheinen), ebenso die Hinweise von fw-alarm health.
+# Probe-Sperre steht als "INFO send-guard aktiv bis <HH:MM>" da (nur während
+# einer bewusst gesetzten Probe erwartet, sonst nie), ebenso die Hinweise von
+# fw-alarm health.
 #
 # local (als root): fw-alarm health; Besitzer und Rechte von Datenordner
 # (fwalarm, 0700) und config.toml (root:fwalarm, 0640); Stand des Programms
@@ -98,10 +97,10 @@ if [ "$mode" = local ]; then
     a="$(systemctl is-active fw-alarm 2>/dev/null)"
     e="$(systemctl is-enabled fw-alarm 2>/dev/null)"
     if [ "$a" = active ] && [ "$e" = enabled ]; then pass unit; else fail unit "fw-alarm ist ${a:-?}/${e:-?}, erwartet active/enabled"; fi
-    # Nach dem Umschalten dürfen Nginx und PHP-FPM nie wieder laufen (die VM
-    # startet für Updates von selbst neu – PHP antwortete sonst auf alten
-    # Daten): nicht aktiv UND maskiert – oder nach dem Aufräumen gar nicht
-    # mehr installiert (is-enabled sagt dann not-found oder nichts). Ebenso
+    # Nginx und PHP-FPM der abgelösten PHP-Fassung dürfen nie wieder laufen
+    # (die VM startet für Updates von selbst neu – PHP antwortete sonst auf
+    # alten Daten): nicht aktiv UND maskiert – oder gar nicht mehr
+    # installiert (is-enabled sagt dann not-found oder nichts). Ebenso
     # der Wächter-Timer der PHP-Fassung: Er liefe auf den eingefrorenen
     # Daten und meldete „Box OFFLINE“ und „wieder laut“.
     bad=""

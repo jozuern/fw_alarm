@@ -3,7 +3,7 @@
 #
 # Aufruf vom PC (Git Bash), im Repo:
 #     bash server/deploy.sh <git-rev>                  z.B. HEAD
-#     bash server/deploy.sh --install-only <git-rev>   vor dem Umschalten
+#     bash server/deploy.sh --install-only <git-rev>   neue VM, Dienst noch aus
 #
 # Ablauf (Entwurf §13):
 #   1. Nur ein Stand, der auf origin/main liegt (erst pushen).
@@ -24,8 +24,8 @@
 # Letzte Zeile:
 #     deployed <sha>: fw-alarm sha256 <64 hex> ok
 #
-# --install-only (vor dem Umschalten: es gibt noch keinen Dienst, keinen
-# Zustand und keine Konfiguration): bauen, hochladen, Prüfsumme, Programm
+# --install-only (neu eingerichtete VM: der Dienst ist noch nicht
+# eingeschaltet, es gibt evtl. noch keinen Zustand und keine Konfiguration): bauen, hochladen, Prüfsumme, Programm
 # ablegen – keine Sicherung, kein check-*, kein systemctl, kein health.
 # Verweigert sich, sobald fw-alarm eingeschaltet ist. Letzte Zeile:
 #     installed <sha>: fw-alarm sha256 <64 hex>
@@ -115,11 +115,12 @@ fi
 # --- Dienst da? Sicherung ---------------------------------------------------
 backup_ok=1
 if [ "$mode" = deploy ]; then
-    # Nur einspielen, wo der Dienst eingeschaltet ist: Vor dem Umschalten
-    # startete ein Neustart fw-alarm neben PHP (dann --install-only).
+    # Nur einspielen, wo der Dienst eingeschaltet ist: Auf einer neu
+    # eingerichteten VM ohne Konfiguration startete ein Neustart einen Dienst,
+    # der nicht laufen kann (dann --install-only).
     enabled="$(ssh_vm 'systemctl is-enabled fw-alarm' 2>/dev/null || true)"
     if [ "$enabled" != enabled ]; then
-        echo "Abbruch: fw-alarm.service ist auf der VM nicht eingeschaltet (${enabled:-keine Antwort}). Vor dem Umschalten nur: bash server/deploy.sh --install-only <git-rev>" >&2
+        echo "Abbruch: fw-alarm.service ist auf der VM nicht eingeschaltet (${enabled:-keine Antwort}). Solange er aus ist, nur: bash server/deploy.sh --install-only <git-rev>" >&2
         exit 1
     fi
     # Vor jeder Änderung auf dem Server: Zustand und config.toml sichern.
@@ -195,7 +196,7 @@ fw_remote() {
     fi
     if [ "$mode" = install-only ] && [ -e "$wants" ]; then
         rm -rf -- "$dir"
-        say "Abbruch: fw-alarm ist eingeschaltet - nach dem Umschalten ohne --install-only einspielen."
+        say "Abbruch: fw-alarm ist eingeschaltet - jetzt ohne --install-only einspielen."
         return 14
     fi
     if [ "$mode" = deploy ] && [ ! -x "$bin" ]; then

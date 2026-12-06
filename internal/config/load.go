@@ -205,8 +205,9 @@ func checkBarkHost(host string) error {
 	return nil
 }
 
-// RequireBarkHostEnv: Ist diese Umgebungsvariable gesetzt (die Probe-Unit
-// fw-alarm-trial setzt sie auf den geschlossenen Port http://127.0.0.1:9),
+// RequireBarkHostEnv: Ist diese Umgebungsvariable gesetzt (für eine Probe auf
+// den geschlossenen Port http://127.0.0.1:9; die Probe-Unit des Umschaltens
+// setzte sie so),
 // ist jede Fassung fehlerhaft, deren wirksames bark_host – der Wert aus der
 // Datei, ohne ihn der Standard – nicht genau so lautet (Prüfung B-04). Das
 // gilt bei jedem Laden: beim Start, bei jedem Neuladen im Betrieb, für die

@@ -1,9 +1,9 @@
-# Dienst der Go-Fassung des Dashboards (fw-alarm serve).
+# Dienst des Alarm-Servers (fw-alarm serve).
 # Installiert von server/setup.sh nach /etc/systemd/system/ – setup.sh
-# schaltet ihn weder ein noch startet es ihn (das tut das Umschalten).
-# Härtung laut Entwurf §10/§13; die Probe auf der VM bestätigt die Werte mit
-# "systemd-analyze security". Die Probe-Unit fw-alarm-trial.service erzeugt
-# setup.sh --trial aus GENAU dieser Datei.
+# schaltet ihn weder ein noch startet es ihn (einmalig von Hand:
+# systemctl enable --now fw-alarm, siehe server/README.md).
+# Härtung laut Entwurf §10/§13; auf der VM bestätigt mit
+# "systemd-analyze security fw-alarm".
 [Unit]
 Description=FW-Alarm Dashboard (fw-alarm serve)
 After=network-online.target

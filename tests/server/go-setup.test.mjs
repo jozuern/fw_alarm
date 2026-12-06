@@ -1,6 +1,6 @@
 // Tests für server/setup.sh und die Units unter server/systemd/.
-// setup.sh läuft als Kopie, deren Zielordner (Zeilen unit_dir=, conf_dir=,
-// trial_conf_dir=) in einen Test-Ordner zeigen; id, useradd, install, stat
+// setup.sh läuft als Kopie, deren Zielordner (Zeilen unit_dir=, conf_dir=)
+// in einen Test-Ordner zeigen; id, useradd, install, stat
 // und systemctl sind Attrappen. Kein root, keine echte VM.
 // Aufruf: node --test "tests/server/*.test.mjs"
 import test, { after } from 'node:test';
@@ -18,12 +18,6 @@ const tmp = mkdtempSync(join(homedir(), '.fw-go-setup-'));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 const LIVE = readFileSync(join(repo, 'server/systemd/fw-alarm.service'), 'utf8');
-const directives = (text) => text.split('\n').filter((l) => l && !l.startsWith('#'));
-
-// Die Probe-Unit: Das Programm selbst verlangt bei jedem Laden der
-// Konfiguration genau den geschlossenen Port (Prüfung B-04).
-const REQUIRE = 'Environment=FW_ALARM_REQUIRE_BARK_HOST=http://127.0.0.1:9';
-const PRE = `ExecStartPre=/bin/grep -q '^bark_host = "http://127.0.0.1:9"$' /etc/fw-alarm-trial/config.toml`;
 
 test('die Unit hat genau die Werte aus dem Plan (Aufgabe 30)', () => {
   const want = [
@@ -68,53 +62,6 @@ function run(args, env = {}, script = join(repo, 'server/setup.sh')) {
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
-test('--print-trial-unit: dieselbe Unit, eigene Ordner und Konfiguration, kein Bark erreichbar, nicht einschaltbar', () => {
-  const r = run(['--print-trial-unit']);
-  assert.equal(r.code, 0, r.err);
-  const trial = r.out;
-  for (const line of [
-    'ExecStart=/usr/local/bin/fw-alarm serve --config /etc/fw-alarm-trial/config.toml',
-    'ExecStopPost=-/usr/local/bin/fw-alarm report-failure --config /etc/fw-alarm-trial/config.toml',
-    'StateDirectory=fw-alarm-trial', 'RuntimeDirectory=fw-alarm-trial', 'ConfigurationDirectory=fw-alarm-trial',
-    'IPAddressDeny=any', 'IPAddressAllow=localhost', PRE, REQUIRE,
-    // Die Probe gibt nach 5 Starts in 10 min auf (verweigert ExecStartPre den Start).
-    'StartLimitIntervalSec=10min', 'StartLimitBurst=5',
-  ]) {
-    assert.ok(trial.split('\n').includes(line), `fehlt: ${line}\n${trial}`);
-  }
-  assert.doesNotMatch(trial, /\/etc\/fw-alarm\/|=fw-alarm$|\[Install\]|WantedBy|^StartLimitIntervalSec=0$/m);
-  // Alles andere ist Zeile für Zeile die Unit des echten Dienstes.
-  const changed = /^(Description|ExecStart|ExecStopPost|StateDirectory|RuntimeDirectory|ConfigurationDirectory|StartLimitIntervalSec)=|^\[Install\]$|^WantedBy=/;
-  const added = new Set(['IPAddressDeny=any', 'IPAddressAllow=localhost', 'StartLimitBurst=5', PRE, REQUIRE]);
-  assert.deepEqual(
-    directives(trial).filter((l) => !changed.test(l) && !added.has(l)),
-    directives(LIVE).filter((l) => !changed.test(l)),
-  );
-  // Die Prüfung vor dem Start vor ExecStart.
-  const lines = trial.split('\n');
-  assert.ok(lines.indexOf(PRE) < lines.findIndex((l) => l.startsWith('ExecStart=')));
-});
-
-test('die Prüfung vor dem Start lässt nur den geschlossenen Bark-Port durch', () => {
-  const dir = mkdtempSync(join(tmp, 'pre-'));
-  const conf = join(dir, 'config.toml');
-  // So zerlegt systemd die Zeile: einfache Anführungszeichen wie die Shell.
-  const cmd = PRE.slice('ExecStartPre='.length).replace('/bin/grep', 'grep').replace('/etc/fw-alarm-trial/config.toml', `"${fwd(conf)}"`);
-  const cases = [
-    ['bark_host = "http://127.0.0.1:9"\n', 0],
-    ['bark_host = "https://api.day.app"\n', 1],
-    ['bark_host = "http://127.0.0.1:9/"\n', 1],
-    ['bark_host = "http://127.0.0.1:90"\n', 1],
-    ['# bark_host = "http://127.0.0.1:9"\n', 1],
-    ['', 1],
-  ];
-  for (const [text, want] of cases) {
-    writeFileSync(conf, text);
-    const r = spawnSync('bash', ['-c', cmd], { encoding: 'utf8' });
-    assert.equal(r.status, want, JSON.stringify(text));
-  }
-});
-
 // --- Einrichtung mit Attrappen ----------------------------------------------
 const bin = join(tmp, 'bin');
 mkdirSync(bin);
@@ -148,10 +95,9 @@ function setupRun(args, env = {}) {
   const mapped = src
     .replace(/^unit_dir=.*$/m, `unit_dir=${fwd(join(root, 'units'))}`)
     .replace(/^conf_dir=.*$/m, `conf_dir=${fwd(join(root, 'etc-fw-alarm'))}`)
-    .replace(/^trial_conf_dir=.*$/m, `trial_conf_dir=${fwd(join(root, 'etc-fw-alarm-trial'))}`)
     .replace(/^python=.*$/m, `python=${fwd(join(root, 'python3'))}`);
   assert.notEqual(mapped, src);
-  for (const v of ['unit_dir', 'conf_dir', 'trial_conf_dir']) assert.match(src, new RegExp(`^${v}=/etc/`, 'm'));
+  for (const v of ['unit_dir', 'conf_dir']) assert.match(src, new RegExp(`^${v}=/etc/`, 'm'));
   writeFileSync(script, mapped);
   mkdirSync(join(root, 'units'), { recursive: true });
   const log = join(root, 'calls.log');
@@ -166,7 +112,6 @@ test('installiert beide Units und /etc/fw-alarm (root:fwalarm 0750) – schaltet
   assert.equal(readFileSync(join(r.root, 'units/fw-alarm.service'), 'utf8'), LIVE);
   assert.equal(readFileSync(join(r.root, 'units/fw-alarm-ballast.service'), 'utf8'),
     readFileSync(join(repo, 'server/systemd/fw-alarm-ballast.service'), 'utf8'));
-  assert.equal(existsSync(join(r.root, 'units/fw-alarm-trial.service')), false);
   assert.ok(r.calls.some((c) => /^install -d -o root -g fwalarm -m 0750 \S*etc-fw-alarm$/.test(c)), r.calls.join('\n'));
   assert.ok(r.calls.some((c) => /^install -o root -g root -m 0644 \S*fw-alarm\.service \S*units\/fw-alarm\.service$/.test(c)), r.calls.join('\n'));
   assert.deepEqual(r.calls.filter((c) => c.startsWith('systemctl ')), ['systemctl daemon-reload']);
@@ -174,16 +119,6 @@ test('installiert beide Units und /etc/fw-alarm (root:fwalarm 0750) – schaltet
   // Nginx und PHP fasst es nicht an.
   assert.doesNotMatch(readFileSync(join(repo, 'server/setup.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n'),
     /nginx|php8|php-fpm|apt-get/);
-});
-
-test('--trial installiert zusätzlich die Probe-Unit und /etc/fw-alarm-trial', () => {
-  const r = setupRun(['--trial']);
-  assert.equal(r.code, 0, r.out + r.err);
-  const trial = readFileSync(join(r.root, 'units/fw-alarm-trial.service'), 'utf8');
-  assert.equal(trial, run(['--print-trial-unit']).out);
-  assert.ok(trial.includes(`\n${PRE}\n`));
-  assert.ok(r.calls.some((c) => /^install -d -o root -g fwalarm -m 0750 \S*etc-fw-alarm-trial$/.test(c)), r.calls.join('\n'));
-  assert.deepEqual(r.calls.filter((c) => c.startsWith('systemctl ')), ['systemctl daemon-reload']);
 });
 
 test('fehlt der Benutzer fwalarm, wird er angelegt (ohne Anmeldung)', () => {
@@ -195,7 +130,7 @@ test('fehlt der Benutzer fwalarm, wird er angelegt (ohne Anmeldung)', () => {
 });
 
 test('verweigert falsche Aufrufe', () => {
-  for (const args of [['--bogus'], ['--trial', '--trial'], ['--trial', 'x']]) {
+  for (const args of [['--bogus'], ['--trial'], ['x']]) {
     const r = setupRun(args);
     assert.equal(r.code, 2, args.join(' '));
     assert.deepEqual(r.calls.filter((c) => !c.startsWith('id ')), []);
