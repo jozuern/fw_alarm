@@ -1,7 +1,6 @@
 package webauthn
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -18,6 +17,9 @@ import (
 //   - keine Tags, keine Gleitkommazahlen, von den einfachen Werten nur
 //     false, true und null;
 //   - Text muss gültiges UTF-8 sein;
+//   - Schlüssel einer Map nur Zahlen oder Text (mehr nutzen WebAuthn und
+//     COSE nicht; ein Schlüssel aus Listen oder Maps machte schon den
+//     Vergleich auf doppelte Schlüssel teuer);
 //   - keine doppelten Schlüssel in einer Map (gleiche Art und gleicher Wert).
 //
 // Bewusst NICHT verlangt ist die kanonische Form: Zahlen und Längen dürfen
@@ -245,8 +247,11 @@ func readMap(b []byte, pos, n, depth int) (Value, int, error) {
 			return Value{}, 0, err
 		}
 		pos += used
+		if key.Kind != KindUint && key.Kind != KindNeg && key.Kind != KindText {
+			return Value{}, 0, fmt.Errorf("%w: Schlüssel weder Zahl noch Text", errCBOR)
+		}
 		for _, p := range pairs {
-			if equalValue(p.Key, key) {
+			if sameKey(p.Key, key) {
 				return Value{}, 0, fmt.Errorf("%w: doppelter Schlüssel", errCBOR)
 			}
 		}
@@ -260,53 +265,8 @@ func readMap(b []byte, pos, n, depth int) (Value, int, error) {
 	return Value{Kind: KindMap, Pairs: pairs}, pos, nil
 }
 
-// equalValue vergleicht zwei gelesene Werte nach Art und Inhalt (für doppelte
-// Schlüssel). Die Tiefe ist durch cborMaxDepth begrenzt.
-func equalValue(a, b Value) bool {
-	if a.Kind != b.Kind {
-		return false
-	}
-	switch a.Kind {
-	case KindUint, KindNeg:
-		return a.N == b.N
-	case KindBytes:
-		return bytes.Equal(a.Bytes, b.Bytes)
-	case KindText:
-		return a.Text == b.Text
-	case KindBool:
-		return a.Bool == b.Bool
-	case KindNull:
-		return true
-	case KindArray:
-		if len(a.Items) != len(b.Items) {
-			return false
-		}
-		for i := range a.Items {
-			if !equalValue(a.Items[i], b.Items[i]) {
-				return false
-			}
-		}
-		return true
-	case KindMap:
-		// Maps sind gleich, wenn sie dieselben Paare haben – in beliebiger
-		// Reihenfolge. Die Schlüssel jeder gelesenen Map sind verschieden,
-		// gleiche Länge plus „jedes Paar von a steht in b“ genügt also.
-		if len(a.Pairs) != len(b.Pairs) {
-			return false
-		}
-		for _, pa := range a.Pairs {
-			found := false
-			for _, pb := range b.Pairs {
-				if equalValue(pa.Key, pb.Key) {
-					found = equalValue(pa.Val, pb.Val)
-					break
-				}
-			}
-			if !found {
-				return false
-			}
-		}
-		return true
-	}
-	return false
+// sameKey vergleicht zwei Map-Schlüssel (Zahl oder Text, readMap lässt nichts
+// anderes zu) nach Art und Wert. Für Zahlen ist Text leer, für Text N null.
+func sameKey(a, b Value) bool {
+	return a.Kind == b.Kind && a.N == b.N && a.Text == b.Text
 }

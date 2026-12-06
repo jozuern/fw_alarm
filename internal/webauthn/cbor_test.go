@@ -73,13 +73,16 @@ var validCases = []struct {
 	{"a2 01 00 21 00", Value{Kind: KindMap, Pairs: []Pair{
 		{uintV(1), uintV(0)}, {negV(1), uintV(0)},
 	}}},
-	{"a2 4101 00 6101 00", Value{Kind: KindMap, Pairs: []Pair{
-		{bytesV([]byte{1}), uintV(0)}, {textV("\x01"), uintV(0)},
+	{"a2 6131 00 01 00", Value{Kind: KindMap, Pairs: []Pair{
+		{textV("1"), uintV(0)}, {uintV(1), uintV(0)},
 	}}},
-	{"a2 a1 01 00 00 a1 01 01 00", Value{Kind: KindMap, Pairs: []Pair{
-		{Value{Kind: KindMap, Pairs: []Pair{{uintV(1), uintV(0)}}}, uintV(0)},
-		{Value{Kind: KindMap, Pairs: []Pair{{uintV(1), uintV(1)}}}, uintV(0)},
-	}}},
+	// Werte jeder Art sind erlaubt, nur Schlüssel nicht.
+	{"a1 01 a3 6161 4101 6162 f5 6163 80", Value{Kind: KindMap, Pairs: []Pair{{uintV(1),
+		Value{Kind: KindMap, Pairs: []Pair{
+			{textV("a"), bytesV([]byte{1})},
+			{textV("b"), Value{Kind: KindBool, Bool: true}},
+			{textV("c"), Value{Kind: KindArray, Items: []Value{}}},
+		}}}}}},
 }
 
 func TestCBORValid(t *testing.T) {
@@ -133,7 +136,7 @@ func TestCBORRest(t *testing.T) {
 }
 
 func TestCBORBytesAreCopied(t *testing.T) {
-	in := unhex(t, "a2 4401020304 01 6161 4102")
+	in := unhex(t, "a2 64 c3bc6262 01 6161 4102")
 	v, _, err := decodeCBOR(in)
 	if err != nil {
 		t.Fatal(err)
@@ -141,19 +144,24 @@ func TestCBORBytesAreCopied(t *testing.T) {
 	for i := range in {
 		in[i] = 0xff
 	}
-	if !bytes.Equal(v.Pairs[0].Key.Bytes, []byte{1, 2, 3, 4}) || v.Pairs[1].Key.Text != "a" ||
+	if v.Pairs[0].Key.Text != "übb" || v.Pairs[1].Key.Text != "a" ||
 		!bytes.Equal(v.Pairs[1].Val.Bytes, []byte{2}) {
 		t.Errorf("Wert hängt an der Eingabe: %#v", v)
 	}
 }
 
-func TestCBORRejects(t *testing.T) {
+// rejectCase ist eine abzulehnende Eingabe samt erwartetem Grund.
+type rejectCase struct{ name, hex, why string }
+
+// rejectCases sind die abzulehnenden Eingaben; FuzzCBOR nimmt sie ebenfalls
+// als Startmenge.
+var rejectCases = func() []rejectCase {
 	arr65 := "9841" + strings.Repeat("00", 65)
 	map65 := "b841"
 	for i := range 65 {
 		map65 += "18" + hex.EncodeToString([]byte{byte(i)}) + "00"
 	}
-	for _, tc := range []struct{ name, hex, why string }{
+	return []rejectCase{
 		{"leer", "", "Eingabe zu Ende"},
 		{"unbestimmte Bytes", "5f 41 01 ff", "unbestimmte Länge"},
 		{"unbestimmter Text", "7f 61 61 ff", "unbestimmte Länge"},
@@ -197,14 +205,25 @@ func TestCBORRejects(t *testing.T) {
 		{"65 Elemente", arr65, "höchstens 64"},
 		{"65 Paare", map65, "höchstens 64"},
 		{"doppelter Schlüssel", "a2 01 00 01 00", "doppelter Schlüssel"},
+		{"doppelter negativer Schlüssel", "a2 26 00 26 01", "doppelter Schlüssel"},
 		{"doppelter Textschlüssel", "a2 6161 00 6161 01", "doppelter Schlüssel"},
 		{"doppelter Schlüssel nicht kürzeste Form", "a2 01 00 1801 00", "doppelter Schlüssel"},
-		{"doppelter Listenschlüssel", "a2 820102 00 820102 01", "doppelter Schlüssel"},
-		{"doppelter Mapschlüssel anders sortiert", "a2 a2 01 00 02 00 00 a2 02 00 01 00 00", "doppelter Schlüssel"},
+		{"doppelter Textschlüssel nicht kürzeste Form", "a2 6161 00 7801 61 01", "doppelter Schlüssel"},
+		// Schlüssel nur Zahl oder Text – mehr nutzen WebAuthn und COSE nicht.
+		{"Byte-Schlüssel", "a1 4101 00", "Schlüssel weder Zahl noch Text"},
+		{"Listenschlüssel", "a1 820102 00", "Schlüssel weder Zahl noch Text"},
+		{"Mapschlüssel", "a1 a1 01 00 00", "Schlüssel weder Zahl noch Text"},
+		{"Wahrheitswert als Schlüssel", "a1 f5 00", "Schlüssel weder Zahl noch Text"},
+		{"null als Schlüssel", "a1 f6 00", "Schlüssel weder Zahl noch Text"},
+		{"Byte-Schlüssel nach gültigem", "a2 01 00 40 00", "Schlüssel weder Zahl noch Text"},
 		{"Fehler tief innen", "a1 01 82 00 c0", "Tag"},
 		{"Liste innen verbraucht", "82 820000", "Eingabe zu Ende"},
 		{"Map innen verbraucht", "a2 00 820000", "Eingabe zu Ende"},
-	} {
+	}
+}()
+
+func TestCBORRejects(t *testing.T) {
+	for _, tc := range rejectCases {
 		in := unhex(t, tc.hex)
 		v, rest, err := decodeCBOR(in)
 		switch {
