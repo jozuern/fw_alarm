@@ -1,0 +1,349 @@
+package webauthn_test
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+
+	"fwalarm/internal/webauthn"
+	"fwalarm/internal/webauthn/cbortest"
+	"fwalarm/internal/webauthn/webauthntest"
+)
+
+// Prüfung der Anlage (Entwurf §6.1, §14.1) mit dem Software-Authenticator.
+// Jeder abzulehnende Fall ändert gegenüber einer gültigen Anlage genau EINE
+// Sache – entweder eine Mutation der Antwort oder eine Änderung der
+// Erwartung, nie beides.
+
+var testRP = webauthn.RP{ID: "alarm.tunero.dev", Origin: "https://alarm.tunero.dev"}
+
+// testChallenge steht für ein Challenge-Token, so wie es in clientDataJSON
+// steht (base64url); die Prüfung ruft damit nur ChallengeOK auf.
+const testChallenge = "AVIAAAAAZ5mXcBEREREREREREREREREREVVVVVVVVVVVVVVVVVVVVVU"
+
+var algs = []int{webauthn.AlgES256, webauthn.AlgRS256}
+
+// authenticators erzeugt die beiden Authenticatoren einmal (RSA dauert);
+// Register ändert an ihnen nichts.
+var authenticators = sync.OnceValue(func() map[int]*webauthntest.Authenticator {
+	return map[int]*webauthntest.Authenticator{
+		webauthn.AlgES256: webauthntest.New(webauthn.AlgES256),
+		webauthn.AlgRS256: webauthntest.New(webauthn.AlgRS256),
+	}
+})
+
+// expect ist die Erwartung des Servers zu einer gültigen Anlage.
+func expect() webauthn.RegistrationExpect {
+	return webauthn.RegistrationExpect{
+		RP:              testRP,
+		ChallengeOK:     func(c string) bool { return c == testChallenge },
+		CredentialTaken: func([]byte) bool { return false },
+	}
+}
+
+func algName(alg int) string {
+	if alg == webauthn.AlgES256 {
+		return "ES256"
+	}
+	return "RS256"
+}
+
+func TestRegistrationOK(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mut  webauthntest.Mutation // nil = unverändert
+	}{
+		{"wie erzeugt", nil},
+		{"crossOrigin false", func(p *webauthntest.Parts) { p.ClientData["crossOrigin"] = false }},
+		{"unbekannter Eintrag im clientData", func(p *webauthntest.Parts) {
+			p.ClientData["other_keys_can_be_added_here"] = "do not compare clientDataJSON against a template"
+		}},
+		{"BE=1 BS=0", func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagBS }},
+		{"BE=0 BS=0", func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagBE | webauthntest.FlagBS }},
+		{"Zähler 5", func(p *webauthntest.Parts) { p.SignCount = 5 }},
+		{"Credential-ID 16 Bytes", func(p *webauthntest.Parts) { p.CredID = bytes.Repeat([]byte{0x16}, 16) }},
+		{"Credential-ID 1023 Bytes", func(p *webauthntest.Parts) { p.CredID = bytes.Repeat([]byte{0x17}, 1023) }},
+	} {
+		for _, alg := range algs {
+			t.Run(algName(alg)+"/"+tc.name, func(t *testing.T) {
+				a := authenticators()[alg]
+				var parts webauthntest.Parts
+				muts := []webauthntest.Mutation{func(p *webauthntest.Parts) { parts = *p }}
+				if tc.mut != nil {
+					muts = slices.Insert(muts, 0, tc.mut)
+				}
+				in := a.Register(testRP, testChallenge, muts...)
+
+				var gotChallenge string
+				var gotCredID []byte
+				exp := expect()
+				exp.ChallengeOK = func(c string) bool { gotChallenge = c; return c == testChallenge }
+				exp.CredentialTaken = func(id []byte) bool { gotCredID = bytes.Clone(id); return false }
+
+				reg, err := webauthn.VerifyRegistration(in, exp)
+				if err != nil {
+					t.Fatalf("abgelehnt: %v", err)
+				}
+				spki, err := x509.MarshalPKIXPublicKey(a.PublicKey())
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := webauthn.Registration{
+					CredentialID:   parts.CredID,
+					Alg:            alg,
+					PublicKeySPKI:  spki,
+					SignCount:      parts.SignCount,
+					BackupEligible: parts.Flags&webauthntest.FlagBE != 0,
+					BackupState:    parts.Flags&webauthntest.FlagBS != 0,
+					Challenge:      testChallenge,
+				}
+				if !reflect.DeepEqual(reg, want) {
+					t.Fatalf("Ergebnis\n %+v\nerwartet\n %+v", reg, want)
+				}
+				if gotChallenge != testChallenge {
+					t.Errorf("ChallengeOK bekam %q", gotChallenge)
+				}
+				if !bytes.Equal(gotCredID, parts.CredID) {
+					t.Errorf("CredentialTaken bekam %x, erwartet %x", gotCredID, parts.CredID)
+				}
+				if _, err := webauthn.ParseSPKI(reg.Alg, reg.PublicKeySPKI); err != nil {
+					t.Errorf("gespeicherter Schlüssel nicht lesbar: %v", err)
+				}
+				// Das Ergebnis hängt nicht an der Eingabe.
+				clear(in.AttestationObject)
+				if !bytes.Equal(reg.CredentialID, parts.CredID) {
+					t.Error("CredentialID hängt an der Eingabe")
+				}
+			})
+		}
+	}
+}
+
+// rejectCase ist eine Anlage, die genau an check scheitern muss: gebaut aus
+// einer gültigen mit genau einer Änderung, mut ODER exp.
+type rejectCase struct {
+	name  string
+	check string
+	mut   webauthntest.Mutation
+	exp   func(*webauthn.RegistrationExpect)
+}
+
+// coseWith ersetzt im COSE-Schlüssel den Wert zu label (oder entfernt ihn,
+// bei drop).
+func coseWith(label int, val any) webauthntest.Mutation {
+	return func(p *webauthntest.Parts) {
+		var out cbortest.Map
+		for _, kv := range p.COSEKey {
+			switch {
+			case kv[0] != label:
+				out = append(out, kv)
+			case !drop(val):
+				out = append(out, cbortest.KV{label, val})
+			}
+		}
+		p.COSEKey = out
+	}
+}
+
+type dropT struct{}
+
+func drop(v any) bool { _, ok := v.(dropT); return ok }
+
+func coseKey(m cbortest.Map) webauthntest.Mutation {
+	return func(p *webauthntest.Parts) { p.COSEKey = m }
+}
+
+func clientData(key string, val any) webauthntest.Mutation {
+	return func(p *webauthntest.Parts) { p.ClientData[key] = val }
+}
+
+var rejectCases = sync.OnceValue(func() []rejectCase {
+	edPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	other := sha256.Sum256([]byte("other.example"))
+	return []rejectCase{
+		// Leser (nicht abschaltbar).
+		{name: "clientData kein JSON", check: "clientDataParse",
+			mut: func(p *webauthntest.Parts) { p.ClientDataJSON = []byte("kein JSON") }},
+		{name: "attestationObject mit weiterem Schlüssel", check: "attestationParse",
+			mut: func(p *webauthntest.Parts) { p.AttExtra = cbortest.Map{{"x", 1}} }},
+		{name: "attStmt keine Map", check: "attestationParse",
+			mut: func(p *webauthntest.Parts) { p.AttStmt = []byte{} }},
+		{name: "authData 36 Bytes", check: "authDataParse",
+			mut: func(p *webauthntest.Parts) { p.AuthData = make([]byte, 36) }},
+		{name: "authData ohne AT", check: "attestedData",
+			mut: func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagAT }},
+		{name: "authData mit Byte hinter dem Schlüssel", check: "attestedData",
+			mut: func(p *webauthntest.Parts) { p.Trailing = []byte{0} }},
+
+		// Prüfungen.
+		{name: "type webauthn.get", check: "clientDataType", mut: clientData("type", "webauthn.get")},
+		{name: "fremde Challenge", check: "challenge", mut: clientData("challenge", testChallenge+"A")},
+		{name: "Challenge nicht angenommen", check: "challenge",
+			exp: func(e *webauthn.RegistrationExpect) { e.ChallengeOK = func(string) bool { return false } }},
+		{name: "ChallengeOK fehlt", check: "challenge",
+			exp: func(e *webauthn.RegistrationExpect) { e.ChallengeOK = nil }},
+		{name: "origin fremd", check: "origin", mut: clientData("origin", "https://evil.example")},
+		{name: "origin mit Port", check: "origin", mut: clientData("origin", "https://alarm.tunero.dev:443")},
+		{name: "origin mit Schrägstrich", check: "origin", mut: clientData("origin", "https://alarm.tunero.dev/")},
+		{name: "origin http", check: "origin", mut: clientData("origin", "http://alarm.tunero.dev")},
+		{name: "crossOrigin true", check: "crossOrigin", mut: clientData("crossOrigin", true)},
+		{name: "topOrigin vorhanden", check: "crossOrigin", mut: clientData("topOrigin", "https://alarm.tunero.dev")},
+		{name: "fmt packed", check: "attestationFormat", mut: func(p *webauthntest.Parts) { p.Fmt = "packed" }},
+		{name: "fmt leer", check: "attestationFormat", mut: func(p *webauthntest.Parts) { p.Fmt = "" }},
+		{name: "attStmt nicht leer", check: "attestationStatement",
+			mut: func(p *webauthntest.Parts) { p.AttStmt = cbortest.Map{{"x", 1}} }},
+		{name: "rpIdHash von other.example", check: "rpIDHash",
+			mut: func(p *webauthntest.Parts) { p.RPIDHash = other[:] }},
+		{name: "UP nicht gesetzt", check: "userPresent",
+			mut: func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagUP }},
+		{name: "UV nicht gesetzt", check: "userVerified",
+			mut: func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagUV }},
+		{name: "BE=0 BS=1", check: "backupFlags",
+			mut: func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagBE }},
+		{name: "Schlüssel EdDSA (alg −8)", check: "algAllowed",
+			mut: coseKey(cbortest.Map{{1, 1}, {3, -8}, {-1, 6}, {-2, []byte(edPub)}})},
+		{name: "Schlüssel kty 1", check: "algAllowed", mut: coseWith(1, 1)},
+		{name: "Schlüssel ohne alg", check: "algAllowed", mut: coseWith(3, dropT{})},
+		{name: "Schlüssel RSA 1024 Bit", check: "algAllowed",
+			mut: coseKey(cbortest.Map{{1, 3}, {3, webauthn.AlgRS256}, {-1, bytes.Repeat([]byte{0xc3}, 128)}, {-2, []byte{1, 0, 1}}})},
+		{name: "Schlüssel ES256, Punkt nicht auf der Kurve", check: "algAllowed",
+			mut: coseKey(cbortest.Map{{1, 2}, {3, webauthn.AlgES256}, {-1, 1}, {-2, bytes.Repeat([]byte{1}, 32)}, {-3, bytes.Repeat([]byte{2}, 32)}})},
+		{name: "Schlüssel leere Map", check: "algAllowed", mut: coseKey(cbortest.Map{})},
+		{name: "Credential-ID 15 Bytes", check: "credentialIDLength",
+			mut: func(p *webauthntest.Parts) { p.CredID = bytes.Repeat([]byte{0x15}, 15) }},
+		{name: "Credential-ID 1024 Bytes", check: "credentialIDLength",
+			mut: func(p *webauthntest.Parts) { p.CredID = bytes.Repeat([]byte{0x24}, 1024) }},
+		{name: "Credential-ID vergeben", check: "credentialIDUnique",
+			exp: func(e *webauthn.RegistrationExpect) { e.CredentialTaken = func([]byte) bool { return true } }},
+		{name: "CredentialTaken fehlt", check: "credentialIDUnique",
+			exp: func(e *webauthn.RegistrationExpect) { e.CredentialTaken = nil }},
+	}
+})
+
+// build setzt einen Fall für alg zusammen; genau eine Änderung, sonst
+// bricht der Test ab.
+func (tc rejectCase) build(t *testing.T, alg int) (webauthn.RegistrationInput, webauthn.RegistrationExpect) {
+	t.Helper()
+	if (tc.mut == nil) == (tc.exp == nil) {
+		t.Fatalf("Fall %q: genau eine Änderung (mut oder exp) verlangt", tc.name)
+	}
+	var muts []webauthntest.Mutation
+	if tc.mut != nil {
+		muts = append(muts, tc.mut)
+	}
+	in := authenticators()[alg].Register(testRP, testChallenge, muts...)
+	exp := expect()
+	if tc.exp != nil {
+		tc.exp(&exp)
+	}
+	return in, exp
+}
+
+func TestRegistrationRejects(t *testing.T) {
+	for _, tc := range rejectCases() {
+		for _, alg := range algs {
+			t.Run(algName(alg)+"/"+tc.name, func(t *testing.T) {
+				in, exp := tc.build(t, alg)
+				reg, err := webauthn.VerifyRegistration(in, exp)
+				if got := webauthn.CheckName(err); got != tc.check {
+					t.Fatalf("gescheitert an %q (%v), erwartet %q", got, err, tc.check)
+				}
+				if !reflect.DeepEqual(reg, webauthn.Registration{}) {
+					t.Errorf("Ergebnis trotz Fehler: %+v", reg)
+				}
+			})
+		}
+	}
+}
+
+// TestRegistrationEmptyRP: Eine leere Erwartung nimmt nie etwas an, auch
+// wenn die Antwort für genau diese leeren Werte gebaut ist.
+func TestRegistrationEmptyRP(t *testing.T) {
+	a := authenticators()[webauthn.AlgES256]
+	for _, tc := range []struct {
+		name  string
+		rp    webauthn.RP
+		check string
+	}{
+		{"origin leer", webauthn.RP{ID: testRP.ID}, "origin"},
+		{"RP-ID leer", webauthn.RP{Origin: testRP.Origin}, "rpIDHash"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := a.Register(tc.rp, testChallenge)
+			exp := expect()
+			exp.RP = tc.rp
+			_, err := webauthn.VerifyRegistration(in, exp)
+			if got := webauthn.CheckName(err); got != tc.check {
+				t.Fatalf("gescheitert an %q (%v), erwartet %q", got, err, tc.check)
+			}
+		})
+	}
+}
+
+// TestRegistrationCheckOrder hält die Reihenfolge fest (Plan Aufgabe 7,
+// Entscheidung R5: Leser vor den Prüfungen, die ihr Ergebnis lesen).
+func TestRegistrationCheckOrder(t *testing.T) {
+	names, structural := webauthn.RegistrationChecks()
+	want := []string{
+		"clientDataParse", "clientDataType", "challenge", "origin", "crossOrigin",
+		"attestationParse", "attestationFormat", "attestationStatement",
+		"authDataParse", "attestedData", "rpIDHash", "userPresent", "userVerified",
+		"backupFlags", "algAllowed", "credentialIDLength", "credentialIDUnique",
+	}
+	if !slices.Equal(names, want) {
+		t.Errorf("Reihenfolge\n %v\nerwartet\n %v", names, want)
+	}
+	wantStructural := map[string]bool{"clientDataParse": true, "attestationParse": true, "authDataParse": true, "attestedData": true}
+	if !reflect.DeepEqual(structural, wantStructural) {
+		t.Errorf("Leser %v, erwartet %v", structural, wantStructural)
+	}
+}
+
+// TestEveryCheckIsLoadBearing (Entwurf §4 Bedingung 1, §14.1), Hälfte der
+// Anlage: Jede Prüfung hat einen Fall, der nur sie verletzt. Mit allen
+// Prüfungen scheitert er an genau ihr; ist genau sie abgeschaltet, geht er
+// durch – ohne sie käme der falsche Fall also durch. Leser lassen sich nicht
+// abschalten: Ihr Fall scheitert auch mit dem Hebel an ihnen.
+func TestEveryCheckIsLoadBearing(t *testing.T) {
+	names, structural := webauthn.RegistrationChecks()
+	covered := map[string]bool{}
+	for _, tc := range rejectCases() {
+		if !slices.Contains(names, tc.check) {
+			t.Errorf("Fall %q nennt die unbekannte Prüfung %q", tc.name, tc.check)
+			continue
+		}
+		covered[tc.check] = true
+		for _, alg := range algs {
+			t.Run(algName(alg)+"/"+tc.name, func(t *testing.T) {
+				in, exp := tc.build(t, alg)
+				if _, err := webauthn.VerifyRegistrationSkip(in, exp, ""); webauthn.CheckName(err) != tc.check {
+					t.Fatalf("mit allen Prüfungen: %v, erwartet %q", err, tc.check)
+				}
+				_, err := webauthn.VerifyRegistrationSkip(in, exp, tc.check)
+				if structural[tc.check] {
+					if webauthn.CheckName(err) != tc.check {
+						t.Fatalf("Leser %q abgeschaltet: %v – er darf sich nicht abschalten lassen", tc.check, err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("ohne %q: %v – der Fall verletzt mehr als diese Prüfung", tc.check, err)
+				}
+			})
+		}
+	}
+	for _, n := range names {
+		if !covered[n] {
+			t.Errorf("Prüfung %q hat keinen Fall", n)
+		}
+	}
+}

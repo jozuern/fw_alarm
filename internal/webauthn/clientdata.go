@@ -16,7 +16,7 @@ import (
 //
 // Bewusst nicht über json.Unmarshal in eine Struktur: Das behielte bei
 // doppelten Schlüsseln still den letzten (ein clientData sagte dann zwei
-// Dinge), ließe null als leeren Text durch und verglich Schlüssel ohne
+// Dinge), ließe null als leeren Text durch und vergliche Schlüssel ohne
 // Rücksicht auf Groß- und Kleinschreibung. Der Leser geht deshalb die
 // Einträge der obersten Ebene einzeln durch; Schlüssel zählen nach dem
 // Auflösen der Escapes (`"typ\u0065"` ist `type`) und genau so geschrieben.
