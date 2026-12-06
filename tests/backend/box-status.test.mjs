@@ -2,7 +2,7 @@
 // was gespeichert wird, Relaisalarme und Neustarts im Verlauf, veraltete
 // Pushs, fremde Boards. Jede Regel hier muss auch eine neue Server-Version
 // erfüllen - mit der alten UND der neuen Firmware. (Was bei klemmendem
-// Datenordner passiert, gilt nur für PHP: php-storage.test.mjs.)
+// Datenordner passiert: go-storage.test.mjs.)
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {

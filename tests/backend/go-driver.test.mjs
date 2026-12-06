@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  BACKEND_KIND, COMMAND_FIELDS, MARK_KINDS, RECIPIENT_FIELDS, box, now, request, session, sha256, startBackend,
+  COMMAND_FIELDS, MARK_KINDS, RECIPIENT_FIELDS, box, now, request, session, sha256, startBackend,
 } from './harness.mjs';
 
 const near = (actual, expected, slack = 5) => Math.abs(actual - expected) <= slack;
@@ -30,7 +30,7 @@ const isDir = (path) => {
   try { return statSync(path).isDirectory(); } catch { return false; }
 };
 
-describe('Treiber für den Go-Server', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+describe('Treiber für den Go-Server', () => {
   let backend;
   before(async () => { backend = await startBackend(); });
   after(async () => { await backend?.stop(); });

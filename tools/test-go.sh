@@ -7,7 +7,7 @@
 #
 # Baut zuerst bin/fw-alarm wie das Produkt (ohne CGO, -trimpath, mit den
 # mitgelieferten Modulen aus vendor/), dann
-#     FW_BACKEND=go FW_GO_BIN=<absoluter Pfad> node --test <dateien>
+#     FW_GO_BIN=<absoluter Pfad> node --test <dateien>
 set -euo pipefail
 
 # Unter Windows liegt Go pro Benutzer installiert und nicht im PATH.
@@ -39,4 +39,4 @@ fi
 bin="$(pwd)/bin/fw-alarm$exe"
 if command -v cygpath >/dev/null 2>&1; then bin="$(cygpath -m "$bin")"; fi
 
-FW_BACKEND=go FW_GO_BIN="$bin" node --test "${files[@]}"
+FW_GO_BIN="$bin" node --test "${files[@]}"

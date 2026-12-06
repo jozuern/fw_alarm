@@ -5,8 +5,7 @@
 // Verlauf sagen. Die Regeln: bestätigter Modus (expect_demo), Demo-Modus,
 // Arbeitsmodus (stumm), Wiederholungen pro Empfänger, Nachsendung nur an die
 // nicht Erreichten - und dass ein Alarm nie am Speichern scheitert.
-// (Kaputte, von Hand verdorbene oder samt Sicherung unlesbare Listen gelten
-// nur für PHP: php-storage.test.mjs.)
+// (Kaputte oder unlesbare Ablage samt Notbetrieb: go-storage.test.mjs.)
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {

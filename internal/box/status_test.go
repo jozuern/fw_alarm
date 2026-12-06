@@ -278,7 +278,7 @@ func TestStatusForbidden(t *testing.T) {
 		"Token in der Query":  b.postTo("/api/status.php?token="+machineToken, encode("device_id", "fw-box-1")),
 		"Token als Kopfzeile": b.post(encode("device_id", "fw-box-1"), http.Header{"Token": {machineToken}}),
 	} {
-		// Inhaltstyp wie PHP (Gleichlauf, parity.mjs): dessen Standard text/html.
+		// Inhaltstyp wie PHP (gefunden im Gleichlauf beider Fassungen): dessen Standard text/html.
 		if rec.Code != 403 || rec.Body.String() != "FORBIDDEN" || rec.Header().Get("Content-Type") != "text/html; charset=UTF-8" {
 			t.Errorf("%s: %d %q", name, rec.Code, rec.Body.String())
 		}

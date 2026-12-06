@@ -2,17 +2,17 @@
 // Meldet die Box eine höhere Listen-Version als der Server (etwa nach dem
 // Zurückspielen einer älteren Sicherung), hebt der Server seine sofort
 // darüber – PHP zählte sie erst bei der nächsten Änderung mit
-// (php-storage.test.mjs: "nach Verlust des Datenordners zählt die Version
+// (PHP-Fassung: "nach Verlust des Datenordners zählt die Version
 // weiter …"). Und api/alive.php ohne "noch nie": Der Prüf-Lauf läuft im
 // Server, cron_age_s ist vor dem ersten vollen Lauf die Zeit seit dem Start
-// (Entwurf §6.5) – PHP sagte -1 (php-storage.test.mjs, alive). Nur Go.
+// (Entwurf §6.5) – die PHP-Fassung sagte -1.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  BACKEND_KIND, WATCHER_TOKEN, box, now, postForm, session, settle, sha256, sleep, startBackend, waitFor,
+  WATCHER_TOKEN, box, now, postForm, session, settle, sha256, sleep, startBackend, waitFor,
 } from './harness.mjs';
 
-describe('Box-Protokoll (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+describe('Box-Protokoll (nur Go)', () => {
   let backend;
   let admin;
   let b;
@@ -58,8 +58,8 @@ describe('Box-Protokoll (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, 
     });
   });
 
-  // Gegenstücke zu den drei alive-Fällen in php-storage.test.mjs: alles,
-  // was dort weiter gilt – nur cron_age_s ist nie -1.
+  // Die drei alive-Fälle, die in der PHP-Fassung eigene Tests hatten: alles,
+  // was dort galt, gilt weiter – nur cron_age_s ist nie -1.
   describe('alive.php', () => {
     const WATCHER = { watcher_token_sha256: sha256(WATCHER_TOKEN) };
     const LINES = ['ok', 'nonce', 'stored', 'box_age_s', 'cron_age_s', 'cron_configured', 'nas_send_failed'];

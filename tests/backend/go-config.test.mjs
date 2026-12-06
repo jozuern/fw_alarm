@@ -9,7 +9,7 @@ import { rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  ADMIN, BACKEND_KIND, OTHER_PASSWORD_HASH, READER, STATUS_KEY, box, rawLogin, session, settle, sleep, startBackend, waitFor,
+  ADMIN, OTHER_PASSWORD_HASH, READER, STATUS_KEY, box, rawLogin, session, settle, sleep, startBackend, waitFor,
 } from './harness.mjs';
 
 const FAILED = 'Login fehlgeschlagen.';
@@ -17,7 +17,7 @@ const OTHER_PASSWORD = 'anderes';
 const BROKEN_TITLE = 'Dashboard: Konfiguration fehlerhaft';
 const STAMP = /^\[\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}\] /;
 
-describe('Kaputte Konfiguration (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+describe('Kaputte Konfiguration (nur Go)', () => {
   let backend;
   before(async () => { backend = await startBackend(); });
   after(async () => { await backend?.stop(); });

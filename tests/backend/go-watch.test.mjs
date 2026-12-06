@@ -1,14 +1,14 @@
-// Prüf-Lauf der Go-Fassung (Entwurf §6.5, §7): die Gegenstücke zu den Fällen
-// des Wächters in php-storage.test.mjs, die dort nur unter PHP gelten
-// (Selbsttest über api/health.php, "der nächste Lauf versucht es erneut"),
-// und die Auszeit-Regel. Nur Go.
+// Prüf-Lauf (Entwurf §6.5, §7): die Gegenstücke zu den Fällen des Wächters,
+// die in der PHP-Fassung eigene Tests hatten (Selbsttest über
+// api/health.php, "der nächste Lauf versucht es erneut"), und die
+// Auszeit-Regel.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  BACKEND_KIND, STATUS_KEY, box, now, session, startBackend, waitFor,
+  STATUS_KEY, box, now, session, startBackend, waitFor,
 } from './harness.mjs';
 
-describe('Prüf-Lauf (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+describe('Prüf-Lauf (nur Go)', () => {
   let backend;
   let admin;
   let b;
@@ -80,7 +80,7 @@ describe('Prüf-Lauf (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () 
     assert.equal(backend.bark.since(mark).length, 2);
   });
 
-  // Gegenstück zum gleichnamigen Fall in php-storage.test.mjs: Mit einem
+  // Gegenstück zum gleichnamigen Fall der PHP-Fassung: Mit einem
   // brauchbaren Key holt der Lauf die Meldung nach - frühestens 15 min nach
   // dem Fehlschlag (Sperrfrist), nicht schon im nächsten Lauf.
   it('ein unbrauchbarer Status-Key ist ein Fehlschlag (SEND_FAILED), kein \'abgeschaltet\'', async () => {

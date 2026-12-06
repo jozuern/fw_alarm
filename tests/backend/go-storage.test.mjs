@@ -1,14 +1,15 @@
 // Ablage der Go-Fassung: was gilt, wenn nichts gesichert werden kann
-// (Entwurf §6.2, §7) – die Gegenstücke zu den Fällen in php-storage.test.mjs,
-// die dort nur unter PHP gelten. Nur Go.
+// (Entwurf §6.2, §7) – die Gegenstücke zu den Fällen, die in der
+// PHP-Fassung eigene Tests hatten (php-storage.test.mjs, gelöscht mit
+// Aufgabe 37).
 import assert from 'node:assert/strict';
 import { statSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  BACKEND_KIND, WATCHER_TOKEN, box, now, postForm, request, session, settle, sha256, startBackend, waitFor,
+  WATCHER_TOKEN, box, now, postForm, request, session, settle, sha256, startBackend, waitFor,
 } from './harness.mjs';
 
-describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+describe('Ablage (nur Go)', () => {
   let backend;
   let admin;
   let b;
@@ -178,7 +179,7 @@ describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
     });
 
     // Gegenstück zu "Liste samt Sicherung unlesbar: 500 'speichern
-    // fehlgeschlagen' - und kein Fehlversuch" (php-storage): In Go heißt das
+    // fehlgeschlagen' - und kein Fehlversuch" (PHP-Fassung): In Go heißt das
     // Notbetrieb (state.json und state.prev.json unlesbar). Statt die Dateien
     // zu löschen (in Go ein Neuanfang ohne Annas Token) kommt danach der
     // gesicherte Stand zurück - die Fehlversuche zählen dann wie in PHP.
@@ -255,7 +256,7 @@ describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
       return session(backend);
     }
 
-    // Gegenstück zu "der Alarm geht auch raus, wenn ..." (php-storage,
+    // Gegenstück zu "der Alarm geht auch raus, wenn ..." (PHP-Fassung,
     // alarm-send): In Go sind das die drei Teile der Ablage zugleich - der
     // Alarm braucht kein Sichern (Entwurf §6.2).
     it('der Alarm geht raus, wenn nichts gesichert werden kann', async () => {
@@ -279,7 +280,7 @@ describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
     });
 
     // Gegenstück zu "Liste UND Sicherung unlesbar: ebenfalls die Not-Liste"
-    // (php-storage): Davor liegt in Go die Not-Kopie, die der Server selbst
+    // (PHP-Fassung): Davor liegt in Go die Not-Kopie, die der Server selbst
     // aktuell hält; erst ohne sie gilt die Not-Liste der Konfiguration.
     it('Notbetrieb: Alarm geht an die Not-Kopie, ohne sie an die Not-Liste', async () => {
       await admin.addKey('Anna', KEY_A);
@@ -364,7 +365,7 @@ describe('Ablage (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
     });
 
     // Gegenstück zu "von Hand verdorbene Liste: nur die gültigen, einmaligen,
-    // ersten 10 werden alarmiert" (php-storage): In Go lässt sich eine solche
+    // ersten 10 werden alarmiert" (PHP-Fassung): In Go lässt sich eine solche
     // Liste nicht speichern (eine verdorbene state.json ist unlesbar) - die
     // nachsichtig gelesene Not-Kopie trägt dieselbe Regel.
     it('Notbetrieb mit von Hand verdorbener Not-Kopie: die gültigen, einmaligen, ersten 10', async () => {

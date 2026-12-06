@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  BACKEND_KIND, STATUS_KEY, box, now, request, session, settle, sleep, startBackend, waitFor,
+  STATUS_KEY, box, now, request, session, settle, sleep, startBackend, waitFor,
 } from './harness.mjs';
 
 const SLOW_KEY = 'slowkey00001';
@@ -15,7 +15,7 @@ const EMERGENCY_SENTENCE = 'Fehler: Notbetrieb – die Empfängerliste ist nicht
 const INTERRUPTED_TITLE = 'Dashboard: Versand unterbrochen';
 const STAMP = /^\[\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}\] /;
 
-describe('Neustart und hartes Ende (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+describe('Neustart und hartes Ende (nur Go)', () => {
   let backend;
   let admin;
   let b;

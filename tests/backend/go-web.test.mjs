@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { BACKEND_KIND, MACHINE_TOKEN, box, postForm, request, startBackend } from './harness.mjs';
+import { MACHINE_TOKEN, box, postForm, request, startBackend } from './harness.mjs';
 
 const LIMIT = 64 * 1024;
 
@@ -40,7 +40,7 @@ function postExpecting(url, body) {
   });
 }
 
-describe('Adressen und Rümpfe (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+describe('Adressen und Rümpfe (nur Go)', () => {
   let backend;
   before(async () => { backend = await startBackend(); });
   after(async () => { await backend?.stop(); });

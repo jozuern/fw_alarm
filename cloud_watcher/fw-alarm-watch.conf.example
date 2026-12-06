@@ -28,8 +28,8 @@ NAS_ALIVE_URL="https://alarm.tunero.dev/api/alive.php"
 
 # Klartext des Wächter-Tokens. In config.toml des Servers steht nur der
 # SHA-256-Hash davon (watcher_token_sha256). Token UND Hash in einem Schritt
-# erzeugen:
-# php -r '$t=bin2hex(random_bytes(32)); echo $t, PHP_EOL, hash("sha256", $t), PHP_EOL;'
+# erzeugen (Zeile 1 = Token für hier, Zeile 2 = Hash für config.toml):
+#   t=$(openssl rand -hex 32); echo "$t"; printf '%s' "$t" | sha256sum | cut -d' ' -f1
 # Eigenes Token - NICHT das Maschinen-Token der Box (gleicher Hash wie
 # machine_token_sha256 lehnt alive.php mit 404 ab).
 WATCHER_TOKEN=""

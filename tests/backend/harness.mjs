@@ -17,12 +17,14 @@ import { createServer as createTcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// Welche Server-Fassung geprüft wird: seit die PHP-Fassung fort ist
-// (Aufgabe 37) nur noch 'go' (FW_BACKEND kennt nur diesen Wert). Die
-// go-*.test.mjs hängen alles an EIN describe mit
-//   { skip: BACKEND_KIND !== 'go' && 'nur Go' }
-// (backend gibt es beim Einlesen der Datei noch nicht).
-export const BACKEND_KIND = process.env.FW_BACKEND || 'go';
+// Geprüft wird der Go-Server – seit die PHP-Fassung fort ist (Aufgabe 37)
+// gibt es keinen anderen. FW_BACKEND darf fehlen oder "go" sein; jeder
+// andere Wert scheitert schon beim Einlesen, sonst liefe ein alter Aufruf
+// mit FW_BACKEND=php still gegen Go.
+if (process.env.FW_BACKEND && process.env.FW_BACKEND !== 'go') {
+  throw new Error(`FW_BACKEND="${process.env.FW_BACKEND}": es gibt nur noch den Go-Server (FW_BACKEND weglassen oder "go")`);
+}
+const BACKEND_KIND = 'go';
 
 export const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 export const now = () => Math.floor(Date.now() / 1000);

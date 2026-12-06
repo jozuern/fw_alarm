@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  ADMIN, BACKEND_KIND, READER, postForm, rawLogin, request, startBackend,
+  ADMIN, READER, postForm, rawLogin, request, startBackend,
 } from './harness.mjs';
 
 const SESSION = 'boss925_dashboard';
@@ -21,7 +21,7 @@ const maxAge = (c) => Number(c.split(';').map((p) => p.trim()).find((p) => /^max
 // keine Sitzung nennt, und eins in ganz anderer Form.
 const FORGED = [`${SESSION}=${'A'.repeat(43)}`, `${SESSION}=abcdefabcdefabcdefabcdefabcdef12`];
 
-describe('Sitzungen und Cookies (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+describe('Sitzungen und Cookies (nur Go)', () => {
   let backend;
   before(async () => { backend = await startBackend(); });
   after(async () => { await backend?.stop(); });

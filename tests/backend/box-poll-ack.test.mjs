@@ -1,8 +1,7 @@
 // Befehle an die Box (api/poll.php, api/ack.php): Klartext-Protokoll mit
 // gespiegelter Nonce, Auslieferung höchstens einmal, Quittung, Verfall und
 // Abbruch, Nummern über Datenverlust hinweg, die Sicherungen des Demo-Alarms
-// - und was der Poll nebenbei aufräumt (überfällige Stummschaltungen; den
-// kaputten Demo-Zustand gibt es nur bei PHP: php-storage.test.mjs). Der Poll
+// - und was der Poll nebenbei aufräumt (überfällige Stummschaltungen). Der Poll
 // ist der Takt der Box: Antwortet er falsch, alarmiert sie mit einer alten
 // Liste oder gar nicht mehr über das Dashboard.
 import assert from 'node:assert/strict';

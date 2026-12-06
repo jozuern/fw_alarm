@@ -4,8 +4,8 @@
 // Wächters sind - und der Server merkt sich jeden Aufruf (Gegenüberwachung).
 // Eigenes Token, nie das der Box. Jede Regel hier muss auch eine neue
 // Server-Version erfüllen; das Skript unter cloud_watcher/ bleibt dasselbe.
-// (cron_age_s=-1 vor dem ersten Lauf und stored=0 beim gescheiterten
-// Speichern gelten nur für PHP: php-storage.test.mjs.)
+// (Was Go vor dem ersten Prüf-Lauf und bei scheiterndem Sichern meldet:
+// go-box.test.mjs.)
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  ADMIN, BACKEND_KIND, STATUS_KEY, box, rawLogin, request, session, sleep, startBackend, waitFor,
+  ADMIN, STATUS_KEY, box, rawLogin, request, session, sleep, startBackend, waitFor,
 } from './harness.mjs';
 
 const FAILED = 'Login fehlgeschlagen.';
@@ -24,7 +24,7 @@ async function timed(fn) {
   return { ms: performance.now() - start, value };
 }
 
-describe('Viele Anfragen zugleich (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+describe('Viele Anfragen zugleich (nur Go)', () => {
   let backend;
   let admin;
   let b;

@@ -17,7 +17,7 @@ func TestText(t *testing.T) {
 
 // Forbidden antwortet wie PHPs http_response_code(403); exit('FORBIDDEN'):
 // Rumpf genau FORBIDDEN, Inhaltstyp der Standard von PHP (default_mimetype
-// text/html, default_charset UTF-8) – gefunden im Gleichlauf (parity.mjs).
+// text/html, default_charset UTF-8) – gefunden im Gleichlauf mit der PHP-Fassung.
 func TestForbiddenLikePHP(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Forbidden(rec)

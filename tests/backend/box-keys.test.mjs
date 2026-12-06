@@ -2,8 +2,8 @@
 // NICHT bekommt (Namen, Tokens, Telefon), Stumm-Zustand, Demo-Modus,
 // Grenzen der Liste - und dass Versionen und ids nie rückwärts laufen. Die
 // Box speichert, was hier kommt, und alarmiert danach genau diese Keys.
-// (Von Hand verdorbene Listen, der Rückgriff auf die Sicherung und die
-// Versionen danach gelten nur für PHP: php-storage.test.mjs.)
+// (Verdorbener Zustand, Rückfall auf die Vorfassung und die Versionen
+// danach: go-storage.test.mjs.)
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { box, session, startBackend } from './harness.mjs';

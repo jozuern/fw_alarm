@@ -5,9 +5,9 @@
 // Konfiguration gilt weiter). Nur Go - PHP kennt keine Probe-Sperre.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { BACKEND_KIND, session, settle, startBackend, waitFor } from './harness.mjs';
+import { session, settle, startBackend, waitFor } from './harness.mjs';
 
-describe('Probe-Sperre (nur Go)', { skip: BACKEND_KIND !== 'go' && 'nur Go' }, () => {
+describe('Probe-Sperre (nur Go)', () => {
   let backend;
   let admin;
   before(async () => { backend = await startBackend(); });

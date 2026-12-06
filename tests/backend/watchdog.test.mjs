@@ -3,9 +3,8 @@
 // Dashboard danach zeigt. Box offline/wieder da, Selbsttest des Datenordners,
 // Erinnerungen (Demo-Modus, Stumme), die wählbaren Arten, der Außen-Wächter
 // und die Einstellungen "Meldungen an mich". Jede Regel hier muss auch eine
-// neue Server-Version erfüllen. (Texte und Folgen des Selbsttests von PHP,
-// health_check_url, der kaputte Demo-Zustand und "der nächste Lauf versucht
-// es erneut" gelten nur für PHP: php-storage.test.mjs.)
+// neue Server-Version erfüllen. (Störungen des Servers selbst –
+// Notbetrieb, Rücksprung, scheiterndes Sichern: go-watch.test.mjs.)
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
@@ -353,8 +352,7 @@ describe('Box offline und wieder da', () => {
 });
 
 describe('Selbsttest des Datenordners', () => {
-  // Texte der Meldungen, die Schuld an der Box-Stille und der Außen-Wächter
-  // während der Störung gelten nur für PHP: php-storage.test.mjs.
+  // Was Go bei scheiterndem Sichern meldet: go-watch.test.mjs.
   it('ein einzelner Fehlschlag meldet nichts – die Zählung beginnt nach einem guten Lauf von vorn', async () => {
     const mark = backend.bark.mark();
     await breakDataDir();
