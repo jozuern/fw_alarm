@@ -14,8 +14,9 @@
 # local (als root): fw-alarm health; Besitzer und Rechte von Datenordner
 # (fwalarm, 0700) und config.toml (root:fwalarm, 0640); Stand des Programms
 # = eingespielter Stand = Stand des laufenden Servers; Dienst aktiv und
-# eingeschaltet; nginx und php8.3-fpm nicht aktiv und maskiert, der
-# Wächter-Timer der PHP-Fassung weder aktiv noch eingeschaltet; auf
+# eingeschaltet; nginx und php8.3-fpm nicht aktiv und maskiert oder gar
+# nicht installiert, der Wächter-Timer der PHP-Fassung weder aktiv noch
+# eingeschaltet (oder fort); auf
 # 127.0.0.1:8080 (bzw. der Adresse aus listen) lauscht fw-alarm und sonst
 # niemand. Danach die Seitenabrufe gegen den Server direkt.
 # public: die Seitenabrufe über die öffentliche Adresse, dazu ein Aufruf wie
@@ -99,9 +100,10 @@ if [ "$mode" = local ]; then
     if [ "$a" = active ] && [ "$e" = enabled ]; then pass unit; else fail unit "fw-alarm ist ${a:-?}/${e:-?}, erwartet active/enabled"; fi
     # Nach dem Umschalten dürfen Nginx und PHP-FPM nie wieder laufen (die VM
     # startet für Updates von selbst neu – PHP antwortete sonst auf alten
-    # Daten): nicht aktiv UND maskiert (bzw. nach dem Aufräumen gar nicht
-    # mehr da). Ebenso der Wächter-Timer der PHP-Fassung: Er liefe auf den
-    # eingefrorenen Daten und meldete „Box OFFLINE“ und „wieder laut“.
+    # Daten): nicht aktiv UND maskiert – oder nach dem Aufräumen gar nicht
+    # mehr installiert (is-enabled sagt dann not-found oder nichts). Ebenso
+    # der Wächter-Timer der PHP-Fassung: Er liefe auf den eingefrorenen
+    # Daten und meldete „Box OFFLINE“ und „wieder laut“.
     bad=""
     for u in nginx php8.3-fpm; do
         a="$(systemctl is-active "$u" 2>/dev/null)"
@@ -113,7 +115,7 @@ if [ "$mode" = local ]; then
     e="$(systemctl is-enabled fw-alarm-cron.timer 2>/dev/null)"
     case "$a" in active | activating | reloading) bad="$bad fw-alarm-cron.timer=$a" ;; esac
     case "$e" in enabled | enabled-runtime | alias | static | indirect | generated) bad="$bad fw-alarm-cron.timer=$e" ;; esac
-    if [ -z "$bad" ]; then pass old-services; else fail old-services "noch aktiv oder nicht maskiert:$bad"; fi
+    if [ -z "$bad" ]; then pass old-services; else fail old-services "noch aktiv, eingeschaltet oder nicht maskiert:$bad"; fi
 
     # --- Port: genau fw-alarm -----------------------------------------------
     listen="$(sed -n 's/^listen[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$conf" 2>/dev/null | tail -n 1)"

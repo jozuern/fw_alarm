@@ -25,13 +25,16 @@ put(bin, 'id', '#!/usr/bin/env bash\necho 0\n');
 put(bin, 'sudo', '#!/usr/bin/env bash\nif [ "$1" = -u ]; then shift 2; fi\nexec "$@"\n');
 put(bin, 'curl', '#!/usr/bin/env bash\nexit 7\n');
 put(bin, 'ss', '#!/usr/bin/env bash\nprintf \'%s\\n\' "$FAKE_SS"\n');
-// FAKE_UNITS: "<unit>=<is-active>,<is-enabled> …"
+// FAKE_UNITS: "<unit>=<is-active>,<is-enabled> …"; is-enabled "-" = nichts
+// auf stdout, Rückgabe 1 (so antworten ältere systemd für eine Unit, die es
+// nicht gibt); eine Unit, die nicht in der Liste steht, ist "not-found".
 put(bin, 'systemctl', [
   '#!/usr/bin/env bash',
   'what=$1; [ "$2" = --quiet ] && shift; unit=${2%.service}',
   'for e in $FAKE_UNITS; do',
   '  [ "${e%%=*}" = "$unit" ] || continue',
   '  v=${e#*=}; a=${v%,*}; n=${v#*,}',
+  '  [ "$what" = is-enabled ] && [ "$n" = - ] && { echo "Failed to get unit file state for $unit: No such file or directory" >&2; exit 1; }',
   '  case "$what" in is-active) echo "$a"; [ "$a" = active ]; exit ;; is-enabled) echo "$n"; [ "$n" = enabled ]; exit ;; esac',
   'done',
   'case "$what" in is-active) echo inactive; exit 3 ;; is-enabled) echo not-found; exit 4 ;; esac',
@@ -109,6 +112,26 @@ test('Nginx oder PHP-FPM aktiv oder eingeschaltet: FAIL old-services', () => {
     /^FAIL old-services: .*nginx=disabled/);
   // Nach dem Aufräumen gibt es die Units nicht mehr – auch gut.
   assert.equal(check({ FAKE_UNITS: 'fw-alarm=active,enabled' }).line('old-services'), 'PASS old-services');
+});
+
+test('Nginx, PHP-FPM und der alte Timer entfernt (apt-get purge): PASS old-services – in beiden Antworten von systemd', () => {
+  for (const units of [
+    // neuere systemd: not-found (hier: die Unit steht nicht in der Liste)
+    'fw-alarm=active,enabled',
+    // ältere: nichts auf stdout, Fehlermeldung auf stderr
+    'fw-alarm=active,enabled nginx=inactive,- php8.3-fpm=inactive,- fw-alarm-cron.timer=inactive,-',
+    // gemischt: eines entfernt, das andere noch maskiert
+    'fw-alarm=active,enabled nginx=inactive,- php8.3-fpm=inactive,masked fw-alarm-cron.timer=inactive,not-found',
+  ]) {
+    const r = check({ FAKE_UNITS: units });
+    assert.equal(r.line('old-services'), 'PASS old-services', `${units}\n${r.out.join('\n')}`);
+    assert.equal(r.line('port'), 'PASS port', units);
+  }
+  // Läuft eines doch noch (oder ist eingeschaltet), bleibt es ein lauter Fehler.
+  assert.match(check({ FAKE_UNITS: 'fw-alarm=active,enabled nginx=active,- php8.3-fpm=inactive,-' }).line('old-services'),
+    /^FAIL old-services: .*nginx=active/);
+  assert.match(check({ FAKE_UNITS: 'fw-alarm=active,enabled nginx=inactive,- php8.3-fpm=inactive,enabled' }).line('old-services'),
+    /^FAIL old-services: .*php8\.3-fpm=enabled/);
 });
 
 test('der Wächter-Timer der PHP-Fassung läuft noch oder ist eingeschaltet: FAIL old-services', () => {
