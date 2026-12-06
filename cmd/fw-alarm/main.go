@@ -31,7 +31,9 @@ Befehle:
   check           vollen Prüf-Lauf im laufenden Server anstoßen
   flush           warten, bis der laufende Server alles gesichert hat
   reload          Konfiguration im laufenden Server sofort neu laden
-  stop            den laufenden Server geordnet beenden
+  stop            den laufenden Server geordnet beenden – unter systemd
+                  startet der Dienst ihn gleich neu (Restart=always); ganz
+                  anhalten: systemctl stop fw-alarm
   report-failure  nach dem Ende des Dienstes (systemd ExecStopPost): bei einem
                   Absturz eine Bark-Meldung an bark_key_status (höchstens eine
                   je 30 min)

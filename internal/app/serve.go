@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"fwalarm/internal/alarmto"
 	"fwalarm/internal/alive"
 	"fwalarm/internal/bark"
 	"fwalarm/internal/bg"
@@ -480,11 +481,11 @@ func health(c *core.Core, prov *config.Provider, info store.StartInfo) control.H
 const guardMark = " (Probe-Sperre: wuerde NICHT gesendet)"
 
 // alarmTargets: an wen ein Alarm vom Dashboard JETZT ginge – aus
-// dashapi.RecipientsNow, derselben Rechnung wie beim Versand –, und ob die
+// alarmto.Now, derselben Rechnung wie beim Versand –, und ob die
 // Probe-Sperre ihn zurückhielte (dieselbe Regel wie bark.PostMany: nur die
 // Keys aus send_guard_keys gehen hinaus). Keys nur maskiert.
 func alarmTargets(c *core.Core) *control.AlarmTargets {
-	r := dashapi.RecipientsNow(c)
+	r := alarmto.Now(c)
 	cfg := c.Cfg()
 	keys, until, locked := cfg.SendGuard(c.Clock.Now())
 	allowed := make(map[string]bool, len(keys))
@@ -528,7 +529,30 @@ func healthHints(c *core.Core, info store.StartInfo, saved store.SaveHealth) []s
 			hints = append(hints, "Gestartet auf einem zurückgesetzten Stand – Nummern um 1000 angehoben, die letzte Änderung kann fehlen (Empfänger, Stumm/Laut prüfen)")
 		}
 	}
-	if net, list := len(dashapi.ConfigRecipients(cfg).Targets), listLength(c); net < list {
+	if c.Store.Emergency() && info.EmergencyCause != "" {
+		hints = append(hints, "Notbetrieb – Ursache: "+strings.TrimSuffix(info.EmergencyCause, ".")+
+			". Bei einem Lesefehler (Rechte, Platte) genügt es, ihn zu beheben und den Dienst neu zu starten; sonst Sicherung zurückspielen (server/README.md)")
+	}
+	if info.RuntimeUnreadable {
+		hints = append(hints, "runtime.json ließ sich beim Start nicht lesen (Rechte oder Platte) – leer angefangen, die Datei liegt "+
+			"beiseite (runtime.unreadable-*.json) oder, ließ sie sich nicht umbenennen, unverändert da; Merker der Meldungen und "+
+			"Sperren beginnen neu (Rechte von "+cfg.StateDir+" prüfen)")
+	}
+	if info.SessionsUnreadable {
+		hints = append(hints, "sessions.json ließ sich beim Start nicht lesen (Rechte oder Platte) – alle müssen sich neu anmelden; "+
+			"die Datei liegt beiseite (sessions.unreadable-*.json) oder, ließ sie sich nicht umbenennen, unverändert da "+
+			"(Rechte von "+cfg.StateDir+" prüfen)")
+	}
+	if info.Mode == store.StartFresh {
+		// Ohne Spur früherer Nutzung leer angefangen: bei der ersten
+		// Einrichtung richtig – sonst zeigt state_dir woanders hin oder die
+		// Daten gingen verloren (die Meldung "Dashboard: mit leerem
+		// Datenordner gestartet" ging dazu an den Admin).
+		hints = append(hints, "Gestartet mit leerem Datenordner "+cfg.StateDir+" (keine Empfänger, kein Verlauf) – "+
+			"bei der ersten Einrichtung richtig; sonst zeigt state_dir auf den falschen Ordner oder die Daten gingen verloren: "+
+			"Sicherung zurückspielen (server/README.md)")
+	}
+	if net, list := len(alarmto.Config(cfg).Targets), listLength(c); net < list {
 		hints = append(hints, fmt.Sprintf("Not-Liste der Konfiguration (bark_keys_alarm) hat %d gültige Keys, die Empfängerliste %d – "+
 			"wäre die Liste samt Not-Kopie nicht lesbar, erreichte ein Alarm nicht alle", net, list))
 	}
@@ -536,7 +560,12 @@ func healthHints(c *core.Core, info store.StartInfo, saved store.SaveHealth) []s
 		hints = append(hints, fmt.Sprintf("check_interval_seconds = %d – keine selbsttätigen Prüf-Läufe: "+
 			"der Server meldet weder eine stumme Box noch andere Störungen", cfg.CheckIntervalSeconds))
 	}
-	if info.LockUnavailable {
+	switch {
+	case info.LockUnavailable && info.LockDirWritable:
+		hints = append(hints, "server.lock ließ sich beim Start nicht anlegen, obwohl der Datenordner beschreibbar ist – ein zweites "+
+			"fw-alarm auf diesem Datenordner würde nicht abgewiesen. Besitzer und Rechte von "+cfg.StateDir+"/server.lock prüfen "+
+			"(Dienst-Benutzer fwalarm, eine gewöhnliche Datei), dann den Dienst neu starten")
+	case info.LockUnavailable:
 		hints = append(hints, "server.lock ließ sich beim Start nicht anlegen – ein zweites fw-alarm auf diesem Datenordner würde nicht abgewiesen (Rechte von "+cfg.StateDir+" prüfen)")
 	}
 	if !saved.Rescue {

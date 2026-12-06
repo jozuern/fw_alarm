@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path/filepath"
 	"sort"
@@ -37,7 +38,7 @@ var ErrInjected = errors.New("storetest: eingebauter Fehler")
 //     Umbenennen, Verweisen, Sperren: "fehlt"), und ReadDir eines fehlenden
 //     Ordners meldet "fehlt". Put und PutDir legen fehlende Ordner mit an.
 //
-// Fehler je Datei: Fail, Hang, ShortWrite, Mangle; je Datei und Methode:
+// Fehler je Datei: Fail, Hang, ShortWrite, Mangle, FailReadAfter; je Datei und Methode:
 // FailOp (vorher), FailAfter (nach dem Schreiben), HangOp; für alles: FailCall,
 // CrashAt, ReadOnly, NoLinks; AfterCrash liefert, was ein neuer Prozess
 // danach auf der Platte fände. Heal nimmt alle Fehler zurück (Hänger nicht –
@@ -58,6 +59,7 @@ type FaultFS struct {
 	opHangs    map[opKey]chan struct{}
 	short      map[string]int
 	mangle     map[string]func([]byte) []byte
+	readFails  map[string]readFail
 	readOnly   error
 	noLinks    bool
 }
@@ -103,6 +105,7 @@ func New() *FaultFS {
 		opHangs:    map[opKey]chan struct{}{},
 		short:      map[string]int{},
 		mangle:     map[string]func([]byte) []byte{},
+		readFails:  map[string]readFail{},
 	}
 }
 
@@ -221,6 +224,25 @@ func (f *FaultFS) Mangle(name string, fn func([]byte) []byte) {
 	f.mangle[clean(name)] = fn
 }
 
+// readFail: Lesen nach Open liefert n Bytes, dann err.
+type readFail struct {
+	n   int
+	err error
+}
+
+// FailReadAfter: Open auf name gelingt, das Lesen danach liefert aber nur
+// die ersten n Bytes und dann err – eine Platte, die mitten in der Datei
+// versagt. err nil nimmt das zurück.
+func (f *FaultFS) FailReadAfter(name string, n int, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err == nil {
+		delete(f.readFails, clean(name))
+		return
+	}
+	f.readFails[clean(name)] = readFail{n: n, err: err}
+}
+
 // FailCall lässt den n-ten Aufruf insgesamt (gezählt ab New, siehe Calls)
 // mit ErrInjected scheitern; 0 nimmt das zurück.
 func (f *FaultFS) FailCall(n int) {
@@ -276,8 +298,8 @@ func (f *FaultFS) NoLinks(on bool) {
 	f.noLinks = on
 }
 
-// Heal nimmt Fail, FailOp, FailAfter, ShortWrite, Mangle, FailCall,
-// CrashAt, ReadOnly und NoLinks zurück.
+// Heal nimmt Fail, FailOp, FailAfter, ShortWrite, Mangle, FailReadAfter,
+// FailCall, CrashAt, ReadOnly und NoLinks zurück.
 func (f *FaultFS) Heal() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -286,6 +308,7 @@ func (f *FaultFS) Heal() {
 	f.afterFails = map[opKey]error{}
 	f.short = map[string]int{}
 	f.mangle = map[string]func([]byte) []byte{}
+	f.readFails = map[string]readFail{}
 	f.failAt = 0
 	f.crashAt = 0
 	f.readOnly = nil
@@ -444,6 +467,39 @@ func (f *FaultFS) ReadFile(name string) ([]byte, error) {
 	}
 	return bytes.Clone(nd.ino.data), nil
 }
+
+// Open liefert den Inhalt von name zum Lesen am Stück – eine Momentaufnahme
+// beim Öffnen; Fehler wie ReadFile (ein Ordner scheitert schon hier).
+func (f *FaultFS) Open(name string) (io.ReadCloser, error) {
+	name = clean(name)
+	n, err := f.begin("Open", false, name)
+	if err != nil {
+		return nil, f.end(n, pathErr("open", name, err))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	nd, ok := f.nodes[name]
+	switch {
+	case !ok:
+		err = pathErr("open", name, fs.ErrNotExist)
+	case nd.dir:
+		err = pathErr("read", name, errIsDir)
+	}
+	f.log[n-1].Err = err
+	if err != nil {
+		return nil, err
+	}
+	data := bytes.Clone(nd.ino.data)
+	if rf, ok := f.readFails[name]; ok && rf.n < len(data) {
+		return io.NopCloser(io.MultiReader(bytes.NewReader(data[:rf.n]), errReader{rf.err})), nil
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
+// errReader liefert beim Lesen nur err.
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 
 func (f *FaultFS) WriteFileSync(name string, data []byte) error {
 	return f.write("WriteFileSync", name, data, false)

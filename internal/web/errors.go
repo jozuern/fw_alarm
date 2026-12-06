@@ -15,7 +15,7 @@ import (
 // die Einzelheiten schon von der Ablage. Einzige Ausnahme: die verletzte
 // Regel bei ErrInvalid in der JSON-Form (Positionen und ids).
 const (
-	sentenceStorage = "Fehler: Datenordner nicht beschreibbar (Rechte des Web-Benutzers auf dem Server prüfen)."
+	sentenceStorage = "Fehler: Datenordner nicht beschreibbar (Rechte des Dienst-Benutzers fwalarm auf dem Server prüfen)."
 	sentenceLate    = "Fehler: Speichern dauert zu lange – bitte den angezeigten Stand prüfen."
 	// sentenceInvalid: eine verletzte Regel – mit ihr in Klammern nach
 	// "abgelehnt" (nur in JSON, siehe StorageError).

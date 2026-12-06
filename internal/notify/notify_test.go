@@ -259,11 +259,11 @@ func TestSendFields(t *testing.T) {
 }
 
 // Die Info an einen betroffenen Empfänger: leise, ASCII, ein unbrauchbarer
-// Key wird nicht versucht.
-func TestSendTo(t *testing.T) {
+// Key wird nicht versucht, ein Fehlschlag zweimal versucht.
+func TestSendToOne(t *testing.T) {
 	b := newBench(t)
 	ctx := context.Background()
-	if !SendTo(ctx, b.c, annaKey, "Wieder laut", "Du bist wieder laut – für alle Alarme.") {
+	if !SendToAll(ctx, b.c, []string{annaKey}, "Wieder laut", "Du bist wieder laut – für alle Alarme.")[0] {
 		t.Fatal("nicht angenommen")
 	}
 	reqs := b.take()
@@ -271,11 +271,11 @@ func TestSendTo(t *testing.T) {
 		reqs[0].Fields.Get("body") != "Du bist wieder laut - fuer alle Alarme." || len(reqs[0].Fields) != 3 {
 		t.Errorf("%+v", reqs)
 	}
-	if SendTo(ctx, b.c, "x!", "T", "B") || len(b.take()) != 0 {
+	if SendToAll(ctx, b.c, []string{"x!"}, "T", "B")[0] || len(b.take()) != 0 {
 		t.Error("unbrauchbarer Key versucht")
 	}
 	b.setAnswer(func(string) int { return 500 })
-	if SendTo(ctx, b.c, annaKey, "T", "B") || len(b.take()) != 2 {
+	if SendToAll(ctx, b.c, []string{annaKey}, "T", "B")[0] || len(b.take()) != 2 {
 		t.Error("Fehlschlag nicht gemeldet oder nicht wiederholt")
 	}
 }
@@ -333,7 +333,7 @@ func TestChoicesNotShared(t *testing.T) {
 	b := newBench(t)
 	types := Types(b.c)
 	types[0].Options[0].Choices[0].Text = "verändert"
-	global := GlobalSpecs(b.c)
+	global := globalSpecsFor(source(b.c))
 	for i := range global {
 		for j := range global[i].Choices {
 			global[i].Choices[j].Text = "verändert"
@@ -348,7 +348,7 @@ func TestChoicesNotShared(t *testing.T) {
 			}
 		}
 	}
-	for _, o := range GlobalSpecs(b.c) {
+	for _, o := range globalSpecsFor(source(b.c)) {
 		for _, c := range o.Choices {
 			if c.Text == "verändert" {
 				t.Errorf("global/%s: Änderung des Aufrufers sichtbar", o.Key)
@@ -483,7 +483,7 @@ func TestSettingsDefaults(t *testing.T) {
 			t.Errorf("%s: %d Werte, %d Optionen", def.Key, len(got.Values), len(def.Options))
 		}
 	}
-	if len(s.Global) != len(GlobalSpecs(b.c)) {
+	if len(s.Global) != len(globalSpecsFor(source(b.c))) {
 		t.Errorf("global: %v", s.Global)
 	}
 

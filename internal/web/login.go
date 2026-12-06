@@ -9,6 +9,7 @@ import (
 
 	"fwalarm/internal/config"
 	"fwalarm/internal/core"
+	"fwalarm/internal/model"
 )
 
 // Die Anmeldung (PHP: index.php, Zweig action=login; Spec §6.8, §8, §10).
@@ -93,10 +94,15 @@ const (
 //     Versuche bekommen nicht mehr Versuche als erlaubt. Wurde der Absender
 //     inzwischen gesperrt → Blocked.
 //  5. Genau EINE Prüfung (passwordTarget), dann ist der Platz wieder frei.
-//  6. Erfolg: Zähler des Absenders zurück, neue Sitzung (Begin), und – wenn
-//     unter den ersten 16 Ausweis-Cookies keiner für diese Rolle gilt – ein neuer
-//     Geräte-Ausweis → OK. Fehlschlag: hat er die Sperre ausgelöst,
-//     OnLockout; dann 1 s Pause (außerhalb der Plätze) → Failed.
+//  6. Erfolg: neue Sitzung (Begin), und – wenn unter den ersten 16
+//     Ausweis-Cookies keiner für diese Rolle gilt – ein neuer Geräte-Ausweis
+//     → OK. Den Zähler des Absenders setzt NUR eine Anmeldung als Admin
+//     zurück: Wer das Passwort des Lese-Kontos kennt (es geht an mehr
+//     Leute), darf damit nicht zwischen seinen Versuchen am Admin-Passwort
+//     die Bremse leeren. Eine Anmeldung mit dem Lese-Konto nimmt nur ihren
+//     eigenen Versuch zurück (sonst sperrten sich Leser mit ein paar
+//     gelungenen Anmeldungen selbst aus). Fehlschlag: hat er die Sperre
+//     ausgelöst, OnLockout; dann 1 s Pause (außerhalb der Plätze) → Failed.
 //
 // Die Reihe ändert nur die Wartezeit, nie Antwort, Zählung oder Pause.
 //
@@ -131,7 +137,11 @@ func Login(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form) (Login
 		return LoginBlocked, shown
 	}
 	if good {
-		ThrottleClear(c, "login", who)
+		if role == "admin" {
+			ThrottleClear(c, "login", who)
+		} else {
+			throttleRefund(c, "login", who, hit)
+		}
 		begin(c, w, r, cfg, user, role)
 		if !slices.ContainsFunc(passes, func(p devicePass) bool { return p.role == role }) {
 			setDeviceCookie(c, w, r, cfg, role) // ein vorhandener gültiger bleibt (keine neuen ids)
@@ -173,6 +183,6 @@ func checkInSlot(c *core.Core, release func(), cfg *config.Config, who, user, pa
 // jede Anmeldung. Mehrere Zeilen zählen wie bei Nginx → PHP mit ", "
 // verbunden (und sind damit fremd).
 func fromForeignSite(r *http.Request) bool {
-	site := strings.ToLower(config.TrimPHP(strings.Join(r.Header.Values("Sec-Fetch-Site"), ", ")))
+	site := strings.ToLower(model.TrimPHP(strings.Join(r.Header.Values("Sec-Fetch-Site"), ", ")))
 	return site != "" && site != "same-origin" && site != "none"
 }

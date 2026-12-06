@@ -208,6 +208,28 @@ describe('Neustart und hartes Ende (nur Go)', () => {
     assert.deepEqual(backend.bark.to(SLOW_KEY, later), []);
   });
 
+  it('Neuanfang mit leerem Datenordner: einmal "mit leerem Datenordner gestartet" an den Admin und ein Hinweis in health - ein Neustart danach nicht mehr', async () => {
+    // reset() startete gerade auf leerem Datenordner; der Treiber nahm die Meldung aus der Attrappe.
+    const fresh = backend.freshNotices();
+    assert.ok(fresh.length >= 1, 'Meldung über den Neuanfang');
+    const last = fresh.at(-1);
+    assert.equal(last.key, STATUS_KEY);
+    assert.equal(last.fields.title, 'Dashboard: mit leerem Datenordner gestartet');
+    assert.match(last.fields.body, STAMP);
+    assert.match(last.fields.body, /leeren Datenordner angefangen .*state_dir .*Sicherung zurueckspielen/);
+    let h = await backend.health();
+    assert.ok(h.hints.some((x) => x.startsWith('Gestartet mit leerem Datenordner')), h.text);
+
+    const before = backend.freshNotices().length;
+    const mark = backend.bark.mark();
+    await restart();
+    await settle();
+    assert.equal(backend.freshNotices().length, before, 'kein Neuanfang beim Neustart');
+    assert.deepEqual(toAdmin(mark, 'Dashboard: mit leerem Datenordner gestartet'), []);
+    h = await backend.health();
+    assert.equal(h.hints.some((x) => x.startsWith('Gestartet mit leerem Datenordner')), false, h.text);
+  });
+
   it('ein zweites serve auf demselben Ordner endet mit Fehler und dem Satz über das andere Programm', async () => {
     const second = await backend.cli(['serve'], { timeoutMs: 15000 });
     assert.equal(second.code, 1, `${second.stdout}${second.stderr}`);
@@ -304,6 +326,8 @@ describe('Neustart und hartes Ende (nur Go)', () => {
     h = await backend.health();
     assert.equal(h.code, 1, h.text);
     assert.equal(h.state, 'emergency');
+    // Die Ursache aus dem Start steht im Hinweis - samt Ausweg ohne Sicherung bei einem Lesefehler.
+    assert.ok(h.hints.some((x) => /^Notbetrieb – Ursache: .*state\.json.*Lesefehler \(Rechte, Platte\).*neu zu starten/.test(x)), h.text);
 
     const keysList = await admin.get('keys_list');
     assert.equal(keysList.ok, false);
@@ -325,5 +349,7 @@ describe('Neustart und hartes Ende (nur Go)', () => {
     assert.equal(add.message, EMERGENCY_SENTENCE);
     const notice = await waitFor(() => toAdmin(mark, 'Dashboard NOTBETRIEB')[0], 'Meldung "Dashboard NOTBETRIEB"');
     assert.match(notice.fields.body, STAMP);
+    assert.match(notice.fields.body, /Ursache: .*state\.json/);
+    assert.match(notice.fields.body, /Lesefehler \(Rechte, Platte\), Rechte bzw\. Platte reparieren und den Dienst neu starten/);
   });
 });

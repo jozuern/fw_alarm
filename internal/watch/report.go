@@ -27,8 +27,9 @@ func (k *Checks) weeklyReport(ctx context.Context, w *Watcher, now time.Time) st
 			at-c.Store.Runtime().Watch.WeeklyReportAt <= 6*86400 {
 			return ""
 		}
-		since, known := w.BoxSilentSince(now)
-		boxOnline := known && at-since.Unix() <= p.threshold
+		rt := c.Store.Runtime()
+		since, known := w.boxSilentIn(rt, now)
+		boxOnline := known && at-since.Unix() <= p.offlineAfter(rt.Box)
 		st := c.Store.State()
 		muteMax := st.MuteMax(p.cfg.MuteMaxSeconds)
 		muted := 0

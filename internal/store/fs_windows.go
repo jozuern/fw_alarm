@@ -8,9 +8,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// syncDir: Windows kennt kein fsync auf einen Ordner – nichts zu tun.
-func syncDir(string) error { return nil }
-
 // lockFile nimmt LockFileEx (ausschließend, ohne Warten) auf name. Die
 // Sperre gehört dem Handle: Ein zweites Öffnen im selben Prozess wird
 // ebenso abgewiesen wie ein anderer Prozess; das Ende des Prozesses gibt

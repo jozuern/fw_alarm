@@ -88,6 +88,15 @@ func Bump(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (res BumpResul
 	if err := s.saveState(st); err != nil {
 		return BumpResult{}, fmt.Errorf("Sichern gescheitert: %w", err)
 	}
+	if !s.saved.durable.Load() {
+		// state.json ist umbenannt, der Ordner aber nicht gesichert (fsync,
+		// saveStateDoc): Der Server sichert es mit dem nächsten Sichern nach,
+		// state-bump hat kein nächstes – einmal nachsichern, sonst ein Fehler.
+		if err := fsys.SyncDir(dir); err != nil {
+			return BumpResult{}, fmt.Errorf("state.json geschrieben, der Datenordner ließ sich aber nicht sichern (fsync) – "+
+				"ob der Rücksprung einen Stromausfall übersteht, ist offen; Platte prüfen, fw-alarm check-state zeigt den Stand: %w", err)
+		}
+	}
 	log.Info("Rücksprung angewandt (state-bump)", "listen_version", res.After.KeysVersion,
 		"next_id", res.After.NextID, "befehl", res.After.CommandID)
 	return res, nil

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"fwalarm/internal/alarmto"
 	"fwalarm/internal/bark"
 	"fwalarm/internal/config"
 	"fwalarm/internal/core"
@@ -26,84 +27,6 @@ import (
 // prüft den bestätigten Modus und sendet mit EINER Momentaufnahme, eine
 // Nachsendung kann die Empfänger nur verkleinern, und er läuft zu Ende, auch
 // wenn der Browser die Verbindung trennt.
-
-// Woher die Empfänger eines Versands stammen (Recipients.Source).
-const (
-	SourceList   = "list"   // die gepflegte Empfängerliste
-	SourceRescue = "rescue" // Notbetrieb: die Not-Kopie recipients.rescue.json
-	SourceConfig = "config" // die Not-Liste der Konfiguration (bark_keys_alarm)
-)
-
-// Recipients sind die Empfänger, an die ein Alarm JETZT ginge (PHP:
-// alarm_recipients): Demo = nur der Demo-Empfänger, UsedFallback = die
-// Not-Liste der Konfiguration griff (und hat mindestens einen Key).
-type Recipients struct {
-	Targets            []model.Target
-	Demo, UsedFallback bool
-	Source             string // SourceList | SourceRescue | SourceConfig
-}
-
-// RecipientsNow: an wen ein Alarm jetzt ginge – aus EINER Momentaufnahme von
-// Liste und Demo-Zustand. Dieselbe Rechnung wie beim Versand (recipientsOf);
-// der Prüf-Lauf und fw-alarm health fragen hier.
-func RecipientsNow(c *core.Core) Recipients {
-	return recipientsOf(c, c.Store.State(), c.Cfg(), c.Clock.Now())
-}
-
-// recipientsOf rechnet die Empfänger aus der Momentaufnahme st:
-//   - Notbetrieb: die Not-Kopie, wie sie beim Start gelesen wurde
-//     (model.Rescue.Targets mit der Höchstdauer der Stummschaltung, die
-//     die Kopie trägt, sonst der aus der Konfiguration – überfällig Stumme
-//     zählen als laut; steht ein gültiger
-//     Demo-Empfänger darin, nur er). Keine lesbare Kopie oder keiner ihrer
-//     Keys gültig: die Not-Liste der Konfiguration.
-//   - Sonst die effektive Liste (model.State.Effective: gültig, einmalig,
-//     höchstens 10, überfällig Stumme laut, im Demo-Modus nur der
-//     Demo-Empfänger); ist sie leer, die Not-Liste der Konfiguration.
-func recipientsOf(c *core.Core, st *model.State, cfg *config.Config, now time.Time) Recipients {
-	if c.Store.Emergency() {
-		if r, ok := c.Store.Rescue(); ok {
-			if targets, demo, ok := r.Targets(now, r.MuteMax(cfg.MuteMaxSeconds)); ok {
-				return Recipients{Targets: targets, Demo: demo, Source: SourceRescue}
-			}
-		}
-		return configRecipients(cfg, false)
-	}
-	if targets := st.Effective(now, st.MuteMax(cfg.MuteMaxSeconds)); len(targets) > 0 {
-		return Recipients{Targets: targets, Demo: st.DemoEnabled(), Source: SourceList}
-	}
-	return configRecipients(cfg, st.DemoEnabled())
-}
-
-// ConfigRecipients: die Not-Liste der Konfiguration, bereinigt wie beim
-// Versand – fw-alarm health vergleicht ihre Länge mit der Empfängerliste.
-func ConfigRecipients(cfg *config.Config) Recipients { return configRecipients(cfg, false) }
-
-// configRecipients: die Not-Liste der Konfiguration, bereinigt wie die
-// Firmware – gültig (Leerraum außen zählt nicht), einmalig (sonst zwei
-// Critical Alerts mit call=1), höchstens 10; id 0 und ohne Namen (sie lassen
-// sich deshalb nicht gezielt nachsenden), laut.
-func configRecipients(cfg *config.Config, demo bool) Recipients {
-	out := Recipients{Demo: demo, Source: SourceConfig}
-	for _, raw := range cfg.BarkKeysAlarm {
-		key := config.TrimPHP(raw)
-		if !model.ValidKey(key) || len(out.Targets) >= model.MaxRecipients || hasKey(out.Targets, key) {
-			continue
-		}
-		out.Targets = append(out.Targets, model.Target{Key: key})
-	}
-	out.UsedFallback = len(out.Targets) > 0
-	return out
-}
-
-func hasKey(ts []model.Target, key string) bool {
-	for _, t := range ts {
-		if t.Key == key {
-			return true
-		}
-	}
-	return false
-}
 
 // broadcastKind ist, was Alarm und Entwarnung unterscheidet.
 type broadcastKind struct {
@@ -182,7 +105,7 @@ func runBroadcast(x *Ctx, kind broadcastKind) {
 	}
 	c := x.Core
 	cfg, now, st := c.Cfg(), c.Clock.Now(), c.Store.State()
-	rcp := recipientsOf(c, st, cfg, now)
+	rcp := alarmto.Of(c, st, cfg, now)
 	if err := checkExpectedMode(modeOf(st, rcp, c.Store.Emergency()), x.Form.Get("expect_demo"), x.Form.Has("expect_demo")); err != nil {
 		var a *answered
 		if !errors.As(err, &a) { // checkExpectedMode liefert nur *answered – sonst lieber nichts senden
@@ -297,7 +220,7 @@ func requestedOnlyIDs(f *web.Form) ([]int, bool) {
 	raw := f.Get("only_ids") // eine Liste liest sich als ""
 	var ids []int
 	for _, part := range strings.Split(raw, ",") {
-		id, ok := parseID(config.TrimPHP(part))
+		id, ok := parseID(model.TrimPHP(part))
 		if !ok {
 			return nil, false
 		}

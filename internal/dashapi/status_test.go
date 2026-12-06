@@ -3,8 +3,6 @@ package dashapi
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -84,7 +82,7 @@ func TestStatusAnswer(t *testing.T) {
 	want := `{"ok":true,"status":[],"seen_age_seconds":null,"offline":true,"command":null,` +
 		`"demo":{"enabled":false,"label":"","key_id":0,"key_masked":"","changed_at":0},"nas_keys_version":0,` +
 		`"demo_sync_ok":false,"device_hint":"","timezone":"Europe/Berlin","csrf":"` + s.CSRF + `",` +
-		`"watchdog":{"configured":true,"last_run":0,"last_send_ok_at":0,"last_send_failed_at":0},` +
+		`"watchdog":{"configured":true,"last_run":0,"last_send_ok_at":0,"last_send_failed_at":0,"check_interval_s":0,"offline_alert":true,"web_alert":true},` +
 		fmt.Sprintf(`"server_time":%d}`, now)
 	if got := b.statusOf(cookie); got != want {
 		t.Errorf("frisch:\n%s\nerwartet\n%s", got, want)
@@ -151,93 +149,5 @@ func TestStatusAnswer(t *testing.T) {
 	b.setBox(&model.BoxStatus{SeenAt: 0, ViaBridge: "0"})
 	if got := b.statusOf(cookie); !strings.Contains(got, `"status":{"seen_at":0,"via_bridge":"0"},"seen_age_seconds":null,"offline":true,`) {
 		t.Errorf("seen_at 0: %s", got)
-	}
-}
-
-// Teile, die spätere Aufgaben liefern, kommen über StatusPart – an ihrer
-// Stelle in der Antwort, mit der Sitzung der Anfrage.
-func TestStatusParts(t *testing.T) {
-	b := newBench(t)
-	admin, _ := b.login("admin", "admin")
-	reader, _ := b.login("leser", "readonly")
-	withStatusPart(t, "device_hint", func(x *Ctx) any { return "Hinweis für " + x.Sess.Role })
-	withStatusPart(t, "command", func(x *Ctx) any { return map[string]any{"id": 7} })
-	if got := b.statusOf(admin); !strings.Contains(got, `"command":{"id":7},`) || !strings.Contains(got, `"device_hint":"Hinweis f\u00fcr admin",`) {
-		t.Errorf("Admin: %s", got)
-	}
-	if got := b.statusOf(reader); !strings.Contains(got, `"device_hint":"Hinweis f\u00fcr readonly",`) {
-		t.Errorf("Lese-Rolle: %s", got)
-	}
-
-	mustPanic := func(what string, fn func()) {
-		t.Helper()
-		defer func() {
-			if recover() == nil {
-				t.Errorf("%s: kein Abbruch", what)
-			}
-		}()
-		fn()
-	}
-	p := newPartSet()
-	f := func(*Ctx) any { return 1 }
-	for _, name := range []string{"ok", "status", "csrf", "server_time", "timezone", "gibtesnicht"} {
-		mustPanic(name, func() { p.set(name, f) })
-	}
-	mustPanic("ohne Funktion", func() { p.set("demo", nil) })
-	for _, name := range []string{"command", "demo", "nas_keys_version", "demo_sync_ok", "device_hint", "watchdog"} {
-		p.set(name, f)
-		mustPanic(name+" zweimal", func() { p.set(name, f) })
-	}
-}
-
-// Ein Teil ohne Wert für den frischen Datenordner (oder ein Wert ohne Teil)
-// ist ein Fehler im Aufbau des Programms: Abbruch beim Start, nicht eine
-// Panik bei jedem Abruf von status.
-func TestPartSetNeedsEmptyValue(t *testing.T) {
-	mustPanic := func(what string, fn func()) {
-		t.Helper()
-		defer func() {
-			if recover() == nil {
-				t.Errorf("%s: kein Abbruch", what)
-			}
-		}()
-		fn()
-	}
-	mustPanic("Teil ohne Wert", func() { buildPartSet(append(slices.Clone(statusPartNames), "neu"), emptyParts) })
-	mustPanic("Wert ohne Teil", func() { buildPartSet(statusPartNames[1:], emptyParts) })
-	mustPanic("Wert nil", func() {
-		empty := maps.Clone(emptyParts)
-		empty["command"] = nil
-		buildPartSet(statusPartNames, empty)
-	})
-	p := buildPartSet(statusPartNames, emptyParts) // so baut ihn das Programm
-	for _, name := range statusPartNames {
-		if p.fns[name] == nil {
-			t.Errorf("%s ohne Funktion", name)
-		}
-	}
-}
-
-// Die Werte aus emptyParts (frischer Datenordner, wie die PHP-Fassung sie
-// gab) – sie gelten nur in Unit-Tests, die ein lieferndes Paket nicht
-// einbinden.
-func TestStatusEmptyParts(t *testing.T) {
-	b := newBench(t)
-	_, s := b.login("leser", "readonly")
-	x := &Ctx{Core: b.c, Sess: s, R: req(http.MethodGet, "action=status", nil, "")}
-	p := newPartSet()
-	want := map[string]string{
-		"command":          `null`,
-		"demo":             `{"enabled":false,"label":"","key_id":0,"key_masked":"","changed_at":0}`,
-		"nas_keys_version": `0`,
-		"demo_sync_ok":     `false`,
-		"device_hint":      `""`,
-		"watchdog":         `{"configured":true,"last_run":0,"last_send_ok_at":0,"last_send_failed_at":0}`,
-	}
-	for name, w := range want {
-		raw, err := json.Marshal(p.value(name, x))
-		if err != nil || string(raw) != w {
-			t.Errorf("%s: %s %v, erwartet %s", name, raw, err, w)
-		}
 	}
 }

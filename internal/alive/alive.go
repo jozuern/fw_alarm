@@ -28,10 +28,8 @@ import (
 	"strings"
 	"time"
 
-	"fwalarm/internal/config"
 	"fwalarm/internal/core"
 	"fwalarm/internal/model"
-	"fwalarm/internal/watch"
 	"fwalarm/internal/web"
 )
 
@@ -54,18 +52,18 @@ const maxNonce = 64
 //     Störung vorbei: 0).
 //  5. Antwort: ok=1, nonce (nur A-Z a-z 0-9, höchstens 64), stored (das
 //     letzte Sichern der flüchtigen Daten VOR diesem Aufruf gelang),
-//     box_age_s (-1 ohne Status der Box), cron_age_s (watch.CronAge, nie -1),
+//     box_age_s (-1 ohne Status der Box), cron_age_s (CronAge, nie -1),
 //     cron_configured (bark_key_status eingetragen), nas_send_failed (die
 //     letzte Meldung des Prüf-Laufs scheiterte, seitdem keine angenommen).
 func Handler(c *core.Core, startedAt time.Time) web.Handler {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := c.Cfg()
-		expected := strings.ToLower(config.TrimPHP(cfg.WatcherTokenSHA256))
+		expected := strings.ToLower(model.TrimPHP(cfg.WatcherTokenSHA256))
 		if expected == "" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		machine := strings.ToLower(config.TrimPHP(cfg.MachineTokenSHA256))
+		machine := strings.ToLower(model.TrimPHP(cfg.MachineTokenSHA256))
 		if subtle.ConstantTimeCompare([]byte(expected), []byte(machine)) == 1 {
 			c.WarnRarely("alive-token", "watcher_token_sha256 ist gleich machine_token_sha256 – api/alive.php abgeschaltet. "+
 				"Für den Außen-Wächter ein EIGENES Token erzeugen.")
@@ -99,8 +97,8 @@ func Handler(c *core.Core, startedAt time.Time) web.Handler {
 		b.WriteString("\nnonce=" + nonce(textField(f, "nonce")))
 		b.WriteString("\nstored=" + bit(stored))
 		b.WriteString("\nbox_age_s=" + strconv.FormatInt(boxAge, 10))
-		b.WriteString("\ncron_age_s=" + strconv.FormatInt(watch.CronAge(c, startedAt, now), 10))
-		b.WriteString("\ncron_configured=" + bit(config.TrimPHP(cfg.BarkKeyStatus) != ""))
+		b.WriteString("\ncron_age_s=" + strconv.FormatInt(CronAge(c, startedAt, now), 10))
+		b.WriteString("\ncron_configured=" + bit(model.TrimPHP(cfg.BarkKeyStatus) != ""))
 		b.WriteString("\nnas_send_failed=" + bit(rt.Watch.LastSendFailedAt > rt.Watch.LastSendOkAt))
 		b.WriteString("\n")
 		web.Text(w, http.StatusOK, b.String())
@@ -150,4 +148,26 @@ func bit(v bool) string {
 		return "1"
 	}
 	return "0"
+}
+
+// CronAge ist cron_age_s: das Alter des letzten abgeschlossenen vollen
+// Prüf-Laufs in Sekunden. Der Lauf steht in runtime.json (last_run_at,
+// gesetzt am Ende jedes vollen Laufs); der erste volle Lauf kommt 60 s nach
+// dem Start. Nach einer echten Auszeit des Servers (Auszeit-Regel: das
+// Lebenszeichen war beim Start älter als 90 s oder fehlte – dann steht
+// silence_from auf dem Start danach) zählt ein Lauf von davor erst ab
+// silence_from, sonst meldete der Außen-Wächter gleich nach dem
+// Wiederanlauf "Prüf-Lauf hängt". Ein bloßer Neustart setzt die Zählung
+// NICHT zurück: Startete der Server öfter neu, als der erste Lauf braucht,
+// käme sonst nie ein Lauf zustande, und niemand merkte es. Gab es weder Lauf
+// noch silence_from: die Zeit seit dem Start (startedAt; nie -1 – "noch
+// nie" löste beim Außen-Wächter eine Geister-Meldung aus). Ein Zeitpunkt in
+// der Zukunft zählt als jetzt (0).
+func CronAge(c *core.Core, startedAt, now time.Time) int64 {
+	rt := c.Store.Runtime()
+	ref := max(rt.Watch.LastRunAt, rt.SilenceFrom)
+	if ref <= 0 {
+		ref = startedAt.Unix()
+	}
+	return max(0, now.Unix()-ref)
 }

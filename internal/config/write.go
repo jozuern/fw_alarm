@@ -234,8 +234,10 @@ Läufe – dann meldet der Server weder eine stumme Box noch andere Störungen
 
 // Write schreibt c als TOML mit Erklärungen in fester Reihenfolge.
 // ParseAt(Write(c)) ergibt dieselben Werte – für jeden Stand, dessen Texte
-// gültiges UTF-8 sind (TOML kennt nichts anderes; alles, was Parse liefert,
-// ist es).
+// gültiges UTF-8 sind (TOML kennt nichts anderes; alles, was ParseAt
+// liefert, ist es). Der laufende Server schreibt config.toml nie: Write
+// erzeugt server/config.example.toml (TestExampleIsWriteOutput) und die
+// Konfigurationen der Tests.
 func Write(c *Config) []byte {
 	var b bytes.Buffer
 	b.WriteString(writeHeader)

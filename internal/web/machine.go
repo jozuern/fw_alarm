@@ -6,8 +6,8 @@ import (
 	"encoding/hex"
 	"strings"
 
-	"fwalarm/internal/config"
 	"fwalarm/internal/core"
+	"fwalarm/internal/model"
 )
 
 // MachineAuth prüft das Maschinen-Token der Box (PHP:
@@ -24,7 +24,7 @@ func MachineAuth(c *core.Core, f *Form) bool {
 		return false
 	}
 	tok := f.Get("token")
-	expected := strings.ToLower(config.TrimPHP(c.Cfg().MachineTokenSHA256))
+	expected := strings.ToLower(model.TrimPHP(c.Cfg().MachineTokenSHA256))
 	if tok == "" || expected == "" {
 		return false
 	}

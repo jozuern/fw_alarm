@@ -1,10 +1,10 @@
 package dashapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
-	"fwalarm/internal/config"
 	"fwalarm/internal/model"
 	"fwalarm/internal/notify"
 	"fwalarm/internal/textde"
@@ -64,7 +64,7 @@ func handleNotifyList(x *Ctx) {
 	}
 	web.JSON(x.W, http.StatusOK, web.Object{
 		{Key: "ok", Value: true},
-		{Key: "configured", Value: config.TrimPHP(cfg.BarkKeyStatus) != ""},
+		{Key: "configured", Value: model.TrimPHP(cfg.BarkKeyStatus) != ""},
 		{Key: "quiet_now", Value: notify.InQuietHours(set.Global, x.Core.Clock.Now().In(cfg.Location()))},
 		{Key: "global", Value: optionList(global, set.Global)},
 		{Key: "types", Value: kinds},
@@ -150,7 +150,10 @@ func handleNotifyTest(x *Ctx) {
 		return
 	}
 	stamp := textde.Stamp(x.Core.Clock.Now(), x.Core.Cfg().Location())
-	result, used := notify.Send(x.R.Context(), x.Core, kind, "PROBE: "+label,
+	// Ohne den Abbruch der Anfrage: Schließt der Browser die Verbindung, läuft
+	// die Probe trotzdem zu Ende – sonst sähe ein halb gesendeter Versuch wie
+	// ein Fehler von Bark aus (die Grenzen setzt der Bark-Client selbst).
+	result, used := notify.Send(context.WithoutCancel(x.R.Context()), x.Core, kind, "PROBE: "+label,
 		stamp+"Probe-Meldung aus dem Dashboard. So kommt diese Art von Meldung bei dir an.", true)
 	switch result {
 	case notify.Sent:

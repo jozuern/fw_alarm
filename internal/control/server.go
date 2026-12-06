@@ -107,20 +107,11 @@ type answer struct {
 	Output string `json:"output"`
 }
 
-// Serve lauscht auf socketPath (ListenUnix) und beantwortet die Befehle,
-// bis ctx endet; dann schließt es den Socket, löscht die Datei und gibt nil
-// zurück. Ein Fehler beim Lauschen kommt sofort zurück.
-func Serve(ctx context.Context, socketPath string, h Hooks, log *slog.Logger) error {
-	ln, err := ListenUnix(socketPath)
-	if err != nil {
-		return err
-	}
-	return ServeListener(ctx, ln, h, log)
-}
-
-// ServeListener wie Serve, auf einem schon offenen Socket (so erfährt der
-// Start einen Fehler beim Lauschen, bevor er weitermacht) – gedacht für das
-// Ergebnis von ListenUnix (oder eine Hülle darum, deren Close es schließt).
+// ServeListener beantwortet die Befehle auf einem schon offenen Socket (so
+// erfährt der Start einen Fehler beim Lauschen, bevor er weitermacht), bis
+// ctx endet; dann schließt es den Socket, löscht die Datei und gibt nil
+// zurück – gedacht für das Ergebnis von ListenUnix (oder eine Hülle darum,
+// deren Close es schließt).
 // Endet der Socket von selbst (Fehler beim Annehmen), kommt dieser Fehler
 // zurück. Wenn ServeListener zurückkehrt, ist der Socket geschlossen, seine
 // Datei fort (sofern sie noch die eigene war), und nichts von ihm fasst den

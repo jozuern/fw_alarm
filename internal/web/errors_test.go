@@ -22,7 +22,7 @@ import (
 // und nie ein Pfad oder sonst etwas aus dem Fehler selbst.
 func TestStorageError(t *testing.T) {
 	const (
-		storageSentence   = "Fehler: Datenordner nicht beschreibbar (Rechte des Web-Benutzers auf dem Server prüfen)."
+		storageSentence   = "Fehler: Datenordner nicht beschreibbar (Rechte des Dienst-Benutzers fwalarm auf dem Server prüfen)."
 		lateSentence      = "Fehler: Speichern dauert zu lange – bitte den angezeigten Stand prüfen."
 		invalidSentence   = "Fehler: Änderung abgelehnt – nichts gespeichert. Fehler im Programm: journalctl -u fw-alarm ansehen."
 		emergencySentence = "Fehler: Notbetrieb – die Empfängerliste ist nicht lesbar, Änderungen sind gerade nicht möglich. Ausweg: Sicherung zurückspielen (server/README.md)."

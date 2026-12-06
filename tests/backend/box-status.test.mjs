@@ -186,6 +186,34 @@ describe('Relaisalarm im Verlauf', () => {
     assert.equal(found[0].source, 'relay');
   });
 
+  // Dieselben drei Regeln mit der alten Firmware (ohne alarm_seq und
+  // alarm_source - erkannt allein an last_alarm).
+  it('alte Firmware: der erste Push verbucht ihren alten Alarm nicht nachträglich', async () => {
+    await b.oldStatus({ last_alarm: '16.11.2026 10:00:00' });
+    assert.deepEqual(await relayAlarms(), []);
+  });
+
+  it('alte Firmware: der Wechsel zurück auf "nie" ist ein Neustart, kein Alarm', async () => {
+    await b.oldStatus();
+    await b.oldStatus({ last_alarm: '16.11.2026 10:05:00' });
+    await b.oldStatus({ last_alarm: 'nie' });
+    assert.equal((await relayAlarms()).length, 1);
+    await b.oldStatus({ last_alarm: '16.11.2026 10:05:00' });
+    assert.equal((await relayAlarms()).length, 2);
+  });
+
+  it('alte Firmware: der Stand wird pro Box gemerkt', async () => {
+    const other = box(backend, { device_id: 'bastel-1' });
+    await b.oldStatus();
+    await b.oldStatus({ last_alarm: 'A1' });
+    await other.oldStatus({ last_alarm: 'nie' });
+    await b.oldStatus({ last_alarm: 'A1' });        // kein neuer Alarm
+    assert.equal((await relayAlarms()).length, 1);
+    await other.oldStatus({ last_alarm: 'B1' });    // Alarm des zweiten Boards
+    await b.oldStatus({ last_alarm: 'A2' });
+    assert.deepEqual((await relayAlarms()).map((e) => [e.info, e.source]), [['A2', 'relay'], ['B1', 'relay'], ['A1', 'relay']]);
+  });
+
   it('der Stand wird pro Box gemerkt: ein zweites Board dazwischen ändert nichts', async () => {
     const other = box(backend, { device_id: 'bastel-1' });
     await b.status();
@@ -293,6 +321,22 @@ describe('Neustart der Box', () => {
     const [normal] = await waitFor(() => backend.bark.to(STATUS_KEY, mark), 'Meldung nach dem Einschalten');
     assert.match(normal.fields.body, /dem Einschalten/);
   });
+
+  for (const [name, push] of [['neue Firmware', 'status'], ['alte Firmware', 'oldStatus']]) {
+    it(`Aufwachen aus dem Tiefschlaf (reset_reason deepsleep) hat einen eigenen Text - ${name}`, async () => {
+      for (const [key, value] of [['enabled', '1'], ['scope', 'all']]) {
+        assert.equal((await admin.post({ action: 'notify_set', type: 'box_restart', key, value })).ok, true);
+      }
+      await b[push]({ uptime_s: '5000' });
+      await ageStatus(100);
+      const mark = backend.bark.mark();
+      await b[push]({ uptime_s: '20', reset_reason: 'deepsleep' });
+      const [sent] = await waitFor(() => backend.bark.to(STATUS_KEY, mark), 'Meldung nach dem Tiefschlaf');
+      assert.match(sent.fields.body, /Die Box hat nach dem Aufwachen aus dem Tiefschlaf \(Deep Sleep\) neu gestartet/);
+      assert.doesNotMatch(sent.fields.body, /unbekannte/);
+      assert.deepEqual(await restarts(), [], 'kein Absturz: nicht im Verlauf');
+    });
+  }
 });
 
 describe('Welche Box zählt (box_device_id)', () => {

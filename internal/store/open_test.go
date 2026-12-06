@@ -651,7 +651,7 @@ func TestOpenOnUnwritableDir(t *testing.T) {
 	before := files(f)
 	f.ReadOnly(denied)
 	s, info := open(t, f)
-	if !info.LockUnavailable || info.Mode != store.StartNormal || s.Emergency() {
+	if !info.LockUnavailable || info.LockDirWritable || info.Mode != store.StartNormal || s.Emergency() {
 		t.Fatalf("Start: %s, %+v", mode(info.Mode), info)
 	}
 	if !same(t, s.State(), sample(12)) || s.Runtime().LifebeatAt != rt.LifebeatAt {

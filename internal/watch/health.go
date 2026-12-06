@@ -13,7 +13,7 @@ import (
 // ==== 5) Auffälligkeiten an der Box (nur wenn eingeschaltet) =================
 // Schwaches WLAN, knapper Speicher oder ein gescheiterter Heartbeat-Versand
 // sind Vorboten eines Ausfalls. Gleiche Schwellen wie die Warnfarben im
-// Dashboard (assets/app/logic.js: weakWifi, HEAP_WARN, MAX_ALLOC_WARN,
+// Dashboard (web/assets/app/logic.js: weakWifi, HEAP_WARN, MAX_ALLOC_WARN,
 // heartbeatFailed) – bei Änderungen BEIDE Stellen anpassen. Gemeldet wird
 // erst, wenn die Auffälligkeit in ZWEI vollen Läufen in Folge besteht, und
 // höchstens im eingestellten Abstand; nur bei frischem Status – die Werte
@@ -40,7 +40,7 @@ func boxIssues(f model.Fields) []string {
 	if v, ok := fieldOf(f, "heartbeat_ok"); ok {
 		hbOK = v
 	}
-	last := strings.Trim(f.Get("last_heartbeat"), " \t\n\r\x00\x0b")
+	last := model.TrimPHP(f.Get("last_heartbeat"))
 	if hbOK == "0" && last != "" && last != "nie" {
 		issues = append(issues, "der taegliche Heartbeat der Box konnte nicht gesendet werden")
 	}
@@ -66,7 +66,7 @@ func (k *Checks) boxHealth(ctx context.Context, w *Watcher, now time.Time) strin
 		rt := c.Store.Runtime()
 		since, known := w.boxSilentIn(rt, now)
 		at := now.Unix()
-		if !p.kind("box_health").Enabled || !known || at-since.Unix() > p.threshold {
+		if !p.kind("box_health").Enabled || !known || at-since.Unix() > p.offlineAfter(rt.Box) {
 			// Abgeschaltet oder Box offline: Die Zählung "zwei Läufe IN FOLGE"
 			// beginnt danach von vorn.
 			resetHealthRuns(w, rt)

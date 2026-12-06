@@ -1,6 +1,7 @@
 package mutelink
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -409,5 +410,37 @@ func TestMuteChangedMessage(t *testing.T) {
 		if !bodies[want] {
 			t.Errorf("fehlt: %q in %v", want, bodies)
 		}
+	}
+}
+
+// Überfällig stumm, aber das Zurückschalten kam nicht zum Sichern (mutes.Expire
+// scheiterte): Verglichen wird mit dem wirksamen Zustand. "on" schaltet neu
+// stumm (frisches muted_at, neue Version) statt "bereits stumm"; "off"
+// speichert laut (die Box kennt nur den gespeicherten Zustand).
+func TestSwitchMuteComparesEffectiveState(t *testing.T) {
+	for _, tc := range []struct {
+		want, changed, muted bool
+	}{{true, true, true}, {false, true, false}} {
+		b := newBench(t)
+		stale := t0.Unix() - 50000 // länger als die 12 h ab Werk
+		b.seedAnna(func(a, _ *model.Recipient) { a.Muted, a.MutedAt = true, stale })
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		res, err := switchMute(ctx, b.c, annaToken, "", tc.want)
+		cancel()
+		if err != nil || res.changed != tc.changed {
+			t.Errorf("want %v: changed %v, err %v", tc.want, res.changed, err)
+		}
+		a := b.anna()
+		if a.Muted != tc.muted || (tc.muted && a.MutedAt != t0.Unix()) || b.c.Store.State().KeysVersion != 4 {
+			t.Errorf("want %v: %+v, Version %d", tc.want, a, b.c.Store.State().KeysVersion)
+		}
+	}
+	// Frisch stumm und "on": nichts zu tun.
+	b := newBench(t)
+	b.seedAnna(func(a, _ *model.Recipient) { a.Muted, a.MutedAt = true, t0.Unix()-60 })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if res, err := switchMute(ctx, b.c, annaToken, "", true); !errors.Is(err, errSame) || res.changed {
+		t.Errorf("frisch stumm: %+v %v", res, err)
 	}
 }

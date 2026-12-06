@@ -8,10 +8,10 @@ package model
 const FirmwareMaxNumber = 1<<31 - 1
 
 // MaxPlausibleBoxNumber: größte Listen-Version bzw. Befehlsnummer, die die
-// Box melden kann und die zählt (2^30; ebenso die Obergrenze der Übernahme
-// der PHP-Daten). Die Firmware zählt ihre Nummern klein hoch; was darüber
-// liegt, ist Unsinn – und so bleibt bis FirmwareMaxNumber Platz für die
-// eigenen Erhöhungen und Rücksprünge (+RewindJump) des Servers.
+// Box melden kann und die zählt (2^30). Die Firmware zählt ihre Nummern
+// klein hoch; was darüber liegt, ist Unsinn – und so bleibt bis
+// FirmwareMaxNumber Platz für die eigenen Erhöhungen und Rücksprünge
+// (+RewindJump) des Servers.
 const MaxPlausibleBoxNumber = 1 << 30
 
 // BoxKeysVersion: die Listen-Version, die die Box mit ihrem letzten Status

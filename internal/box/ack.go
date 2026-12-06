@@ -26,7 +26,13 @@ const (
 //  2. id wie PHP (int); result höchstens 80 Bytes (fehlt es: "unknown"),
 //     message höchstens 200, device_id höchstens 80 – nie mitten in einem
 //     Zeichen (web.ClipBytes).
-//  3. EINE Änderung (Store.Update) mit der Frist der Box: model.State.Ack auf
+//  3. Ist box_device_id gesetzt und quittiert ein anderes Board (das keine
+//     Befehle bekommt, expectedBox): wie eine verspätete Quittung –
+//     model.State.ForeignAck, nichts am Zustand, ihr Eintrag late_ack geht
+//     über die flüchtigen Daten in den Verlauf. Ein Bastel-Board mit
+//     demselben Token darf den Befehl der Box nie als quittiert erscheinen
+//     lassen.
+//  4. Sonst EINE Änderung (Store.Update) mit der Frist der Box: model.State.Ack auf
 //     dem Entwurf. Gilt die Quittung (AckFirst), wird gesichert (Eintrag
 //     acked). Dieselbe Quittung noch einmal ändert nichts. Eine verspätete
 //     Quittung (AckLate, AckUnknown) ändert den Zustand nicht: nichts Festes
@@ -34,7 +40,7 @@ const (
 //     den Verlauf (Store.Log) – auch wenn state.json nicht geschrieben werden
 //     kann. Kommt die Änderung gar nicht an die Reihe (verworfen,
 //     Notbetrieb), entscheidet der Schnappschuss, ob sie verspätet war.
-//  4. Antwort IMMER 200 "OK\n". Lässt sich eine geltende Quittung nicht
+//  5. Antwort IMMER 200 "OK\n". Lässt sich eine geltende Quittung nicht
 //     sichern, bleibt der Befehl "ausgeliefert" (das Dashboard zeigt das
 //     ehrlich als "Bestätigung fehlt"), und das Journal sagt es – höchstens
 //     einmal je Minute (Core.WarnRarely). Mit einem Fehler wiederholte die
@@ -59,6 +65,11 @@ func AckHandler(c *core.Core) web.Handler {
 		message := web.ClipBytes(f.Get("message"), maxAckMessage)
 		device := web.ClipBytes(f.Get("device_id"), maxBoardID)
 		now := c.Clock.Now()
+		if !expectedBox(c.Cfg().BoxDeviceID, device) {
+			c.Store.Log(c.Store.State().ForeignAck(id, device, result, message, now))
+			web.Text(w, http.StatusOK, "OK\n")
+			return
+		}
 		ctx, cancel := web.Budget(web.BudgetBox)
 		defer cancel()
 		kind, late, ran := model.AckUnknown, model.Entry(nil), false

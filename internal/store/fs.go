@@ -2,9 +2,12 @@ package store
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"sort"
+
+	"fwalarm/internal/fsutil"
 )
 
 // FS ist die Dateischicht der Ablage. Das Programm nutzt OSFS; Tests nehmen
@@ -12,6 +15,9 @@ import (
 // gezielt einbaut. Namen sind vollständige Pfade.
 type FS interface {
 	ReadFile(name string) ([]byte, error)
+	// Open öffnet name zum Lesen am Stück (der Verlauf wird so gelesen, nie
+	// ganz in den Speicher geholt); der Aufrufer schließt.
+	Open(name string) (io.ReadCloser, error)
 	WriteFileSync(name string, data []byte) error // anlegen/kürzen, schreiben, fsync, schließen (0600)
 	AppendSync(name string, data []byte) error    // öffnen, anhängen, fsync, schließen
 	Rename(from, to string) error                 // ersetzt das Ziel in einem Schritt
@@ -42,26 +48,14 @@ type osFS struct{}
 
 func (osFS) ReadFile(name string) ([]byte, error) { return os.ReadFile(name) }
 
+func (osFS) Open(name string) (io.ReadCloser, error) { return os.Open(name) }
+
 func (osFS) WriteFileSync(name string, data []byte) error {
-	return writeSync(name, data, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+	return fsutil.WriteSync(name, data, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 }
 
 func (osFS) AppendSync(name string, data []byte) error {
-	return writeSync(name, data, os.O_WRONLY|os.O_CREATE|os.O_APPEND)
-}
-
-// writeSync öffnet, schreibt, sichert (fsync) und schließt; jeder Fehler
-// zählt, auch der des Schließens.
-func writeSync(name string, data []byte, flag int) error {
-	f, err := os.OpenFile(name, flag, 0o600)
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write(data)
-	if werr == nil {
-		werr = f.Sync()
-	}
-	return errors.Join(werr, f.Close())
+	return fsutil.WriteSync(name, data, os.O_WRONLY|os.O_CREATE|os.O_APPEND)
 }
 
 func (osFS) Rename(from, to string) error {
@@ -80,7 +74,7 @@ func (osFS) Remove(name string) error {
 	return err
 }
 
-func (osFS) SyncDir(dir string) error { return syncDir(dir) }
+func (osFS) SyncDir(dir string) error { return fsutil.SyncDir(dir) }
 
 func (osFS) Stat(name string) (fs.FileInfo, error) { return os.Stat(name) }
 

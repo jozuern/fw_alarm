@@ -6,7 +6,6 @@ import (
 	"strconv"
 
 	"fwalarm/internal/bark"
-	"fwalarm/internal/config"
 	"fwalarm/internal/model"
 	"fwalarm/internal/web"
 )
@@ -41,7 +40,7 @@ func handleKeysTest(x *Ctx) {
 	}
 	r := *found // eine Abschrift: der Schnappschuss wird nie verändert
 	res := bark.Result{}
-	if key := config.TrimPHP(r.Key); model.ValidKey(key) {
+	if key := model.TrimPHP(r.Key); model.ValidKey(key) {
 		res = c.Bark.PostMany(context.WithoutCancel(x.R.Context()), []bark.Job{{Key: key, Fields: bark.TestFields(cfg, now)}}, testTries)[0]
 	}
 	c.Store.Log(keyEvent(model.EvKeyTest, r, x.Sess.User, now, map[string]any{"ok": res.OK, "http": res.HTTP}))

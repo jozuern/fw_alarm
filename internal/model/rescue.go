@@ -108,7 +108,7 @@ func (r Rescue) Targets(now time.Time, muteMax int) (targets []Target, demo bool
 	list := make([]Target, 0, min(len(r.Recipients), MaxRecipients))
 	seen := make(map[string]bool, len(r.Recipients))
 	for _, rr := range r.Recipients {
-		key := phpTrim(rr.Key)
+		key := TrimPHP(rr.Key)
 		if !ValidKey(key) || seen[key] {
 			continue
 		}
@@ -169,7 +169,7 @@ func DecodeRescueLenient(data []byte) Rescue {
 			continue
 		}
 		e := Entry(fields)
-		key := phpTrim(e.Str("key"))
+		key := TrimPHP(e.Str("key"))
 		if !ValidKey(key) || seen[key] {
 			continue
 		}

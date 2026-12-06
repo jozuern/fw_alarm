@@ -38,7 +38,7 @@ type hintBoard struct {
 //     sehen "online"): Schweigt eins, während ein anderes weiterpusht, sagt
 //     er es mit ACHTUNG.
 func DeviceHint(rt *Runtime, boxDeviceID string, now time.Time, offlineAfter int) string {
-	expected := phpTrim(boxDeviceID)
+	expected := TrimPHP(boxDeviceID)
 	var devices map[string]Device
 	if rt != nil {
 		devices = rt.Devices

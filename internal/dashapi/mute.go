@@ -25,19 +25,26 @@ func init() {
 
 // handleKeysMute (dashboard_api.php 771–816): muted=1 stumm, sonst laut.
 // Zuerst überfällige Stummschaltungen zurück auf laut (wie PHP; ein Fehler
-// dort zeigt sich an der eigenen Änderung). Laut beendet immer auch
+// dort zeigt sich an der eigenen Änderung, verglichen wird mit dem wirksamen
+// Zustand). Laut beendet immer auch
 // "dauerhaft" (model.ApplyMute) – dann zusätzlich key_mute_permanent im
 // Verlauf.
 func handleKeysMute(x *Ctx) {
 	id := formID(x)
 	want := x.Form.Get("muted") == "1"
+	cfgMax := x.Core.Cfg().MuteMaxSeconds
 	now, by, bv := x.Core.Clock.Now(), x.Sess.User, boxVersion(x)
 	expireThenApply(x, func(d *model.State) (web.Object, error) {
 		r := d.Find(id)
 		if r == nil {
 			return nil, refuse(msgNotFound)
 		}
-		if r.Muted == want {
+		// Nichts zu tun nur, wenn gespeicherter UND wirksamer Zustand schon
+		// stimmen: Eine überfällige Stummschaltung (das Zurückschalten davor
+		// kam nicht zum Sichern) ist wirksam schon laut – "stumm" schaltet dann
+		// neu stumm, statt "bereits stumm" zu melden; "laut" speichert laut
+		// (die Box kennt nur den gespeicherten Zustand).
+		if effective := r.Muted && !model.MuteIsStale(*r, now, d.MuteMax(cfgMax)); r.Muted == want && effective == want {
 			if want {
 				return nil, same("Empfänger ist bereits stumm.")
 			}

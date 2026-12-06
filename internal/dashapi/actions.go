@@ -1,8 +1,7 @@
 // Package dashapi ist dashboard_api.php: die EINE Tabelle mit den
 // Zugangsregeln aller Dashboard-Aktionen, die Prüfung davor (Handler) und die
 // Aktionen selbst – status hier, die übrigen bringen spätere Aufgaben mit
-// (Register). Teile der Antwort von status, die anderen Paketen gehören
-// (Befehl, Demo-Modus, Wächter …), kommen über StatusPart.
+// (Register).
 package dashapi
 
 import (

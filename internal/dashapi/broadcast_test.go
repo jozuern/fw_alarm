@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"fwalarm/internal/alarmto"
 	"fwalarm/internal/bark"
 	"fwalarm/internal/clock"
 	"fwalarm/internal/config"
@@ -541,7 +542,7 @@ func TestEmergencyRecipients(t *testing.T) {
 		muted bool
 		vol   int
 	}
-	targetsOf := func(r Recipients) []target {
+	targetsOf := func(r alarmto.Recipients) []target {
 		var out []target
 		for _, x := range r.Targets {
 			out = append(out, target{x.ID, x.Key, x.Muted, x.MuteVolume})
@@ -555,13 +556,13 @@ func TestEmergencyRecipients(t *testing.T) {
 	cases := []struct {
 		name, rescue string
 		cfgKeys      []string
-		want         Recipients
+		want         alarmto.Recipients
 		targets      []target
 		message      string
 		sentTo       []string
 	}{
 		{"Not-Kopie", three, []string{notKey},
-			Recipients{Source: "rescue"},
+			alarmto.Recipients{Source: "rescue"},
 			[]target{{1, anna.Key, false, 0}, {2, bert.Key, false, 0}, {3, cara.Key, true, 3}},
 			"3/3 Empfänger erreicht. 1 davon stumm (Arbeitsmodus, leise/lautlos).", []string{anna.Key, bert.Key, cara.Key}},
 		// Im Dashboard 2 h eingestellt, in der Konfiguration 12 h: Cara ist
@@ -571,34 +572,34 @@ func TestEmergencyRecipients(t *testing.T) {
 			strings.Replace(rescueJSON(0, rescueEntry(1, anna.Key, "Anna", false, 0, 0), rescueEntry(3, cara.Key, "Cara", true, t0.Unix()-10800, 3)),
 				`"recipients"`, `"settings":{"mute_max_seconds":7200},"recipients"`, 1),
 			[]string{notKey},
-			Recipients{Source: "rescue"},
+			alarmto.Recipients{Source: "rescue"},
 			[]target{{1, anna.Key, false, 0}, {3, cara.Key, false, 3}},
 			"2/2 Empfänger erreicht.", []string{anna.Key, cara.Key}},
 		{"Not-Kopie mit Demo-Empfänger", rescueJSON(2, rescueEntry(1, anna.Key, "Anna", false, 0, 0), rescueEntry(2, bert.Key, "Bert", false, 0, 0)),
 			[]string{notKey},
-			Recipients{Source: "rescue", Demo: true},
+			alarmto.Recipients{Source: "rescue", Demo: true},
 			[]target{{2, bert.Key, false, 0}},
 			"DEMO-MODUS: nur Test-Empfänger alarmiert. 1/1 Empfänger erreicht.", []string{bert.Key}},
 		{"Not-Kopie ohne gültigen Key", rescueJSON(0, rescueEntry(1, "kurz", "Anna", false, 0, 0)), []string{notKey},
-			Recipients{Source: "config", UsedFallback: true},
+			alarmto.Recipients{Source: "config", UsedFallback: true},
 			[]target{{0, notKey, false, 0}},
 			"1/1 Empfänger erreicht. ACHTUNG: Fallback-Liste aus config.toml verwendet, die Dashboard-Liste ist leer!", []string{notKey}},
 		{"keine Not-Kopie", "", []string{" " + notKey + " ", notKey, "x"},
-			Recipients{Source: "config", UsedFallback: true},
+			alarmto.Recipients{Source: "config", UsedFallback: true},
 			[]target{{0, notKey, false, 0}},
 			"1/1 Empfänger erreicht. ACHTUNG: Fallback-Liste aus config.toml verwendet, die Dashboard-Liste ist leer!", []string{notKey}},
 		{"weder noch", "", nil,
-			Recipients{Source: "config"},
+			alarmto.Recipients{Source: "config"},
 			nil,
-			`Keine Alarm-Empfänger: Liste im Dashboard pflegen (Panel "Alarm-Empfänger").`, nil},
+			`Keine Alarm-Empfänger: Liste im Dashboard pflegen (Bereich „Empfänger“).`, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			b := emergencyBench(t, tc.rescue, tc.cfgKeys)
-			got := RecipientsNow(b.c)
+			got := alarmto.Now(b.c)
 			if got.Source != tc.want.Source || got.Demo != tc.want.Demo || got.UsedFallback != tc.want.UsedFallback ||
 				!slices.Equal(targetsOf(got), tc.targets) {
-				t.Errorf("RecipientsNow: %+v, erwartet %+v mit %v", got, tc.want, tc.targets)
+				t.Errorf("alarmto.Now: %+v, erwartet %+v mit %v", got, tc.want, tc.targets)
 			}
 			// Bestätigt wird der Modus, den der Status zeigt (Aufgabe 20b): mit
 			// Demo-Empfänger in der Not-Kopie DEMO mit seiner id.
@@ -664,8 +665,8 @@ func TestEmergencyDemoRescueShowsDemo(t *testing.T) {
 				t.Errorf("%s für Bert bestätigt: %d an %v (%s)", action, a.code, got, a.raw)
 			}
 		}
-		if r := RecipientsNow(b.c); !r.Demo || r.Source != SourceRescue || len(r.Targets) != 1 || r.Targets[0].ID != 2 {
-			t.Errorf("RecipientsNow: %+v", r)
+		if r := alarmto.Now(b.c); !r.Demo || r.Source != alarmto.SourceRescue || len(r.Targets) != 1 || r.Targets[0].ID != 2 {
+			t.Errorf("alarmto.Now: %+v", r)
 		}
 	})
 	t.Run("LIVE-Kopie", func(t *testing.T) {

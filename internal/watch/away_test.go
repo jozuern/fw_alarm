@@ -137,9 +137,6 @@ func TestFutureMarkersCountAsNow(t *testing.T) {
 	if since, known := w.WatcherSilentSince(t0); !known || !since.Equal(t0) {
 		t.Errorf("Außen-Wächter: %v %v", since, known)
 	}
-	if got := CronAge(b.c, t0, t0); got != 0 {
-		t.Errorf("cron_age %d", got)
-	}
 	// silence_from aus der Zukunft ist als jetzt gemerkt (sonst rutschte es
 	// mit und die Stille bliebe 0, bis die Uhr den alten Zeitpunkt erreicht).
 	if got := b.c.Store.Runtime().SilenceFrom; got != t0.Unix() {
@@ -197,39 +194,6 @@ func TestMarkersSurviveRestart(t *testing.T) {
 	if _, ok := rt.Watch.RetryAfter["box_offline"]; ok || rt.Watch.LastSendOkAt != t0.Add(retryBlock).Unix() {
 		t.Errorf("nach dem Erfolg: %+v", rt.Watch)
 	}
-}
-
-// cron_age_s: nach dem ersten vollen Lauf sein Alter; davor der letzte Lauf
-// aus runtime.json; ohne ihn die Zeit seit dem Start – nie -1.
-func TestCronAge(t *testing.T) {
-	t.Run("ohne je einen Lauf", func(t *testing.T) {
-		b := newBench(t)
-		if got := CronAge(b.c, t0, t0.Add(100*time.Second)); got != 100 {
-			t.Errorf("%d", got)
-		}
-		if got := CronAge(b.c, t0, t0); got != 0 {
-			t.Errorf("beim Start: %d", got)
-		}
-	})
-	t.Run("Lauf vor dem Neustart", func(t *testing.T) {
-		b := newBench(t)
-		b.runtime(func(d *model.Runtime) { d.Watch.LastRunAt = t0.Unix() - 500 })
-		b.restart(time.Minute)
-		start := b.clk.Now()
-		if got := CronAge(b.c, start, start.Add(100*time.Second)); got != 660 {
-			t.Errorf("%d", got)
-		}
-	})
-	t.Run("nach einem Lauf", func(t *testing.T) {
-		b := newBench(t)
-		b.runtime(func(d *model.Runtime) { d.Watch.LastRunAt = t0.Unix() - 5000 })
-		w := New(b.c, t0)
-		b.clk.Advance(200 * time.Second)
-		w.RunFull(context.Background())
-		if got := CronAge(b.c, t0, t0.Add(260*time.Second)); got != 60 {
-			t.Errorf("%d", got)
-		}
-	})
 }
 
 // Ein voller Lauf hält last_run_at auch dann fest, wenn die flüchtigen Daten

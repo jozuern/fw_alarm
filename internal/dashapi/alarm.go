@@ -37,7 +37,7 @@ var alarmKind = broadcastKind{
 		return summaryText("DEMO-MODUS: nur Test-Empfänger alarmiert. ",
 			fmt.Sprintf("%d/%d Empfänger erreicht.", okCount, count), mutedCount, demo, resend, fallback)
 	},
-	empty: `Keine Alarm-Empfänger: Liste im Dashboard pflegen (Panel "Alarm-Empfänger").`,
+	empty: `Keine Alarm-Empfänger: Liste im Dashboard pflegen (Bereich „Empfänger“).`,
 }
 
 // Bark-Texte der Entwarnung (ASCII).
@@ -61,7 +61,7 @@ var falseAlarmKind = broadcastKind{
 		return summaryText("DEMO-MODUS: Entwarnung nur an den Test-Empfänger. ",
 			fmt.Sprintf("Entwarnung an %d/%d Empfänger zugestellt.", okCount, count), mutedCount, demo, resend, fallback)
 	},
-	empty: `Keine Empfänger: Liste im Dashboard pflegen (Panel "Alarm-Empfänger").`,
+	empty: `Keine Empfänger: Liste im Dashboard pflegen (Bereich „Empfänger“).`,
 }
 
 // summaryText setzt die Zusammenfassung zusammen wie PHP: Demo-Hinweis,

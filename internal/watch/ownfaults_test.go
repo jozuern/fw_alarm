@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"fwalarm/internal/bark"
 	"fwalarm/internal/config"
 	"fwalarm/internal/model"
 	"fwalarm/internal/notify"
@@ -38,7 +39,8 @@ const (
 	textConfig   = "config.toml ist fehlerhaft - es gilt weiter die letzte gueltige Fassung. Alle Sitzungen wurden beendet. " +
 		"Den Fehler nennt: fw-alarm check-config"
 	emergencyHead = "Die Empfaengerliste ist nicht lesbar - der Server laeuft im Notbetrieb und speichert keine Aenderungen. "
-	emergencyTail = " Ausweg: Sicherung zurueckspielen (server/README.md)."
+	emergencyTail = " Ausweg: War es ein Lesefehler (Rechte, Platte), Rechte bzw. Platte reparieren und den Dienst neu starten; " +
+		"sonst Sicherung zurueckspielen (server/README.md)."
 )
 
 // settle wartet, bis die sofortigen Versuche (OnStart, OnConfig, Queue)
@@ -181,7 +183,7 @@ func TestOwnFaultMessages(t *testing.T) {
 		}
 	})
 
-	// Notbetrieb: an wie viele und woher (dashapi.RecipientsNow); die
+	// Notbetrieb: an wie viele und woher (alarmto.Now); die
 	// Einstellungen der Meldungen kommen aus der Not-Kopie.
 	emergency := []struct {
 		name, rescue string
@@ -211,7 +213,12 @@ func TestOwnFaultMessages(t *testing.T) {
 			mark := b.mark()
 			w.OnStart(b.info)
 			settle(w)
-			m := b.one(mark, "Dashboard NOTBETRIEB", emergencyHead+tc.body+emergencyTail)
+			if b.info.EmergencyCause == "" {
+				t.Fatal("Notbetrieb ohne Ursache aus store.Open")
+			}
+			// Die Ursache aus store.Open steht hinter dem ersten Satz (ASCII).
+			cause := "Ursache: " + bark.ASCII(strings.TrimSuffix(b.info.EmergencyCause, ".")) + ". "
+			m := b.one(mark, "Dashboard NOTBETRIEB", emergencyHead+cause+tc.body+emergencyTail)
 			wantLevel := "passive"
 			if strings.Contains(tc.rescue, "critical") {
 				wantLevel = "critical" // die Einstellung aus der Not-Kopie gilt
@@ -278,25 +285,37 @@ func TestPendingMessagesSurviveFailedSend(t *testing.T) {
 	}
 }
 
-// Abgeschaltet gilt als erledigt: Die vorgemerkte Meldung fällt weg – ob die
-// Art schon beim Vormerken aus ist oder erst danach (auch in der
-// Sperrfrist).
-func TestPendingDroppedWhenKindOff(t *testing.T) {
+// Abgeschaltet: Die vorgemerkte Meldung bleibt vorgemerkt und geht nach dem
+// Wiedereinschalten hinaus (Regel (4)) – ob die Art schon beim Vormerken aus
+// ist oder erst danach (auch in der Sperrfrist); ohne Status-Key ebenso.
+func TestPendingKeptWhileKindOff(t *testing.T) {
+	queue := func(w *Watcher, id, title, body string) {
+		w.Prepare(id, title, body)
+		w.Kick()
+		settle(w)
+	}
 	t.Run("schon aus", func(t *testing.T) {
 		b, w, _ := newChecked(t)
 		b.setNotify(notify.KindNasWeb, "enabled", "0")
 		mark := b.mark()
-		w.Queue("rewind", "Dashboard: Stand zurueckgesetzt", textRewindPrev)
-		settle(w)
-		if len(b.msgsSince(mark)) != 0 || len(b.pendingIDs()) != 0 {
+		queue(w, "rewind", "Dashboard: Stand zurueckgesetzt", textRewindPrev)
+		if len(b.msgsSince(mark)) != 0 || !slices.Equal(b.pendingIDs(), []string{"rewind"}) {
 			t.Errorf("gesendet %v, vorgemerkt %v", b.titles(mark), b.pendingIDs())
+		}
+		b.minuteAt(w, 5*time.Minute)
+		if len(b.msgsSince(mark)) != 0 || len(b.pendingIDs()) != 1 {
+			t.Errorf("abgeschaltet im Minutentakt: gesendet %v, vorgemerkt %v", b.titles(mark), b.pendingIDs())
+		}
+		b.setNotify(notify.KindNasWeb, "enabled", "1")
+		b.minuteAt(w, 6*time.Minute)
+		if got := b.titles(mark); !slices.Equal(got, []string{"Dashboard: Stand zurueckgesetzt"}) || len(b.pendingIDs()) != 0 {
+			t.Errorf("nach dem Wiedereinschalten: gesendet %v, vorgemerkt %v", got, b.pendingIDs())
 		}
 	})
 	t.Run("nach einem Fehlschlag ausgeschaltet", func(t *testing.T) {
 		b, w, _ := newChecked(t)
 		b.barkCode.Store(500)
-		w.Queue("rewind", "Dashboard: Stand zurueckgesetzt", textRewindPrev)
-		settle(w)
+		queue(w, "rewind", "Dashboard: Stand zurueckgesetzt", textRewindPrev)
 		if ids := b.pendingIDs(); len(ids) != 1 {
 			t.Fatalf("vorgemerkt: %v", ids)
 		}
@@ -304,22 +323,31 @@ func TestPendingDroppedWhenKindOff(t *testing.T) {
 		b.setNotify(notify.KindNasWeb, "enabled", "0")
 		mark := b.mark()
 		b.minuteAt(w, 5*time.Minute)
-		if len(b.msgsSince(mark)) != 0 || len(b.pendingIDs()) != 0 {
-			t.Errorf("gesendet %v, vorgemerkt %v", b.titles(mark), b.pendingIDs())
+		if len(b.msgsSince(mark)) != 0 || len(b.pendingIDs()) != 1 {
+			t.Errorf("abgeschaltet: gesendet %v, vorgemerkt %v", b.titles(mark), b.pendingIDs())
 		}
 		b.setNotify(notify.KindNasWeb, "enabled", "1")
 		b.minuteAt(w, 20*time.Minute)
-		if len(b.msgsSince(mark)) != 0 {
-			t.Errorf("nach dem Wiedereinschalten doch gesendet: %v", b.titles(mark))
+		if got := b.titles(mark); !slices.Equal(got, []string{"Dashboard: Stand zurueckgesetzt"}) || len(b.pendingIDs()) != 0 {
+			t.Errorf("nach dem Wiedereinschalten: gesendet %v, vorgemerkt %v", got, b.pendingIDs())
 		}
 	})
 	t.Run("dieselbe id zweimal: eine Meldung", func(t *testing.T) {
 		b, w, _ := newChecked(t)
 		b.barkCode.Store(500)
-		w.Queue("rewind", "A", "eins")
-		w.Queue("rewind", "B", "zwei")
-		settle(w)
+		queue(w, "rewind", "A", "eins")
+		queue(w, "rewind", "B", "zwei")
 		if ids := b.pendingIDs(); !slices.Equal(ids, []string{"rewind"}) {
+			t.Errorf("vorgemerkt: %v", ids)
+		}
+	})
+	t.Run("höchstens maxPending vorgemerkt, die ältesten fallen weg", func(t *testing.T) {
+		b, w, _ := newChecked(t)
+		b.setNotify(notify.KindNasWeb, "enabled", "0")
+		for i := range maxPending + 2 {
+			w.Prepare("id"+strconv.Itoa(i), "T", "x")
+		}
+		if ids := b.pendingIDs(); len(ids) != maxPending || ids[0] != "id2" {
 			t.Errorf("vorgemerkt: %v", ids)
 		}
 	})
@@ -552,4 +580,54 @@ func TestRepeatingCaughtUpAfterReenable(t *testing.T) {
 			t.Errorf("danach %d Meldungen statt einer", n)
 		}
 	})
+}
+
+// Neuanfang mit leerem Datenordner: einmal "Dashboard: mit leerem
+// Datenordner gestartet" an den Admin (vorgemerkt, bis Bark annimmt); ein
+// normaler Start sagt nichts.
+func TestFreshStartNotice(t *testing.T) {
+	b, w, _ := newChecked(t)
+	mark := b.mark()
+	w.OnStart(store.StartInfo{Mode: store.StartNormal})
+	settle(w)
+	if got := b.titles(mark); len(got) != 0 {
+		t.Errorf("normaler Start: %v", got)
+	}
+	w.OnStart(store.StartInfo{Mode: store.StartFresh})
+	settle(w)
+	if got := b.titles(mark); !slices.Equal(got, []string{titleFresh}) || len(b.pendingIDs()) != 0 {
+		t.Errorf("Neuanfang: gesendet %v, vorgemerkt %v", got, b.pendingIDs())
+	}
+}
+
+// Lesefehler beim Start (runtime.json, sessions.json) und eine fehlende
+// Sperre server.lock bei beschreibbarem Ordner: je eine einmalige Meldung
+// mit eigenem Text; ohne beschreibbaren Ordner keine über die Sperre.
+func TestUnreadableAndLockNotices(t *testing.T) {
+	b, w, _ := newChecked(t)
+	mark := b.mark()
+	w.OnStart(store.StartInfo{Mode: store.StartNormal, LockUnavailable: true})
+	settle(w)
+	if got := b.titles(mark); len(got) != 0 {
+		t.Errorf("Ordner nicht beschreibbar: %v", got)
+	}
+	w.OnStart(store.StartInfo{Mode: store.StartNormal, RuntimeUnreadable: true, SessionsUnreadable: true,
+		LockUnavailable: true, LockDirWritable: true})
+	settle(w)
+	got := b.titles(mark)
+	if !slices.Equal(got, []string{titleUnreadable, titleLock, titleUnreadable}) && !slices.Equal(got, []string{titleUnreadable, titleUnreadable, titleLock}) {
+		t.Errorf("gesendet: %v", got)
+	}
+	for _, m := range b.msgsSince(mark) {
+		body := m.Fields["body"]
+		if m.Fields["title"] == titleUnreadable && !strings.Contains(body, ".unreadable-*.json") {
+			t.Errorf("Lesefehler ohne den Namen der beiseitegelegten Datei: %s", body)
+		}
+		if strings.Contains(body, ".corrupt-") {
+			t.Errorf("Lesefehler als kaputt beschrieben: %s", body)
+		}
+	}
+	if len(b.pendingIDs()) != 0 {
+		t.Errorf("vorgemerkt: %v", b.pendingIDs())
+	}
 }

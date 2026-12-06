@@ -239,22 +239,3 @@ func multipartRequest(t *testing.T, fields map[string]string, cookie string) *ht
 	r.Header.Set("Cookie", "boss925_dashboard="+cookie)
 	return r
 }
-
-// withStatusPart setzt für die Dauer des Tests einen Teil der Antwort von
-// status (an StatusPart vorbei – das nimmt jeden Teil nur einmal).
-func withStatusPart(t *testing.T, name string, fn func(x *Ctx) any) {
-	t.Helper()
-	parts.mu.Lock()
-	old, had := parts.fns[name]
-	if !had {
-		parts.mu.Unlock()
-		t.Fatalf("kein Teil %q", name)
-	}
-	parts.fns[name] = fn
-	parts.mu.Unlock()
-	t.Cleanup(func() {
-		parts.mu.Lock()
-		parts.fns[name] = old
-		parts.mu.Unlock()
-	})
-}

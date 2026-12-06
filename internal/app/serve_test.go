@@ -209,10 +209,18 @@ func TestServeStartAndStop(t *testing.T) {
 		}
 
 		code, out, errOut := b.run("health")
+		// Der erste Start auf leerem Datenordner sagt es; der zweite nicht mehr.
+		fresh := ""
+		if round == 0 {
+			fresh = "hint=Gestartet mit leerem Datenordner " + b.state + " (keine Empfänger, kein Verlauf) – " +
+				"bei der ersten Einrichtung richtig; sonst zeigt state_dir auf den falschen Ordner oder die Daten gingen verloren: " +
+				"Sicherung zurückspielen (server/README.md)\n"
+		}
 		want := "running=1\nversion=test-1\nstate=normal\nsave_ok=1\nconfig_ok=1\n" +
 			// Ohne Empfänger und ohne Not-Liste: ein Alarm erreichte niemanden.
 			"alarm_mode=live\nalarm_source=config\nalarm_targets=0\nsend_guard=aus\n" +
 			"hint=Ein Alarm erreichte gerade niemanden – keine gültigen Empfänger und keine Not-Liste der Konfiguration (bark_keys_alarm)\n" +
+			fresh +
 			"hint=check_interval_seconds = 0 – keine selbsttätigen Prüf-Läufe: der Server meldet weder eine stumme Box noch andere Störungen\n"
 		if code != 0 || out != want || errOut != "" {
 			t.Errorf("health: %d\n%s%s", code, out, errOut)

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"fwalarm/internal/config"
 	"fwalarm/internal/core"
 	"fwalarm/internal/model"
 	"fwalarm/internal/mutes"
@@ -141,6 +140,6 @@ func commandID(raw string) int {
 // is_expected_box) – ein Bastel-Board mit demselben Token darf ihr keinen
 // wegschnappen. Leer: jedes.
 func expectedBox(boxDeviceID, device string) bool {
-	expected := config.TrimPHP(boxDeviceID)
-	return expected == "" || expected == config.TrimPHP(device)
+	expected := model.TrimPHP(boxDeviceID)
+	return expected == "" || expected == model.TrimPHP(device)
 }

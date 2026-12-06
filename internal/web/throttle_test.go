@@ -369,6 +369,45 @@ func TestThrottleClear(t *testing.T) {
 	}
 }
 
+// throttleRefund nimmt genau den gezählten Versuch zurück – aber nur im
+// Fenster, in dem er gezählt wurde: Lief es während der Passwortprüfung ab
+// und zählt inzwischen ein neues, bleibt dessen Zähler unberührt.
+func TestThrottleRefund(t *testing.T) {
+	c, clk, _ := storeCore(t)
+	const who = "203.0.113.5"
+	ThrottleHit(c, "login", who, 5, time.Minute)
+	h := ThrottleHit(c, "login", who, 5, time.Minute)
+	if h.Count != 2 || h.FirstAt != t0.Unix() {
+		t.Fatalf("gezählt: %+v", h)
+	}
+	throttleRefund(c, "login", who, h)
+	if e := throttleOf(c, "login")[who]; e.Count != 1 || e.FirstAt != t0.Unix() {
+		t.Errorf("zurückgenommen: %+v", e)
+	}
+	last := ThrottleHit(c, "login", who, 5, time.Minute)
+	throttleRefund(c, "login", who, Hit{Count: 1, FirstAt: t0.Unix()})
+	throttleRefund(c, "login", who, last)
+	if _, ok := throttleOf(c, "login")[who]; ok {
+		t.Error("Zähler 0, Eintrag noch da")
+	}
+
+	// Das Fenster läuft während der Prüfung ab, ein neuer Versuch beginnt ein
+	// neues: Die Rücknahme des alten Versuchs trifft es nicht.
+	old := ThrottleHit(c, "login", who, 5, time.Minute)
+	clk.Advance(2 * time.Minute)
+	ThrottleHit(c, "login", who, 5, time.Minute)
+	throttleRefund(c, "login", who, old)
+	if e := throttleOf(c, "login")[who]; e.Count != 1 || e.FirstAt != clk.Now().Unix() {
+		t.Errorf("neues Fenster angefasst: %+v", e)
+	}
+	// Nicht gezählt (Bremse voll): nichts zurückzunehmen.
+	before := c.Store.Runtime()
+	throttleRefund(c, "login", who, Hit{})
+	if c.Store.Runtime() != before {
+		t.Error("Rücknahme eines nicht gezählten Versuchs änderte etwas")
+	}
+}
+
 // Ein gesperrter oder nicht gezählter Versuch ändert nichts – auch nichts,
 // was gesichert werden müsste (unter einem Angriff schriebe der Server
 // sonst bei jedem Aufruf runtime.json).

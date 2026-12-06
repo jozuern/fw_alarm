@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"time"
 
-	"fwalarm/internal/config"
 	"fwalarm/internal/model"
 	"fwalarm/internal/web"
 )
@@ -137,7 +136,7 @@ type doneQuery struct {
 // vol auf 0–10). ok = done ist on oder off.
 func parseDone(r *http.Request) (q doneQuery, ok bool) {
 	raw, _ := web.Query(r, "done")
-	done := asciiLower(config.TrimPHP(raw))
+	done := asciiLower(model.TrimPHP(raw))
 	if done != "on" && done != "off" {
 		return q, false
 	}

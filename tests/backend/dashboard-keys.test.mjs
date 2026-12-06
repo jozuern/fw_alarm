@@ -29,7 +29,7 @@ const PHONE_KEY = 'phonekey0001';
 const STORAGE = {
   ok: false,
   code: 'storage',
-  message: 'Fehler: Datenordner nicht beschreibbar (Rechte des Web-Benutzers auf dem Server prüfen).',
+  message: 'Fehler: Datenordner nicht beschreibbar (Rechte des Dienst-Benutzers fwalarm auf dem Server prüfen).',
 };
 
 const list = () => admin.get('keys_list');

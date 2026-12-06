@@ -577,16 +577,17 @@ func TestRestartNotice(t *testing.T) {
 // Die Gründe im Text der Meldung (PHP: $reasons in api/status.php).
 func TestRestartWhy(t *testing.T) {
 	for reason, want := range map[string]string{
-		"panic":    "einem ABSTURZ (Panic)",
-		"task_wdt": "einem WATCHDOG-Reset",
-		"int_wdt":  "einem WATCHDOG-Reset",
-		"wdt":      "einem WATCHDOG-Reset",
-		"brownout": "einem SPANNUNGSEINBRUCH (Brownout) - Netzteil/Kabel pruefen",
-		"poweron":  "dem Einschalten",
-		"software": "einem Software-Neustart",
-		"external": "einem Reset per Taster",
-		"":         "unbekanntem Grund ()",
-		"Panic":    "unbekanntem Grund (Panic)",
+		"panic":     "einem ABSTURZ (Panic)",
+		"task_wdt":  "einem WATCHDOG-Reset",
+		"int_wdt":   "einem WATCHDOG-Reset",
+		"wdt":       "einem WATCHDOG-Reset",
+		"brownout":  "einem SPANNUNGSEINBRUCH (Brownout) - Netzteil/Kabel pruefen",
+		"poweron":   "dem Einschalten",
+		"software":  "einem Software-Neustart",
+		"external":  "einem Reset per Taster",
+		"deepsleep": "dem Aufwachen aus dem Tiefschlaf (Deep Sleep)",
+		"":          "unbekanntem Grund ()",
+		"Panic":     "unbekanntem Grund (Panic)",
 	} {
 		if got := restartWhy(reason); got != want {
 			t.Errorf("%q: %q, erwartet %q", reason, got, want)

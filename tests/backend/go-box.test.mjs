@@ -64,7 +64,6 @@ describe('Box-Protokoll (nur Go)', () => {
     const WATCHER = { watcher_token_sha256: sha256(WATCHER_TOKEN) };
     const LINES = ['ok', 'nonce', 'stored', 'box_age_s', 'cron_age_s', 'cron_configured', 'nas_send_failed'];
     const knock = (fields = {}) => postForm(`${backend.base}/api/alive.php`, { token: WATCHER_TOKEN, nonce: 'n1', ...fields });
-    const near = (actual, expected, slack = 3) => Math.abs(Number(actual) - expected) <= slack;
     const recent = (age) => Number(age) >= 0 && Number(age) <= 30;
     beforeEach(async () => { await backend.configure(WATCHER); });
 
@@ -83,19 +82,32 @@ describe('Box-Protokoll (nur Go)', () => {
       assert.ok(recent(r.kv.cron_age_s), `frisch: ${r.kv.cron_age_s}`);
     });
 
-    it('cron_age_s: vor dem ersten Lauf die Zeit seit dem Start, danach sein Alter', async () => {
+    it('cron_age_s: vor dem ersten Lauf die Zeit seit dem Start, danach sein Alter - ein Neustart setzt es nicht zurück', async () => {
+      const testStart = now();   // reset (beforeEach) begann kurz davor
       const first = Number((await knock()).kv.cron_age_s);
       assert.ok(recent(first), `vor dem ersten Lauf: ${first}`);
       await sleep(2100);
       const later = Number((await knock()).kv.cron_age_s);
       assert.ok(later >= first + 1 && recent(later), `die Zeit seit dem Start wächst: ${first} → ${later}`);
       await backend.runWatchdog();
+      const ran = now();
       const fresh = await knock();
       assert.equal(fresh.kv.cron_configured, '1');
       assert.ok(recent(fresh.kv.cron_age_s), `frisch: ${fresh.kv.cron_age_s}`);
+      await sleep(3100);
+      // Ein kurzer Neustart (keine Auszeit): weiter das Alter des Laufs, nicht
+      // die Zeit seit dem Neustart - sonst verdeckten häufige Neustarts einen
+      // hängenden Prüf-Lauf.
+      await backend.stopServer();
+      await backend.startServer();
+      const t0 = now();
+      const older = Number((await knock()).kv.cron_age_s);
+      assert.ok(older >= 3 && older <= now() - ran + 1, `nach dem Neustart: ${older} (gelaufen vor ${t0 - ran} s)`);
+      // Ein Lauf vor der Auszeit, nach der dieser Server (reset: ohne
+      // Lebenszeichen) anfing: gezählt ab diesem Anfang, nicht 1000 s.
       await backend.state.setMarks({ last_run_at: now() - 1000 });
-      const aged = await knock();
-      assert.ok(near(aged.kv.cron_age_s, 1000), `nach 1000 s: ${aged.kv.cron_age_s}`);
+      const aged = Number((await knock()).kv.cron_age_s);
+      assert.ok(recent(aged) && aged <= now() - testStart + 30, `Lauf vor der Auszeit: ${aged} (Test läuft seit ${now() - testStart} s)`);
     });
 
     it('cron_configured=0 ohne bark_key_status (leer und nur Leerzeichen)', async () => {

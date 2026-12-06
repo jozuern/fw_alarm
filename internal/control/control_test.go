@@ -39,7 +39,7 @@ func startServe(t *testing.T, sock string, h Hooks) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan error, 1)
-	go func() { ch <- Serve(ctx, sock, h, quiet()) }()
+	go func() { ch <- serveAt(ctx, sock, h, quiet()) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-ch; err != nil {
@@ -219,7 +219,7 @@ func TestControlStopEndsServe(t *testing.T) {
 		Health: func() Health { return Health{Version: "v", State: "normal", SaveOK: true, ConfigOK: true} },
 		Stop:   cancel,
 	}
-	go func() { done <- Serve(ctx, sock, h, quiet()) }()
+	go func() { done <- serveAt(ctx, sock, h, quiet()) }()
 	waitFor(t, "Start", func() bool { _, _, err := Call(sock, "health", time.Second); return err == nil })
 
 	out, ok, err := Call(sock, "stop", 5*time.Second)
@@ -283,7 +283,7 @@ func TestStaleControlSocket(t *testing.T) {
 			c.Close()
 		}
 	}()
-	if err := Serve(context.Background(), busy, healthy, quiet()); err == nil || !strings.Contains(err.Error(), "in Benutzung") {
+	if err := serveAt(context.Background(), busy, healthy, quiet()); err == nil || !strings.Contains(err.Error(), "in Benutzung") {
 		t.Errorf("belegter Socket: %v", err)
 	}
 	if _, err := os.Lstat(busy); err != nil {
@@ -296,7 +296,7 @@ func TestStaleControlSocket(t *testing.T) {
 	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Serve(context.Background(), file, healthy, quiet()); err == nil || !strings.Contains(err.Error(), "kein Socket") {
+	if err := serveAt(context.Background(), file, healthy, quiet()); err == nil || !strings.Contains(err.Error(), "kein Socket") {
 		t.Errorf("Datei statt Socket: %v", err)
 	}
 	if data, err := os.ReadFile(file); err != nil || string(data) != "{}" {
@@ -305,7 +305,7 @@ func TestStaleControlSocket(t *testing.T) {
 
 	// Zu lang für einen Unix-Socket: klare Meldung.
 	long := filepath.Join(dir, strings.Repeat("x", 120)+".sock")
-	if err := Serve(context.Background(), long, healthy, quiet()); err == nil || !strings.Contains(err.Error(), "zu lang") {
+	if err := serveAt(context.Background(), long, healthy, quiet()); err == nil || !strings.Contains(err.Error(), "zu lang") {
 		t.Errorf("zu langer Pfad: %v", err)
 	}
 }
@@ -327,7 +327,7 @@ func TestSocketLeavesSuccessorAlone(t *testing.T) {
 	healthy := Hooks{Health: func() Health { return Health{Version: "v", State: "normal", SaveOK: true, ConfigOK: true} }}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, sock, healthy, quiet()) }()
+	go func() { done <- serveAt(ctx, sock, healthy, quiet()) }()
 	waitFor(t, "Start", func() bool { _, _, err := Call(sock, "health", time.Second); return err == nil })
 
 	if err := os.Remove(sock); err != nil {
@@ -425,10 +425,20 @@ func TestStaleSocketWithoutPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	healthy := Hooks{Health: func() Health { return Health{Version: "v", State: "normal", SaveOK: true, ConfigOK: true} }}
-	if err := Serve(context.Background(), sock, healthy, quiet()); err == nil || !strings.Contains(err.Error(), "nicht gelöscht") {
+	if err := serveAt(context.Background(), sock, healthy, quiet()); err == nil || !strings.Contains(err.Error(), "nicht gelöscht") {
 		t.Errorf("Socket ohne Rechte: %v", err)
 	}
 	if _, err := os.Lstat(sock); err != nil {
 		t.Errorf("der Socket ohne Rechte wurde gelöscht: %v", err)
 	}
+}
+
+// serveAt: lauschen (ListenUnix) und beantworten (ServeListener) wie der
+// Start des Servers; ein Fehler beim Lauschen kommt sofort zurück.
+func serveAt(ctx context.Context, socketPath string, h Hooks, log *slog.Logger) error {
+	ln, err := ListenUnix(socketPath)
+	if err != nil {
+		return err
+	}
+	return ServeListener(ctx, ln, h, log)
 }

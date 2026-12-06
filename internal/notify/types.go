@@ -1,9 +1,9 @@
 // Package notify ist die EINE Stelle für Meldungen an den Admin (PHP: der
 // Abschnitt "MELDUNGEN AN DEN ADMIN" in lib/common.php): welche Arten es gibt
-// und was sich an ihnen einstellen lässt (Types, GlobalSpecs), wie der Admin
-// sie eingestellt hat (Settings) und der Versand, durch den jede Meldung an
-// den Status-Key geht (Send). Dazu die Info an einen betroffenen Empfänger
-// (SendTo) und die zwei Meldungen bei der Anmeldung (login.go).
+// und was sich an ihnen einstellen lässt (Types, die globalen Einstellungen),
+// wie der Admin sie eingestellt hat (Settings) und der Versand, durch den
+// jede Meldung an den Status-Key geht (Send). Dazu die Info an betroffene
+// Empfänger (SendToAll) und die zwei Meldungen bei der Anmeldung (login.go).
 //
 // Gespeichert wird nur, was der Admin ausdrücklich gewählt hat
 // (model.State.Notify, je Wert der Auswahl-Schlüssel als Text); alles andere
@@ -163,7 +163,7 @@ func withDefault(choices []Choice, def int, prefix string) []Choice {
 // OutsideWatcherConfigured: Ist der Außen-Wächter eingerichtet? Erkennbar am
 // Hash seines Tokens in der Konfiguration (PHP: outside_watcher_configured).
 func OutsideWatcherConfigured(cfg *config.Config) bool {
-	return config.TrimPHP(cfg.WatcherTokenSHA256) != ""
+	return model.TrimPHP(cfg.WatcherTokenSHA256) != ""
 }
 
 // Types liefert alle Arten von Meldungen in der Reihenfolge der Oberfläche
@@ -335,12 +335,10 @@ func typesFor(cfg *config.Config) []TypeDef {
 	return types
 }
 
-// GlobalSpecs liefert die Einstellungen, die für alle Arten gelten (PHP:
-// admin_notify_global_specs). Den Stellvertreter (extra_id) wählt der Admin
-// aus der gepflegten Empfängerliste – so wird hier kein weiterer Bark-Key
-// eingetippt und gespeichert.
-func GlobalSpecs(c *core.Core) []OptionDef { return globalSpecsFor(source(c)) }
-
+// globalSpecsFor liefert die Einstellungen, die für alle Arten gelten (PHP:
+// admin_notify_global_specs; nach außen über Settings). Den Stellvertreter
+// (extra_id) wählt der Admin aus der gepflegten Empfängerliste – so wird
+// hier kein weiterer Bark-Key eingetippt und gespeichert.
 func globalSpecsFor(st *model.State) []OptionDef {
 	hours := make([]Choice, 24)
 	for h := range hours {

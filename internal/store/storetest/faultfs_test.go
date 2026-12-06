@@ -3,6 +3,7 @@ package storetest_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -66,6 +67,18 @@ func TestBehavesLikeOSFS(t *testing.T) {
 		{"fehlende Datei entfernen", func(fsys store.FS, d string) (string, error) { return "", fsys.Remove(p(d, "fehlt")) }},
 		{"fehlende Datei lesen", func(fsys store.FS, d string) (string, error) {
 			_, err := fsys.ReadFile(p(d, "fehlt"))
+			return fmt.Sprint(errors.Is(err, errNotExist)), nil
+		}},
+		{"am Stück lesen", func(fsys store.FS, d string) (string, error) {
+			r, err := fsys.Open(p(d, "a"))
+			if err != nil {
+				return "", err
+			}
+			b, err := io.ReadAll(r)
+			return string(b), errors.Join(err, r.Close())
+		}},
+		{"fehlende Datei am Stück lesen", func(fsys store.FS, d string) (string, error) {
+			_, err := fsys.Open(p(d, "fehlt"))
 			return fmt.Sprint(errors.Is(err, errNotExist)), nil
 		}},
 		{"umbenennen, Quelle fehlt", func(fsys store.FS, d string) (string, error) { return "", fsys.Rename(p(d, "fehlt"), p(d, "a")) }},

@@ -56,7 +56,10 @@ func boxOfflineSection(ctx context.Context, w *Watcher, now time.Time, p *pass) 
 	// offline – auch wenn die Schwelle inzwischen hochgesetzt wurde (sonst
 	// käme ein falsches "wieder ONLINE").
 	noNewPush := notified && seenAt <= wa.OfflineSeenAt
-	offline := age > p.threshold || noNewPush
+	// Die Schwelle: läuft laut Push eine Alarm-Zustellung der Box, mindestens
+	// 600 s – wie im Dashboard (model.OfflineAfter).
+	threshold := p.offlineAfter(rt.Box)
+	offline := age > threshold || noNewPush
 	// Die Auszeit-Regel gilt für die Schwelle; Text und Verlaufseintrag sagen,
 	// wie alt der letzte Status wirklich ist (wie PHP) – nach einer Auszeit
 	// des Servers sonst "seit 12 min" bei einem Status von vor Stunden.
@@ -85,7 +88,7 @@ func boxOfflineSection(ctx context.Context, w *Watcher, now time.Time, p *pass) 
 	case offline && !notified:
 		// watcherKnown: über die Brücke, eingerichtet und je gesehen.
 		if watcherKnown && watcherSilent > bridgeWatcherAlive && watcherSilent <= bridgeWatcherSilent &&
-			age-p.threshold < bridgeWaitMax {
+			age-threshold < bridgeWaitMax {
 			return waitToken
 		}
 		ok, off := p.notify(ctx, w, notify.KindBoxOffline, "Alarm-Box OFFLINE", body, now)

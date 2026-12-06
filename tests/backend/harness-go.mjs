@@ -36,7 +36,21 @@
 //
 // Keine Konfiguration, die der Server liest, zeigt je auf einen fremden
 // Bark-Server: ein Wächter ohne Ausnahme über configure, writeRawConfig,
-// backend.files.write und .corrupt (Regeln unten bei HOST_RULE). Dateinamen
+// backend.files.write und .corrupt (Regeln unten bei HOST_RULE). Dahinter
+// prüft der Server selbst: Jedes fw-alarm, das der Treiber startet, bekommt
+// FW_ALARM_REQUIRE_BARK_HOST = die Adresse der Bark-Attrappe (jede andere
+// Fassung ist für ihn fehlerhaft) – außer, die Konfiguration, die es liest,
+// trägt bark_host = "" (sendet nichts; die Variable ließe nur genau einen
+// Wert zu). Wechselt configure oder writeRawConfig bei laufendem Server auf
+// bark_host = "", startet der Treiber ihn ohne die Variable neu (sonst
+// lehnte er die Fassung ab); zurück auf die Attrappe bleibt er so, bis zum
+// nächsten Start.
+//
+// Neuanfang: Startet der Server auf einem leeren Datenordner, meldet er das
+// einmal an den Status-Key ("Dashboard: mit leerem Datenordner gestartet").
+// Der Treiber wartet darauf (höchstens 5 s) und nimmt die Meldung aus der
+// Bark-Attrappe heraus – sonst stünde sie in jedem Test nach reset();
+// backend.freshNotices() liefert die herausgenommenen. Dateinamen
 // in backend.files gibt es nur in einer Schreibweise; backend.cli lässt eine
 // eigene Konfiguration nur check-config durch.
 //
@@ -84,6 +98,9 @@ const START_TIMEOUT_MS = 15000;     // bis der Server antwortet
 const PORT_BUSY_RETRY_MS = 10000;   // so lange erneut versuchen, solange der Port noch belegt ist
 const EXIT_AFTER_STOP_MS = 10000;   // nach fw-alarm stop muss der Prozess fort sein
 const RAW_CONFIG_WAIT_MS = 10000;   // writeRawConfig: so lange auf das Urteil des Servers warten
+const FRESH_WAIT_MS = 5000;         // so lange auf die Meldung über einen Neuanfang warten
+const FRESH_TITLE = 'Dashboard: mit leerem Datenordner gestartet';
+const REQUIRE_HOST_ENV = 'FW_ALARM_REQUIRE_BARK_HOST';
 const LOG_KEEP = 200000;
 // Was nach einem Neustart sonst woanders hinzeigte (Datenordner, Port,
 // Steuer-Zugang): configure() lehnt diese Schlüssel ab, eine gültige rohe
@@ -328,9 +345,42 @@ export async function startGo(root, bark, options = {}) {
     if (SERVER_COMMANDS.has(args[0])) flags.push('--last-good', lastGoodPath);
     return flags;
   };
+  // Der Wert der bark_host-Zeile eines Konfigurationstexts (Wächter: es gibt
+  // genau eine) – null, wenn der Text keine trägt.
+  const hostOfText = (text) => {
+    const line = String(text).split('\n').map((l) => l.replace(/\r$/, '')).find((l) => BENCH_HOST_LINE.test(l));
+    return line ? JSON.parse(line.slice(line.indexOf('=') + 1).trim()) : null;
+  };
+  const hostOfFile = (path) => {
+    try { return hostOfText(readFileSync(path, 'utf8')); } catch { return null; }
+  };
+  // Die Umgebung eines fw-alarm, das die Konfiguration mit diesem bark_host
+  // liest: mit FW_ALARM_REQUIRE_BARK_HOST = Attrappe, außer bei bark_host = ""
+  // (dann ohne – auch eine von außen gesetzte gilt dann nicht).
+  const envFor = (host) => {
+    const env = { ...process.env };
+    delete env[REQUIRE_HOST_ENV];
+    if (host !== '') env[REQUIRE_HOST_ENV] = bark.base;
+    return env;
+  };
+  // Die Umgebung eines Befehls: check-config mit eigener Datei (ein Test oder
+  // die Vorhersage von writeRawConfig) liest und urteilt nur – ohne die
+  // Variable, sonst sagte es nichts über den Parser. Alle anderen lesen die
+  // Konfiguration des Prüfstands (oder ihre Kopie) wie der laufende Server:
+  // mit seiner Umgebung, steht er, nach der bark_host-Zeile von config.toml.
+  const envOf = (args) => {
+    if (args[0] === 'check-config') {
+      for (let i = 1; i < args.length; i++) {
+        const m = /^--?config(?:=(.*))?$/.exec(args[i]);
+        if (m && (m[1] ?? args[i + 1]) !== configPath) return envFor('');
+      }
+    }
+    return envFor(alive && serverHost !== null ? serverHost : hostOfFile(configPath));
+  };
   // Ein Befehl; liefert { code, stdout, stderr } (code null = abgebrochen).
   const run = (args, timeoutMs) => new Promise((resolve) => {
-    execFile(bin, args, { cwd: root, encoding: 'utf8', timeout: timeoutMs, windowsHide: true, maxBuffer: 16 << 20 },
+    execFile(bin, args, { cwd: root, encoding: 'utf8', timeout: timeoutMs, windowsHide: true, maxBuffer: 16 << 20,
+      env: envOf(args) },
       (error, stdout, stderr) => {
         let code = 0;
         if (error) code = Number.isInteger(error.code) ? error.code : null;
@@ -375,6 +425,8 @@ export async function startGo(root, bark, options = {}) {
   let alive = false;
   let expectUnhealthy = false;   // nach Absicht Kaputtes: Start ohne Gesundheitsprüfung
   let configBroken = false;      // config.toml ist (nach Absicht) fehlerhaft
+  let serverHost = null;         // bark_host beim Start des laufenden Servers ("" = ohne FW_ALARM_REQUIRE_BARK_HOST)
+  const freshNotices = [];       // herausgenommene Meldungen über einen Neuanfang
   const failed = new Set();      // gestörte Teile (storage.fail)
   let historyPieces = [];        // was von history.jsonl in beiseite/ liegt, in der Reihenfolge des Entstehens
   let asideSeq = 0;              // laufende Nummer für Namen in beiseite/ (nie zweimal derselbe)
@@ -389,8 +441,9 @@ export async function startGo(root, bark, options = {}) {
 
   // Ein Startversuch: 'up', oder { code, busy, text } wenn der Prozess endete.
   const spawnOnce = async () => {
+    serverHost = hostOfFile(configPath);
     const mine = spawn(bin, ['serve', ...flagsFor(['serve'])], {
-      cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: envFor(serverHost),
     });
     let text = '';
     const onData = (chunk) => {
@@ -474,6 +527,7 @@ export async function startGo(root, bark, options = {}) {
       const outcome = await spawnOnce();
       if (outcome.up) {
         await checkStarted(corruptBefore, emptyBefore, outcome.text);
+        if (emptyBefore) await absorbFreshNotice();
         return;
       }
       if (outcome.busy && Date.now() < busyUntil) {
@@ -481,6 +535,25 @@ export async function startGo(root, bark, options = {}) {
         continue;
       }
       throw new Error(`Go-Server startet nicht (Port ${port}, Rückgabe ${outcome.code}):\n${outcome.text}`);
+    }
+  };
+
+  // Die Meldung über den Neuanfang aus der Bark-Attrappe nehmen (siehe
+  // oben). Ohne Status-Key in der Konfiguration kommt keine; scheitert sie
+  // bei der Attrappe (ein Test lässt Bark scheitern), auch nicht – dann
+  // höchstens FRESH_WAIT_MS gewartet.
+  const absorbFreshNotice = async () => {
+    const m = /^bark_key_status = (".*")$/m.exec(readFileSync(configPath, 'utf8'));
+    if (!m || JSON.parse(m[1]).trim() === '') return;
+    const end = Date.now() + FRESH_WAIT_MS;
+    for (;;) {
+      const i = bark.requests.findIndex((r) => r.fields.title === FRESH_TITLE);
+      if (i >= 0) {
+        freshNotices.push(...bark.requests.splice(i, 1));
+        return;
+      }
+      if (Date.now() > end) return;
+      await sleep(20);
     }
   };
 
@@ -520,6 +593,10 @@ export async function startGo(root, bark, options = {}) {
     queue = next.catch(() => { /* der Fehler gehört dem Aufrufer */ });
     return next;
   };
+
+  // Läuft der Server mit FW_ALARM_REQUIRE_BARK_HOST, nähme er eine Fassung
+  // mit bark_host = "" nicht an: neu starten (ohne die Variable).
+  const needsRestartFor = (host) => host === '' && serverHost !== '';
 
   // ---- Konfiguration ------------------------------------------------------
   // Der Text der Fassung des Prüfstands mit overrides. Ein überschriebener
@@ -1024,6 +1101,9 @@ export async function startGo(root, bark, options = {}) {
     files,
     words: { configFile: 'config.toml' },
     serverLog: () => log,
+    // Die Meldungen über einen Neuanfang, die der Treiber aus der
+    // Bark-Attrappe nahm (älteste zuerst).
+    freshNotices: () => [...freshNotices],
     cli: testCli,
     health,
     startServer: (opts = {}) => serial(async () => {
@@ -1040,6 +1120,10 @@ export async function startGo(root, bark, options = {}) {
     // schreiben, dann fw-alarm reload (bzw. check-config, steht der Server).
     configure: (overrides = {}) => serial(async () => {
       writeConfig(overrides);
+      if (alive && needsRestartFor(hostOfFile(configPath))) {
+        await halt();
+        await launch();
+      }
       const r = alive ? await cli(['reload'], { timeoutMs: 20000 }) : await cli(['check-config']);
       configBroken = r.code !== 0;
       if (configBroken) {
@@ -1075,6 +1159,10 @@ export async function startGo(root, bark, options = {}) {
       const judged = (h) => (valid ? h.config_ok === '1' && lastGood() === text : h.config_ok === '0');
       writeFileSync(configPath, text);
       configBroken = !valid;
+      if (alive && valid && needsRestartFor(hostOfText(text))) {
+        await halt();
+        await launch();
+      }
       if (!alive) return health();
       const end = Date.now() + RAW_CONFIG_WAIT_MS;
       for (;;) {

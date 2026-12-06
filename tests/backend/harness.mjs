@@ -74,32 +74,46 @@ export function freePort() {
 // bark.respond = (anfrage) => ({status: 503}) alles überschreiben (null =
 // Standard); dazu headers (Kopfzeilen der Antwort, z.B. location) und body
 // (Rumpf statt der kleinen JSON-Antwort).
+//
+// Die Form prüft sie wie der echte Bark-Server sie erwartet: POST an
+// /<Key> (genau ein Abschnitt, der Key nicht leer), Rumpf
+// application/x-www-form-urlencoded, kein device_key im Rumpf. Eine Anfrage,
+// die davon abweicht, wird trotzdem gemerkt (mit problems), mit 400
+// beantwortet und in bark.violations festgehalten – backend.stop() wirft
+// dann (clear() löscht sie nicht): Ein Fehler des Servers in der Form fiele
+// sonst in keinem Test auf.
 export async function startBarkMock() {
-  const mock = { requests: [], slowMs: 1500, respond: null };
+  const mock = { requests: [], violations: [], slowMs: 1500, respond: null };
   const sockets = new Set();
   const server = createServer((req, res) => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
       const url = new URL(req.url, 'http://bark.invalid');
-      const segments = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+      const rawSegments = url.pathname.split('/').slice(1);
+      let segments = [];
+      try { segments = rawSegments.map(decodeURIComponent); } catch { segments = rawSegments; }
       const raw = Buffer.concat(chunks).toString('utf8');
-      let fields = {};
-      if (String(req.headers['content-type'] || '').includes('json')) {
-        try { fields = JSON.parse(raw) || {}; } catch { fields = {}; }
-      } else {
-        fields = Object.fromEntries(new URLSearchParams(raw));
-      }
-      for (const [k, v] of url.searchParams) if (!(k in fields)) fields[k] = v;
-      const key = String(fields.device_key ?? segments[0] ?? '');
-      delete fields.device_key;
+      const type = String(req.headers['content-type'] || '');
+      const fields = Object.fromEntries(new URLSearchParams(raw));
+      const key = String(segments[0] ?? '');
+      const problems = [];
+      if (req.method !== 'POST') problems.push(`Methode ${req.method} statt POST`);
+      if (segments.length !== 1) problems.push(`Pfad ${url.pathname} statt /<Key>`);
+      if (key === '') problems.push('leerer Key');
+      if (url.search !== '') problems.push(`Felder in der Adresse (${url.search})`);
+      if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(type)) problems.push(`Content-Type "${type}"`);
+      if ('device_key' in fields) problems.push('device_key im Rumpf');
       res.setHeader('content-type', 'application/json');
-      if (key === '') {
-        res.end('{"code":200,"message":"success"}');
+      const entry = { t: Date.now(), key, fields, method: req.method };
+      if (problems.length) entry.problems = problems;
+      mock.requests.push(entry);
+      if (problems.length) {
+        mock.violations.push({ path: url.pathname, problems });
+        res.statusCode = 400;
+        res.end('{"code":400,"message":"Form der Anfrage falsch (Attrappe)"}');
         return;
       }
-      const entry = { t: Date.now(), key, fields, method: req.method };
-      mock.requests.push(entry);
       let plan = mock.respond ? mock.respond(entry) : null;
       if (plan == null) {
         if (key.startsWith('fail')) plan = { status: 500 };
@@ -463,6 +477,9 @@ function contractHelpers(kind, part, impl, inputs) {
 //                          kennt) --last-good des Prüfstands
 //   files                  der Datenordner roh (nur go-*.test.mjs)
 //   startServer({ expectUnhealthy: true })  nach Absicht Kaputtem starten
+//   freshNotices()         die Meldungen über einen Neuanfang (leerer
+//                          Datenordner), die der Treiber aus der Bark-Attrappe
+//                          nahm – jeder Start auf leerem Datenordner sendet eine
 // Ohne Ausnahme gilt: Jeder Konfigurationstext, gültig oder kaputt, trägt
 // genau eine Zeile bark_host = "http://127.0.0.1:<port>" (oder bark_host = "") und
 // sonst nirgends bark_host vor einem =, nie """ oder ''' - configure, writeRawConfig
@@ -546,6 +563,9 @@ export async function startBackend(options = {}) {
         if (!process.env.FW_KEEP) {
           rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
         }
+      }
+      if (bark.violations.length) {
+        throw new Error(`Bark-Anfragen in falscher Form: ${JSON.stringify(bark.violations)}`);
       }
     },
   };

@@ -182,13 +182,27 @@ func TestAliveAnswer(t *testing.T) {
 	// Box, letzter voller Lauf, Status-Key, gescheiterte Meldung.
 	b.c.Store.UpdateRuntime(func(d *model.Runtime) {
 		d.Box = &model.BoxStatus{SeenAt: b.clk.Now().Unix() - 500}
-		d.Watch.LastRunAt = b.clk.Now().Unix() - 1000
+		d.Watch.LastRunAt = b.clk.Now().Unix() - 30
 		d.Watch.LastSendOkAt, d.Watch.LastSendFailedAt = 5, 7
 	})
 	got := kv(b.knock().Body.String())
-	if got["box_age_s"] != "500" || got["cron_age_s"] != "1000" || got["nas_send_failed"] != "1" {
+	if got["box_age_s"] != "500" || got["cron_age_s"] != "30" || got["nas_send_failed"] != "1" {
 		t.Errorf("Alter: %v", got)
 	}
+	// Ein Lauf vor dem Start, ohne Auszeit (silence_from älter): sein Alter –
+	// ein bloßer Neustart setzt die Zählung nicht zurück.
+	b.c.Store.UpdateRuntime(func(d *model.Runtime) {
+		d.Watch.LastRunAt, d.SilenceFrom = b.clk.Now().Unix()-1000, b.clk.Now().Unix()-5000
+	})
+	if got := kv(b.knock().Body.String())["cron_age_s"]; got != "1000" {
+		t.Errorf("Lauf vor einem Neustart: cron_age_s=%s, erwartet 1000", got)
+	}
+	// Nach einer Auszeit (silence_from = Start danach): ab dem Start, 42 s.
+	b.c.Store.UpdateRuntime(func(d *model.Runtime) { d.SilenceFrom = t0.Unix() })
+	if got := kv(b.knock().Body.String())["cron_age_s"]; got != "42" {
+		t.Errorf("Lauf vor einer Auszeit: cron_age_s=%s, erwartet 42 (seit dem Start)", got)
+	}
+	b.c.Store.UpdateRuntime(func(d *model.Runtime) { d.SilenceFrom = 0 })
 	for _, tc := range []struct{ ok, failed int64 }{{7, 5}, {7, 7}, {7, 0}, {0, 0}} {
 		b.c.Store.UpdateRuntime(func(d *model.Runtime) { d.Watch.LastSendOkAt, d.Watch.LastSendFailedAt = tc.ok, tc.failed })
 		if got := kv(b.knock().Body.String())["nas_send_failed"]; got != "0" {

@@ -61,7 +61,7 @@ func ValidLabel(s string) bool {
 // bereinigte Nummer ("" = keine) und ob sie gültig ist: 3–30 Zeichen aus
 // Ziffern, + - / ( ) und Leerzeichen (PHP: normalize_phone).
 func NormalizePhone(s string) (string, bool) {
-	p := phpTrim(s)
+	p := TrimPHP(s)
 	if p == "" {
 		return "", true
 	}
@@ -95,7 +95,7 @@ func (s *State) Effective(now time.Time, muteMax int) []Target {
 	list := make([]Target, 0, min(len(s.Recipients), MaxRecipients))
 	byKey := make(map[string]int, len(s.Recipients))
 	for _, r := range s.Recipients {
-		key := phpTrim(r.Key)
+		key := TrimPHP(r.Key)
 		if !ValidKey(key) {
 			continue
 		}
@@ -115,7 +115,7 @@ func (s *State) Effective(now time.Time, muteMax int) []Target {
 		})
 	}
 	if s.Demo.Enabled {
-		key := phpTrim(s.Demo.Key)
+		key := TrimPHP(s.Demo.Key)
 		if ValidKey(key) {
 			if i, ok := byKey[key]; ok {
 				return []Target{list[i]}
@@ -157,8 +157,11 @@ func (s *State) Find(id int) *Recipient {
 	return nil
 }
 
-// phpTrim entfernt, was PHPs trim() entfernt: " \t\n\r\0\x0B".
-func phpTrim(s string) string { return strings.Trim(s, " \t\n\r\x00\x0b") }
+// TrimPHP entfernt, was PHPs trim() entfernt: " \t\n\r\0\x0B" (nicht mehr –
+// z.B. kein geschütztes Leerzeichen). Die eine Fassung dieser Regel: für
+// Keys, Werte aus der Konfiguration, Formularfelder und Kopfzeilen, die PHP
+// vor dem Vergleich so bereinigte.
+func TrimPHP(s string) string { return strings.Trim(s, " \t\n\r\x00\x0b") }
 
 // MaskKey: nur die ersten 4 Bytes eines Keys plus "..." – Keys sind
 // Geheimnisse (PHP: mask_bark_key, dort substr, also Bytes). Die einzige

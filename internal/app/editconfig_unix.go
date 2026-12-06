@@ -5,7 +5,6 @@ package app
 import (
 	"io/fs"
 	"os"
-	"path/filepath"
 	"syscall"
 )
 
@@ -35,18 +34,4 @@ func copyOwner(path string, info fs.FileInfo) error {
 		return nil
 	}
 	return os.Chown(path, uid, gid)
-}
-
-// syncParent sichert den Ordner von path (das Umbenennen übersteht dann
-// einen Stromausfall).
-func syncParent(path string) error {
-	d, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	serr := d.Sync()
-	if cerr := d.Close(); serr == nil {
-		serr = cerr
-	}
-	return serr
 }

@@ -8,6 +8,7 @@ import (
 
 	"fwalarm/internal/config"
 	"fwalarm/internal/core"
+	"fwalarm/internal/model"
 	"fwalarm/internal/notify"
 	"fwalarm/internal/store"
 	"fwalarm/internal/textde"
@@ -17,9 +18,10 @@ import (
 // früheren PHP-Wächter cron/check_offline.php, in derselben Reihenfolge und mit
 // denselben Kennwörtern: Selbsttest des Speichers → Box offline/wieder da →
 // Demo-Modus → Stumme (täglich) → dauerhaft Stumme (wöchentlich) →
-// Auffälligkeiten an der Box → Wochenbericht → Außen-Wächter; danach die
-// Aufräumarbeiten des Watchers. Der Minutentakt prüft nur "Box offline/wieder
-// da".
+// Auffälligkeiten an der Box → Wochenbericht → Außen-Wächter → Störungen des
+// Servers selbst (ownfaults.go); danach die Aufräumarbeiten des Watchers. Der
+// Minutentakt prüft "Box offline/wieder da" und versucht die Meldungen über
+// Störungen des Servers selbst (Notbetrieb, Konfiguration, vorgemerkte).
 //
 // Die drei Ausfall-Abläufe (Speicher, Box, Außen-Wächter) folgen denselben
 // Regeln (CLAUDE.md, "Meldungen an den Admin"): erste Meldung nur bei
@@ -82,7 +84,7 @@ type pass struct {
 	disabled   bool            // kein Status-Key: nichts prüfen, nichts melden
 	set        notify.Resolved // Einstellungen "Meldungen an mich", einmal je Lauf
 	loc        *time.Location  // Zeitzone der Konfiguration (Zeitstempel, Wochentag)
-	threshold  int64           // Schwelle "Box offline" in s
+	threshold  int64           // Schwelle "Box offline" in s (ohne Zustellung der Box; offlineAfter)
 	suppressed []string        // Arten, die fällig waren, aber abgeschaltet sind
 	cfg        *config.Config  // Konfiguration des Laufs
 	c          *core.Core
@@ -95,7 +97,7 @@ func newPass(c *core.Core) *pass {
 	// als sie (PHP: max(offline_after_seconds, offline_after_s)).
 	threshold := int64(max(cfg.OfflineAfterSeconds, set.Types[notify.KindBoxOffline].Int("offline_after_s")))
 	return &pass{
-		disabled:  config.TrimPHP(cfg.BarkKeyStatus) == "",
+		disabled:  model.TrimPHP(cfg.BarkKeyStatus) == "",
 		set:       set,
 		loc:       cfg.Location(),
 		threshold: threshold,
@@ -117,6 +119,13 @@ func (p *pass) notify(ctx context.Context, w *Watcher, kind, title, body string,
 		return true, true
 	}
 	return res == notify.Sent, false
+}
+
+// offlineAfter: die Schwelle "Box offline" in s für den letzten Push box –
+// threshold, während einer Alarm-Zustellung der Box mindestens 600 s
+// (model.OfflineAfter, dieselbe Regel wie die Anzeige im Dashboard).
+func (p *pass) offlineAfter(box *model.BoxStatus) int64 {
+	return int64(model.OfflineAfter(box, int(p.threshold)))
 }
 
 // kind: die Einstellungen einer Art in diesem Lauf.
@@ -155,7 +164,8 @@ func (k *Checks) end(_ context.Context, w *Watcher, _ time.Time) string {
 	return "OHNE_PUSH (im Dashboard abgeschaltet): " + strings.Join(p.suppressed, ", ")
 }
 
-// minute: der Minutentakt – nur "Box offline/wieder da", mit eigenem Lauf.
+// minute: "Box offline/wieder da" im Minutentakt, mit eigenem Lauf (die
+// Störungen des Servers hängt Register als eigenen Abschnitt daneben).
 func (k *Checks) minute(ctx context.Context, w *Watcher, now time.Time) string {
 	p := newPass(w.c)
 	if p.disabled {

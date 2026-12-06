@@ -19,7 +19,6 @@ import (
 	"sync"
 	"time"
 
-	"fwalarm/internal/config"
 	"fwalarm/internal/core"
 	"fwalarm/internal/model"
 	"fwalarm/internal/mutes"
@@ -58,7 +57,9 @@ type Watcher struct {
 	full    []Section // Abschnitte des vollen Laufs, in der Reihenfolge von AddFull
 	minute  []Section // Abschnitte des Minutentakts
 	current *flight   // der laufende volle Lauf (nil = keiner)
-	flights sync.WaitGroup
+	// startCause: die Ursache eines Notbetriebs aus store.Open (OnStart).
+	startCause string
+	flights    sync.WaitGroup
 
 	// runMu: Voller Lauf und Minutentakt laufen nie zugleich.
 	runMu sync.Mutex
@@ -73,17 +74,11 @@ type flight struct {
 }
 
 // New baut den Prüf-Lauf für c; startedAt ist der Start des Servers (für die
-// Auszeit-Regel und CronAge). Er läuft erst mit Run.
+// Auszeit-Regel). Er läuft erst mit Run.
 func New(c *core.Core, startedAt time.Time) *Watcher {
 	life, end := context.WithCancel(context.Background())
 	return &Watcher{c: c, startedAt: startedAt, life: life, endLife: end}
 }
-
-// Core liefert den Core des Servers (für die Abschnitte).
-func (w *Watcher) Core() *core.Core { return w.c }
-
-// StartedAt ist der Start des Servers.
-func (w *Watcher) StartedAt() time.Time { return w.startedAt }
 
 // AddFull hängt einen Abschnitt an den vollen Lauf (vor die Aufräumarbeiten,
 // die jeder volle Lauf zuletzt tut).
@@ -377,24 +372,9 @@ func (w *Watcher) blocked(kind string, now time.Time) bool {
 // offNow: Lieferte notify.Send jetzt "off" (kein Status-Key, oder die – bekannte
 // – Art ist abgeschaltet)? Eine unbekannte Art ist nie "off".
 func (w *Watcher) offNow(kind string) bool {
-	if config.TrimPHP(w.c.Cfg().BarkKeyStatus) == "" {
+	if model.TrimPHP(w.c.Cfg().BarkKeyStatus) == "" {
 		return true
 	}
 	ks, known := notify.Settings(w.c).Types[kind]
 	return known && !ks.Enabled
-}
-
-// CronAge ist cron_age_s für api/alive.php: das Alter des letzten
-// abgeschlossenen vollen Laufs in Sekunden.
-// Gehalten wird er in runtime.json (last_run_at, gesetzt am Ende jedes
-// vollen Laufs) – vor dem ersten Lauf nach einem Start gilt so der letzte
-// aus der Zeit davor; gab es nie einen, die Zeit seit dem Start (nie -1:
-// "noch nie" löste beim Außen-Wächter eine Geister-Meldung aus). Ein Lauf
-// in der Zukunft zählt als jetzt (0).
-func CronAge(c *core.Core, startedAt, now time.Time) int64 {
-	ref := startedAt.Unix()
-	if last := c.Store.Runtime().Watch.LastRunAt; last > 0 {
-		ref = last
-	}
-	return max(0, now.Unix()-ref)
 }

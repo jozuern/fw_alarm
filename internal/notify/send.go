@@ -5,7 +5,6 @@ import (
 	"strconv"
 
 	"fwalarm/internal/bark"
-	"fwalarm/internal/config"
 	"fwalarm/internal/core"
 	"fwalarm/internal/model"
 )
@@ -64,7 +63,7 @@ type Used struct {
 func Send(ctx context.Context, c *core.Core, kind, title, body string, force bool) (result string, used Used) {
 	cfg := c.Cfg()
 	st := source(c) // im Notbetrieb die Not-Kopie
-	key := config.TrimPHP(cfg.BarkKeyStatus)
+	key := model.TrimPHP(cfg.BarkKeyStatus)
 	set := resolve(cfg, st)
 	row, known := set.Types[kind]
 	if !known {
@@ -120,7 +119,7 @@ func deputyKey(st *model.State, extraID string) string {
 	}
 	for _, r := range st.Recipients {
 		if r.ID == id {
-			if k := config.TrimPHP(r.Key); model.ValidKey(k) {
+			if k := model.TrimPHP(r.Key); model.ValidKey(k) {
 				return k
 			}
 			return ""
@@ -129,21 +128,13 @@ func deputyKey(st *model.State, extraID string) string {
 	return ""
 }
 
-// SendTo schickt eine leise Meldung (level=passive) an EINEN Key (PHP:
-// bark_send_status) – nur noch für die Info an einen BETROFFENEN Empfänger
-// (die automatische Laut-Rückschaltung). Texte als ASCII, höchstens 2
-// Versuche; ein unbrauchbarer Key wird gar nicht erst versucht. true = Bark
-// hat angenommen.
-func SendTo(ctx context.Context, c *core.Core, key, title, body string) bool {
-	return SendToAll(ctx, c, []string{key}, title, body)[0]
-}
-
-// SendToAll schickt dieselbe leise Meldung an mehrere Keys – alle zugleich in
-// EINEM Versand (PHP expire_stale_mutes: ein bark_post_many für alle
-// Betroffenen; nacheinander hielte das bei gestörtem Bark minutenlang auf).
-// Regeln wie SendTo; ein unbrauchbarer Key wird nicht versucht und hält die
-// anderen nicht auf. Je Key (in derselben Reihenfolge): true = Bark hat
-// angenommen.
+// SendToAll schickt eine leise Meldung (level=passive, PHP:
+// bark_send_status) an die BETROFFENEN Empfänger der automatischen
+// Laut-Rückschaltung – alle zugleich in EINEM Versand (PHP
+// expire_stale_mutes: ein bark_post_many für alle; nacheinander hielte das
+// bei gestörtem Bark minutenlang auf). Texte als ASCII, höchstens 2
+// Versuche; ein unbrauchbarer Key wird nicht versucht und hält die anderen
+// nicht auf. Je Key (in derselben Reihenfolge): true = Bark hat angenommen.
 func SendToAll(ctx context.Context, c *core.Core, keys []string, title, body string) []bool {
 	out := make([]bool, len(keys))
 	fields := map[string]string{"title": bark.ASCII(title), "body": bark.ASCII(body), "level": "passive"}

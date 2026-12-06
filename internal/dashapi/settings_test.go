@@ -88,7 +88,7 @@ func TestStorageSentences(t *testing.T) {
 		{"action", "settings_set", "key", "mute_max_seconds", "value", "7200"},
 	} {
 		code, body := admin.do(kv...)
-		if code != 500 || body != phpText(`{"ok":false,"code":"storage","message":"Fehler: Datenordner nicht beschreibbar (Rechte des Web-Benutzers auf dem Server prüfen)."}`) {
+		if code != 500 || body != phpText(`{"ok":false,"code":"storage","message":"Fehler: Datenordner nicht beschreibbar (Rechte des Dienst-Benutzers fwalarm auf dem Server prüfen)."}`) {
 			t.Errorf("%v: %d %s", kv, code, body)
 		}
 	}

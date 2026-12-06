@@ -7,6 +7,8 @@
 // Verlaufseintrag. Diese Datei braucht außer Anmelden nur die Aktion status
 // und abgelehnte Aufrufe.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
   READER, postForm, request, session, settle, startBackend,
@@ -28,36 +30,22 @@ beforeEach(async () => {
   reader = await session(backend, READER);
 });
 
-// Abschrift der Zugangstabelle (internal/dashapi/actions.go, früher
-// DASHBOARD_ACTIONS in dashboard_api.php).
-const ACTIONS = {
-  // Lesen (auch per GET)
-  status:                  { post: false, csrf: false, admin: false },
-  keys_list:               { post: false, csrf: false, admin: false },
-  log_view:                { post: false, csrf: false, admin: false },
-  // lesend, aber nur für den Admin
-  notify_list:             { post: false, csrf: false, admin: true },
-  settings_list:           { post: false, csrf: false, admin: true },
-  // Ändern/Auslösen
-  enqueue:                 { post: true, csrf: true, admin: true },
-  cancel:                  { post: true, csrf: true, admin: true },
-  demo_set:                { post: true, csrf: true, admin: true },
-  keys_add:                { post: true, csrf: true, admin: true },
-  keys_delete:             { post: true, csrf: true, admin: true },
-  keys_rename:             { post: true, csrf: true, admin: true },
-  keys_replace_key:        { post: true, csrf: true, admin: true },
-  keys_set_phone:          { post: true, csrf: true, admin: true },
-  keys_new_mute_token:     { post: true, csrf: true, admin: true },
-  keys_mute:               { post: true, csrf: true, admin: true },
-  keys_set_mute_permanent: { post: true, csrf: true, admin: true },
-  keys_set_mute_volume:    { post: true, csrf: true, admin: true },
-  keys_test:               { post: true, csrf: true, admin: true },
-  notify_set:              { post: true, csrf: true, admin: true },
-  settings_set:            { post: true, csrf: true, admin: true },
-  notify_test:             { post: true, csrf: true, admin: true },
-  alarm:                   { post: true, csrf: true, admin: true },
-  false_alarm:             { post: true, csrf: true, admin: true },
-};
+// Die Zugangstabelle, gelesen aus ihrer EINEN Quelle
+// (internal/dashapi/actions.go, Zeilen {"name", post, csrf, admin}) - keine
+// Abschrift, die beim nächsten neuen Eintrag still veraltet. Geprüft wird
+// das Verhalten des Servers gegen sie; dass die Tabelle selbst stimmt (etwa
+// "Lesen geht per GET, Ändern nur als Admin"), sagen die Fälle unten.
+function readActionTable() {
+  const source = readFileSync(fileURLToPath(new URL('../../internal/dashapi/actions.go', import.meta.url)), 'utf8');
+  const body = source.slice(source.indexOf('var table = []rule{'));
+  const table = {};
+  for (const [, name, post, csrf, admin] of body.slice(0, body.indexOf('\n}\n')).matchAll(
+    /\{"(\w+)",\s*(true|false),\s*(true|false),\s*(true|false)\}/g)) {
+    table[name] = { post: post === 'true', csrf: csrf === 'true', admin: admin === 'true' };
+  }
+  return table;
+}
+const ACTIONS = readActionTable();
 const NAMES = Object.keys(ACTIONS);
 // Felder, mit denen die Aktion etwas täte, wenn sie durchkäme - so zeigt
 // "nichts bei Bark, nichts im Verlauf", dass wirklich abgelehnt wurde.
@@ -80,6 +68,26 @@ const FIELDS = {
   alarm: { expect_demo: '0' },
   false_alarm: { expect_demo: '0' },
 };
+// Die gelesene Tabelle darf die Tests nicht selbst bestätigen: Welche
+// Aktionen ohne POST gehen und welche die Lese-Rolle darf, steht hier fest -
+// eine abgeschwächte Zeile in actions.go (etwa ein Ändern per GET oder ohne
+// Admin) lässt diesen Test scheitern. Jede ändernde Aktion braucht hier
+// Felder, mit denen sie etwas täte - sonst bewiese "nichts geschehen" nichts.
+const READ_ACTIONS = ['status', 'keys_list', 'log_view', 'notify_list', 'settings_list'];
+const OPEN_TO_READER = ['status', 'keys_list', 'log_view'];
+describe('Zugangstabelle (aus internal/dashapi/actions.go)', () => {
+  it('nur die fünf Lese-Aktionen ohne POST, nur drei davon für die Lese-Rolle; alles andere POST + CSRF + Admin', () => {
+    assert.ok(NAMES.length >= 20, `nur ${NAMES.length} Aktionen gelesen`);
+    assert.deepEqual(NAMES.filter((n) => !ACTIONS[n].post), READ_ACTIONS);
+    assert.deepEqual(NAMES.filter((n) => !ACTIONS[n].csrf), READ_ACTIONS);
+    assert.deepEqual(NAMES.filter((n) => !ACTIONS[n].admin), OPEN_TO_READER);
+    for (const name of NAMES.filter((n) => !READ_ACTIONS.includes(n))) {
+      assert.deepEqual(ACTIONS[name], { post: true, csrf: true, admin: true }, name);
+      if (name !== 'cancel') assert.ok(FIELDS[name], `Felder für ${name} fehlen in FIELDS`);
+    }
+  });
+});
+
 const STATUS_KEYS = ['ok', 'status', 'seen_age_seconds', 'offline', 'command', 'demo', 'nas_keys_version',
   'demo_sync_ok', 'device_hint', 'timezone', 'csrf', 'watchdog', 'server_time'];
 

@@ -253,6 +253,26 @@ describe('Bremse gegen Durchprobieren', () => {
     assert.equal((await rawLogin(backend, ADMIN.user, 'falsch')).status, 429);
   });
 
+  it('eine Anmeldung mit dem Lese-Konto setzt den Zähler NICHT zurück (nur die als Admin) - sie zählt aber auch nicht mit', async () => {
+    await backend.configure({ login_max_failures: 3 });
+    assert.equal((await rawLogin(backend, ADMIN.user, 'falsch')).status, 200, 'Fehlversuch 1');
+    assert.equal((await rawLogin(backend, READER.user, READER.password)).status, 302, 'Anmeldung als Leser');
+    assert.equal((await rawLogin(backend, ADMIN.user, 'falsch')).status, 200, 'Fehlversuch 2');
+    assert.equal((await rawLogin(backend, ADMIN.user, 'falsch')).status, 200, 'Fehlversuch 3');
+    // Hätte die Lese-Anmeldung den Zähler geleert, ginge das jetzt noch durch.
+    const blocked = await rawLogin(backend, ADMIN.user, ADMIN.password);
+    assert.equal(blocked.status, 429, 'drei Fehlversuche: gesperrt, auch mit dem richtigen Admin-Passwort');
+    assert.deepEqual(cookies(blocked), []);
+  });
+
+  it('viele gelungene Anmeldungen mit dem Lese-Konto sperren niemanden aus', async () => {
+    await backend.configure({ login_max_failures: 3 });
+    for (let i = 0; i < 6; i++) {
+      assert.equal((await rawLogin(backend, READER.user, READER.password)).status, 302, `Anmeldung ${i + 1}`);
+    }
+    assert.equal((await rawLogin(backend, ADMIN.user, ADMIN.password)).status, 302);
+  });
+
   it('unbekannter Benutzer und falsches Passwort: dieselbe Antwort, beide zählen', async () => {
     await backend.configure({ login_max_failures: 2 });
     const unknown = await rawLogin(backend, 'niemand', ADMIN.password);

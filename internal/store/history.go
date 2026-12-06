@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -94,13 +95,21 @@ type history struct {
 // ---- Laden -------------------------------------------------------------
 
 // openHistory liest history.jsonl und history.1.jsonl einmal (Spec §6.2:
-// danach liest niemand mehr eine Datei). Fehlt eine, ist sie leer; ist eine
-// nicht lesbar (etwa ein Ordner an ihrer Stelle), ist sie im Speicher leer
-// und SaveHealth().History false – history.jsonl wird dann vor dem
-// nächsten Anhängen neu gelesen.
-func (s *Store) openHistory() (readable bool) {
-	cur, errCur := s.readHistory(fileHistory)
-	old, errOld := s.readHistory(fileHistory1)
+// danach liest niemand mehr eine Datei) – Zeile für Zeile, nie eine ganze
+// Datei auf einmal: Im Speicher bleiben nur die jüngsten Zeilen bis
+// memLimit. Dabei sucht es die uids aus want unter ALLEN Zeilen (found).
+// Fehlt eine Datei, ist sie leer; ist eine nicht lesbar (etwa ein Ordner an
+// ihrer Stelle), ist sie im Speicher leer und SaveHealth().History false –
+// history.jsonl wird dann vor dem nächsten Anhängen neu gelesen.
+func (s *Store) openHistory(want map[string]bool) (found map[string]bool, readable bool) {
+	cur, errCur := s.scanHistory(fileHistory, historyMemLimit, want)
+	oldKeep := historyMemLimit - cur.lineBytes
+	if historyMemLimit > 0 && oldKeep < 1 {
+		// Kein Platz mehr: 1 Byte fasst keine Zeile (jede hat samt
+		// Zeilenende mindestens 2) – 0 hieße "ohne Grenze".
+		oldKeep = 1
+	}
+	old, errOld := s.scanHistory(fileHistory1, oldKeep, want)
 	if errCur != nil {
 		s.log.Error("history.jsonl nicht lesbar – Verlauf im Speicher leer", "err", errCur)
 	}
@@ -110,55 +119,112 @@ func (s *Store) openHistory() (readable bool) {
 	if s.hist.load(cur, old, errCur != nil) {
 		s.logTrimmed()
 	}
+	found = cur.found
+	maps.Copy(found, old.found)
 	s.saved.history.Store(errCur == nil && errOld == nil)
-	return errCur == nil && errOld == nil
+	return found, errCur == nil && errOld == nil
 }
 
-// load setzt den Verlauf im Speicher beim Start; true = gekürzt.
-func (h *history) load(cur, old []byte, resync bool) bool {
+// load setzt den Verlauf im Speicher beim Start; true = gekürzt (schon
+// beim Lesen oder jetzt).
+func (h *history) load(cur, old histFile, resync bool) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.rotateAt, h.memLimit = historyRotateAt, historyMemLimit
 	h.known = map[string]uidMark{}
 	h.waiters = map[string][]chan struct{}{}
-	h.cur, h.curBytes = splitLines(cur)
-	h.old, h.oldBytes = splitLines(old)
-	h.curSize, h.needNL, h.resync = int64(len(cur)), openEnd(cur), resync
-	return h.trimLocked()
+	h.cur, h.curBytes = cur.lines, cur.lineBytes
+	h.old, h.oldBytes = old.lines, old.lineBytes
+	h.curSize, h.needNL, h.resync = cur.size, cur.openEnd, resync
+	dropped := cur.dropped || old.dropped
+	h.trimLogged = dropped
+	return h.trimLocked() || dropped
 }
 
-// readHistory liest eine Verlaufsdatei; fehlt sie, ist sie leer.
-func (s *Store) readHistory(name string) ([]byte, error) {
-	b, err := s.fsys.ReadFile(s.path(name))
+// histFile ist eine Verlaufsdatei, wie scanHistory sie gelesen hat.
+type histFile struct {
+	lines     [][]byte        // die jüngsten Zeilen ohne Zeilenende (leere fallen weg)
+	lineBytes int64           // ihre Bytes samt Zeilenende
+	size      int64           // Bytes der ganzen Datei
+	openEnd   bool            // die Datei endet mitten in einer Zeile
+	dropped   bool            // ältere Zeilen blieben nicht im Speicher
+	found     map[string]bool // gesuchte uids, unter allen Zeilen gefunden
+}
+
+// maxHistoryLine: Eine längere Zeile (kein Eintrag ist annähernd so lang –
+// eine kaputte Datei) wird übersprungen statt in den Speicher geholt.
+const maxHistoryLine = 1 << 20
+
+// scanHistory liest eine Verlaufsdatei Zeile für Zeile: Es behält die
+// jüngsten Zeilen, zusammen höchstens keep Bytes (samt Zeilenende; keep ≤ 0
+// = ohne Grenze, wie memLimit bei trimLocked), und
+// meldet, welche der uids aus want unter allen Zeilen stehen. Fehlt die
+// Datei, ist sie leer. Jede behaltene Zeile hat ihren eigenen Speicher mit
+// ihrer Länge als Kapazität – niemand hängt je an sie an.
+func (s *Store) scanHistory(name string, keep int64, want map[string]bool) (histFile, error) {
+	out := histFile{found: map[string]bool{}}
+	r, err := s.fsys.Open(s.path(name))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return out, nil
 	}
-	return b, err
+	if err != nil {
+		return histFile{found: map[string]bool{}}, err
+	}
+	defer r.Close() // nur gelesen: ein Fehler beim Schließen ändert nichts
+	br := bufio.NewReaderSize(r, 64<<10)
+	var line []byte
+	long := false
+	var last byte
+	for {
+		chunk, rerr := br.ReadSlice('\n')
+		out.size += int64(len(chunk))
+		if len(chunk) > 0 {
+			last = chunk[len(chunk)-1]
+		}
+		switch {
+		case long:
+		case len(line)+len(chunk) > maxHistoryLine+1:
+			long, line = true, nil
+		default:
+			line = append(line, chunk...)
+		}
+		if errors.Is(rerr, bufio.ErrBufferFull) {
+			continue // die Zeile geht weiter
+		}
+		if !long {
+			out.add(bytes.TrimSuffix(line, []byte{'\n'}), keep, want)
+		}
+		line, long = nil, false
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return histFile{found: map[string]bool{}}, rerr
+		}
+	}
+	out.openEnd = out.size > 0 && last != '\n'
+	return out, nil
 }
 
-// splitLines zerlegt eine Verlaufsdatei in Zeilen ohne Zeilenende (leere
-// fallen weg) und zählt ihre Bytes samt Zeilenende. Jede Zeile hat ihre
-// Länge als Kapazität – niemand hängt je an sie an.
-func splitLines(data []byte) ([][]byte, int64) {
-	var out [][]byte
-	var n int64
-	for len(data) > 0 {
-		line := data
-		if i := bytes.IndexByte(data, '\n'); i >= 0 {
-			line, data = data[:i], data[i+1:]
-		} else {
-			data = nil
-		}
-		if len(line) > 0 {
-			out = append(out, line[:len(line):len(line)])
-			n += int64(len(line)) + 1
-		}
+// add nimmt eine gelesene Zeile auf: gesuchte uid merken, behalten und die
+// ältesten fallen lassen, solange es mehr als keep Bytes sind (keep ≤ 0:
+// ohne Grenze).
+func (f *histFile) add(line []byte, keep int64, want map[string]bool) {
+	if len(line) == 0 {
+		return
 	}
-	return out, n
+	if uid, ok := wantedUID(line, want); ok {
+		f.found[uid] = true
+	}
+	f.lines = append(f.lines, line[:len(line):len(line)])
+	f.lineBytes += int64(len(line)) + 1
+	for keep > 0 && len(f.lines) > 0 && f.lineBytes > keep {
+		f.lineBytes -= int64(len(f.lines[0])) + 1
+		f.lines[0] = nil // gibt den Speicher der Zeile frei
+		f.lines = f.lines[1:]
+		f.dropped = true
+	}
 }
-
-// openEnd: Endet die Datei mitten in einer Zeile?
-func openEnd(data []byte) bool { return len(data) > 0 && data[len(data)-1] != '\n' }
 
 // trimLocked hält die Ansicht im Speicher unter memLimit: Darüber fallen die
 // ältesten Zeilen weg (erst aus old, dann aus cur), bis sie wieder
@@ -238,19 +304,20 @@ func copyEntry(e model.Entry) (model.Entry, bool) {
 	return parseLine(b)
 }
 
-// uidsIn: welche der gesuchten uids unter den Zeilen stehen (als Feld "uid"
-// einer lesbaren Zeile). Eine Zeile ohne uid ist nie ein Treffer – alte
-// Zeilen der PHP-Fassung haben keine.
-func uidsIn(lines [][]byte, want map[string]bool) map[string]bool {
-	found := map[string]bool{}
-	for _, line := range lines {
-		if e, ok := parseLine(line); ok {
-			if uid := e.Str("uid"); uid != "" && want[uid] {
-				found[uid] = true
-			}
+// wantedUID: Ist die Zeile ein Eintrag mit einer der gesuchten uids (Feld
+// "uid" einer lesbaren Zeile)? Eine Zeile ohne uid ist nie ein Treffer –
+// alte Zeilen der PHP-Fassung haben keine. Gelesen wird nur, was "uid"
+// überhaupt enthält.
+func wantedUID(line []byte, want map[string]bool) (string, bool) {
+	if len(want) == 0 || !bytes.Contains(line, []byte(`"uid"`)) {
+		return "", false
+	}
+	if e, ok := parseLine(line); ok {
+		if uid := e.Str("uid"); uid != "" && want[uid] {
+			return uid, true
 		}
 	}
-	return found
+	return "", false
 }
 
 // ---- Einträge ohne uid -------------------------------------------------
@@ -285,17 +352,13 @@ func (s *Store) ensureUIDs(file string, box []model.Entry) int {
 
 // ---- Übergabe und Start ------------------------------------------------
 
-// startCheck übernimmt beim Start, was in einer gesicherten outbox steht
-// und unter den Zeilen im Speicher fehlt, in die Warteschlange – angehängt
-// wird es erst vom Schreiber (Open wartet nie auf die Platte des Verlaufs).
-// Was schon dasteht, ist angehängt und fällt beim nächsten Sichern aus der
-// outbox. Gesichert ist die outbox der flüchtigen Daten (von der Platte
-// gelesen) und die des Zustands, wenn er so auf der Platte liegt (ein
-// gescheitertes Sichern beim Start: erst mit dem nächsten gelungenen).
-// Läuft vor den Schreibern.
-func (s *Store) startCheck() (rewound model.RewindSource) {
+// startCandidates: was beim Start in einer gesicherten outbox steht – die
+// der flüchtigen Daten (von der Platte gelesen) und die des Zustands, wenn
+// er so auf der Platte liegt (ein gescheitertes Sichern beim Start: erst mit
+// dem nächsten gelungenen). Gibt Einträgen ohne uid in runtime.json vorher
+// eine. Läuft vor openHistory, das die uids im Verlauf sucht.
+func (s *Store) startCandidates() (cands []queued, want map[string]bool) {
 	s.fixRuntimeUIDs() // runtime.json kann Einträge ohne uid tragen
-	var cands []queued
 	if s.saved.durable.Load() {
 		for _, e := range s.state.Load().Outbox {
 			cands = append(cands, queued{e: e, uid: e.Str("uid"), kind: kindState, start: true})
@@ -304,16 +367,22 @@ func (s *Store) startCheck() (rewound model.RewindSource) {
 	for _, e := range s.runtime.Load().Outbox {
 		cands = append(cands, queued{e: e, uid: e.Str("uid"), kind: kindRuntime, start: true})
 	}
-	if len(cands) == 0 {
-		return ""
-	}
-	want := make(map[string]bool, len(cands))
+	want = make(map[string]bool, len(cands))
 	for _, c := range cands {
 		want[c.uid] = true
 	}
-	old, cur := s.hist.lines()
-	found := uidsIn(old, want)
-	maps.Copy(found, uidsIn(cur, want))
+	return cands, want
+}
+
+// startCheck übernimmt beim Start, was in einer gesicherten outbox steht
+// (cands) und im Verlauf fehlt (found: die uids, die openHistory dort fand),
+// in die Warteschlange – angehängt wird es erst vom Schreiber (Open wartet
+// nie auf die Platte des Verlaufs). Was schon dasteht, ist angehängt und
+// fällt beim nächsten Sichern aus der outbox. Läuft vor den Schreibern.
+func (s *Store) startCheck(cands []queued, found map[string]bool) (rewound model.RewindSource) {
+	if len(cands) == 0 {
+		return ""
+	}
 	missing := s.hist.adopt(cands, found)
 	s.log.Info("outbox beim Start", "eintraege", len(cands), "fehlten_im_verlauf", missing)
 	// Was schon dastand, fällt aus der outbox der flüchtigen Daten – im
@@ -330,14 +399,6 @@ func (s *Store) startCheck() (rewound model.RewindSource) {
 		}
 	}
 	return rewound
-}
-
-// lines: die Zeilen im Speicher (Slice-Köpfe; die Zeilen selbst ändern
-// sich nie).
-func (h *history) lines() (old, cur [][]byte) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.old, h.cur
 }
 
 // adopt übernimmt die Kandidaten des Starts: gefunden = angehängt, sonst in
@@ -496,44 +557,54 @@ func without(all, rest []queued) []queued {
 	return out
 }
 
-// historyResync liest history.jsonl neu und nimmt sie als Wahrheit: Im
-// selben Schritt (unter derselben Sperre) gelten die Einträge des Schubs,
-// die schon darin stehen, als angehängt – ein Leser sieht nie die neuen
-// Zeilen und dieselben Einträge noch in der Warteschlange. Liefert die
-// übrigen.
+// historyResync liest history.jsonl neu (Zeile für Zeile, wie beim Start)
+// und nimmt sie als Wahrheit: Im selben Schritt (unter derselben Sperre)
+// gelten die Einträge des Schubs, die schon darin stehen, als angehängt –
+// ein Leser sieht nie die neuen Zeilen und dieselben Einträge noch in der
+// Warteschlange. Liefert die übrigen.
 func (s *Store) historyResync(batch []queued) ([]queued, error) {
-	data, err := s.readHistory(fileHistory)
-	if err != nil {
-		return nil, err
-	}
-	lines, size := splitLines(data)
 	want := make(map[string]bool, len(batch))
 	for _, q := range batch {
 		want[q.uid] = true
 	}
-	found := uidsIn(lines, want)
+	file, err := s.scanHistory(fileHistory, s.hist.limit(), want)
+	if err != nil {
+		return nil, err
+	}
 	var done, rest []queued
 	for _, q := range batch {
-		if found[q.uid] {
+		if file.found[q.uid] {
 			done = append(done, q)
 		} else {
 			rest = append(rest, q)
 		}
 	}
-	if s.hist.install(lines, size, int64(len(data)), openEnd(data), done) {
+	if s.hist.install(file, done) {
 		s.logTrimmed()
 	}
 	return rest, nil
 }
 
-// install: die neu gelesene history.jsonl gilt, und was davon schon im
-// Schub stand, ist angehängt – in einem Schritt. true = gekürzt.
-func (h *history) install(lines [][]byte, lineBytes, size int64, nl bool, done []queued) bool {
+// limit: so viele Bytes an Zeilen hält der Speicher höchstens.
+func (h *history) limit() int64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.cur, h.curBytes, h.curSize, h.needNL, h.resync = lines, lineBytes, size, nl, false
+	return h.memLimit
+}
+
+// install: die neu gelesene history.jsonl gilt, und was davon schon im
+// Schub stand, ist angehängt – in einem Schritt. true = gekürzt (zum ersten
+// Mal seit der letzten Rotation).
+func (h *history) install(file histFile, done []queued) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cur, h.curBytes, h.curSize, h.needNL, h.resync = file.lines, file.lineBytes, file.size, file.openEnd, false
 	h.markDoneLocked(done)
-	return h.trimLocked()
+	first := file.dropped && !h.trimLogged
+	if file.dropped {
+		h.trimLogged = true
+	}
+	return h.trimLocked() || first
 }
 
 // historyAppend hängt den Schub an (vorher ggf. rotieren). Liefert, was

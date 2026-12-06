@@ -12,7 +12,7 @@ const (
 // bei gesetztem Schalter UND plausiblem Key – sonst alarmiert Effective die
 // volle Liste (PHP: demo_state_enabled).
 func (s *State) DemoEnabled() bool {
-	return s.Demo.Enabled && ValidKey(phpTrim(s.Demo.Key))
+	return s.Demo.Enabled && ValidKey(TrimPHP(s.Demo.Key))
 }
 
 // DemoBlockReason: Darf ein Demo-Alarm über die Box laufen? Nur im

@@ -93,7 +93,7 @@ func EvaluatePush(prev *Runtime, cmds Commands, f Fields, viaBridge bool, remote
 	seen := Device{SeenAt: at, FwBuild: ClipBytes(f.Get("fw_build"), boardIDBytes)}
 
 	// 1. Welche Box zählt (status.php 17-27; common.php 980-989).
-	if expected := phpTrim(boxDeviceID); expected != "" && expected != phpTrim(board) {
+	if expected := TrimPHP(boxDeviceID); expected != "" && expected != TrimPHP(board) {
 		v.Foreign = true
 		return func(d *Runtime) { rememberBoard(d, board, seen) }, v
 	}

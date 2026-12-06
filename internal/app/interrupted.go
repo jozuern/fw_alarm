@@ -34,7 +34,7 @@ const (
 	// Vormerkung den Start aufhalten.
 	interruptedFlushWait = 5 * time.Second
 	// idInterrupted + uid des "gestartet": eine vorgemerkte Meldung je
-	// Versand (Watcher.Queue fasst gleiche ids zusammen).
+	// Versand (Watcher.Prepare fasst gleiche ids zusammen).
 	idInterrupted = "send_interrupted:"
 )
 

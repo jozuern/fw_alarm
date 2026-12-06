@@ -277,6 +277,10 @@
     const seen = Number(info.outside_seen_at) || 0;
     if (!seen) return { warn: true, text: 'eingerichtet, hat sich aber noch nie gemeldet – läuft die DSM-Aufgabe fw-alarm-watch auf dem NAS?' };
     const age = Math.max(0, serverTime - seen);
+    // outside_silent_after_s bekommt nur der Admin (Regel (6): die
+    // Einstellungen seiner Meldungen gehen die Lese-Rolle nichts an) – die
+    // Lese-Rolle rechnet mit dem Standard. Hat der Admin die Schwelle
+    // verstellt, kann ihr Urteil hier von seinem abweichen.
     const silentAfter = Number(info.outside_silent_after_s) > 0
       ? Number(info.outside_silent_after_s) : OUTSIDE_SILENT_FALLBACK_S;
     if (age > silentAfter) {

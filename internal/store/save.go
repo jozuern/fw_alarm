@@ -9,21 +9,23 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
+	"fwalarm/internal/fsutil"
 	"fwalarm/internal/model"
 )
 
 // Feste Namen im Datenordner (Plan "File formats").
 const (
-	fileState    = "state.json"
-	filePrev     = "state.prev.json"
-	fileRuntime  = "runtime.json"
-	fileSessions = "sessions.json"
-	fileRescue   = "recipients.rescue.json"
-	fileHistory  = "history.jsonl"
-	fileHistory1 = "history.1.jsonl"
-	fileLock     = "server.lock"
-	fileSelfTest = "selftest.tmp"
-	tmpSuffix    = ".tmp"
+	fileState     = "state.json"
+	filePrev      = "state.prev.json"
+	fileRuntime   = "runtime.json"
+	fileSessions  = "sessions.json"
+	fileRescue    = "recipients.rescue.json"
+	fileHistory   = "history.jsonl"
+	fileHistory1  = "history.1.jsonl"
+	fileLock      = "server.lock"
+	fileSelfTest  = "selftest.tmp"
+	fileLockProbe = "lockprobe.tmp"
+	tmpSuffix     = ".tmp"
 )
 
 // errMismatch: Das Zurückgelesene ist nicht, was geschrieben werden sollte.
@@ -111,6 +113,16 @@ func (s *Store) saveStateDoc(st *model.State) (*model.State, error) {
 	if err == nil {
 		err = s.writeDoc(fileState, data, rereadState)
 	}
+	if errors.Is(err, fsutil.ErrDirNotSynced) {
+		// Umbenannt: state.json IST der neue Stand – nur ob er einen
+		// Stromausfall übersteht, ist offen. Die Änderung gilt (sonst
+		// stimmten Speicher und Platte nicht mehr überein); SaveHealth meldet
+		// "nicht gesichert", und das nächste Sichern (Resave über den
+		// Prüf-Lauf) sichert den Ordner wieder.
+		s.log.Warn("state.json gesichert, der Datenordner aber nicht (fsync) – die Änderung gilt, das nächste Sichern holt es nach", "err", err)
+		s.saved.durable.Store(false)
+		return doc, nil
+	}
 	s.saved.durable.Store(err == nil)
 	if err != nil {
 		return nil, err
@@ -186,7 +198,9 @@ func (s *Store) saveRescue(r model.Rescue) error {
 //
 // Jeder gescheiterte Schritt heißt: gescheitert. Die Temp-Datei wird dann
 // entfernt, sofern dort eine Datei liegt. Die alte Datei bleibt bis zum
-// Umbenennen unberührt.
+// Umbenennen unberührt. Scheitert nur das Sichern des Ordners, steht die
+// neue Datei schon da: ein Fehler mit fsutil.ErrDirNotSynced (für
+// state.json zählt das als gesichert, aber nicht dauerhaft, saveStateDoc).
 func (s *Store) writeDoc(name string, data []byte, reread func([]byte) ([]byte, error)) error {
 	target := s.path(name)
 	tmp := target + tmpSuffix
@@ -222,7 +236,7 @@ func (s *Store) writeDoc(name string, data []byte, reread func([]byte) ([]byte, 
 		s.stateBytes = data // was dort liegt, ist eben streng zurückgelesen
 	}
 	if err := s.fsys.SyncDir(s.dir); err != nil {
-		return fmt.Errorf("Datenordner sichern: %w", err)
+		return fmt.Errorf("%w: %w", fsutil.ErrDirNotSynced, err)
 	}
 	return nil
 }

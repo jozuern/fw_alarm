@@ -44,10 +44,13 @@ func ThrottleKey(ip string) string {
 
 // Hit ist das Ergebnis eines Versuchs: Blocked = der Absender ist gesperrt
 // (der Versuch wurde nicht gezählt); Count = seine Versuche im Fenster (0:
-// nicht gezählt, weil die Bremse voll ist).
+// nicht gezählt, weil die Bremse voll ist); FirstAt = Beginn des Fensters,
+// in dem er gezählt wurde (0: nicht gezählt) – daran erkennt
+// throttleRefund, ob es noch dasselbe Fenster ist.
 type Hit struct {
 	Blocked bool
 	Count   int
+	FirstAt int64
 }
 
 // ThrottleHit zählt einen Versuch des Absenders who (ThrottleKey) in der
@@ -97,7 +100,7 @@ func ThrottleHit(c *core.Core, bucket, who string, limit int, window time.Durati
 		}
 		e.Count++
 		(*m)[who] = e
-		res = Hit{Count: e.Count}
+		res = Hit{Count: e.Count, FirstAt: e.FirstAt}
 	})
 	return res
 }
@@ -158,6 +161,36 @@ func ThrottleClear(c *core.Core, bucket, who string) {
 		return
 	}
 	c.Store.UpdateRuntime(func(d *model.Runtime) { delete(*pick(d), who) })
+}
+
+// throttleRefund nimmt den gezählten Versuch hit von who in der Bremse
+// bucket zurück (nach einer erfolgreichen Anmeldung mit dem Lese-Konto: Sie
+// zählte vor der Prüfung mit, darf aber weder die Fehlversuche davor löschen
+// noch selbst zur Sperre beitragen). Nur im selben Fenster (FirstAt wie
+// beim Zählen): Lief es während der Passwortprüfung ab und begann ein neues,
+// gehört der Versuch nicht zu ihm – nichts zurückgenommen. Ein Zähler, der
+// dabei 0 erreicht, fällt weg.
+func throttleRefund(c *core.Core, bucket, who string, hit Hit) {
+	if hit.FirstAt == 0 {
+		return // nicht gezählt (Bremse voll)
+	}
+	pick := throttleBucket(bucket)
+	same := func(e model.ThrottleEntry, ok bool) bool { return ok && e.Count > 0 && e.FirstAt == hit.FirstAt }
+	if e, ok := (*pick(c.Store.Runtime()))[who]; !same(e, ok) {
+		return
+	}
+	c.Store.UpdateRuntime(func(d *model.Runtime) {
+		m := pick(d)
+		e, ok := (*m)[who]
+		switch {
+		case !same(e, ok):
+		case e.Count <= 1:
+			delete(*m, who)
+		default:
+			e.Count--
+			(*m)[who] = e
+		}
+	})
 }
 
 // throttleBucket liefert den Zugriff auf die Zähler einer Bremse. Es gibt

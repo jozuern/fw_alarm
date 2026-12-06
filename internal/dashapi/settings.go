@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"fwalarm/internal/config"
 	"fwalarm/internal/model"
 	"fwalarm/internal/textde"
 	"fwalarm/internal/web"
@@ -66,7 +65,7 @@ func handleSettingsSet(x *Ctx) {
 		reply(x, "Unbekannte Einstellung.")
 		return
 	}
-	raw := config.TrimPHP(x.Form.Get("value"))
+	raw := model.TrimPHP(x.Form.Get("value"))
 	picked, found := 0, false
 	for _, s := range model.MuteMaxChoices(x.Core.Cfg().MuteMaxSeconds) {
 		if strconv.Itoa(s) == raw {

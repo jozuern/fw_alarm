@@ -178,6 +178,8 @@ func restartWhy(reason string) string {
 		return "einem Software-Neustart"
 	case "external":
 		return "einem Reset per Taster"
+	case "deepsleep":
+		return "dem Aufwachen aus dem Tiefschlaf (Deep Sleep)"
 	}
 	return "unbekanntem Grund (" + reason + ")"
 }

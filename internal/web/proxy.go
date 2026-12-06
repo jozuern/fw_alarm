@@ -8,6 +8,7 @@ import (
 
 	"fwalarm/internal/config"
 	"fwalarm/internal/core"
+	"fwalarm/internal/model"
 )
 
 // Hinter dem Tunnel (Spec §10, PHP: der Abschnitt "HINTER EINEM
@@ -53,7 +54,7 @@ func IsHTTPS(c *core.Core, r *http.Request) bool {
 		return false
 	}
 	proto := strings.Join(r.Header.Values("X-Forwarded-Proto"), ", ")
-	return strings.ToLower(config.TrimPHP(proto)) == "https"
+	return strings.ToLower(model.TrimPHP(proto)) == "https"
 }
 
 // ClientIP liefert die Adresse des Besuchers (PHP: login_client_ip): den
@@ -75,7 +76,7 @@ func ClientIP(c *core.Core, r *http.Request) string {
 		return remote
 	}
 	parts := strings.Split(strings.Join(r.Header.Values(name), ","), ",")
-	candidate := config.TrimPHP(parts[len(parts)-1])
+	candidate := model.TrimPHP(parts[len(parts)-1])
 	if _, ok := packedIP(candidate); ok {
 		return candidate
 	}
@@ -98,7 +99,7 @@ func remoteHost(r *http.Request) string {
 // false: keine gültige Adresse – auch eine mit Zone (fe80::1%eth0) nicht,
 // die nimmt PHPs inet_pton nicht an.
 func packedIP(s string) (netip.Addr, bool) {
-	a, err := netip.ParseAddr(config.TrimPHP(s))
+	a, err := netip.ParseAddr(model.TrimPHP(s))
 	if err != nil || a.Zone() != "" {
 		return netip.Addr{}, false
 	}

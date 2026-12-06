@@ -9,7 +9,7 @@ Server-Seite ändert oder ergänzt, schreibt den Test dazu hier – wo die Box
 beteiligt ist, für alte und neue Firmware.
 
 ```bash
-bash tools/test-go.sh                                  # alles (ca. 2 min)
+bash tools/test-go.sh                                  # alles (mehrere Minuten)
 bash tools/test-go.sh tests/backend/session.test.mjs   # genau diese Datei
 ```
 

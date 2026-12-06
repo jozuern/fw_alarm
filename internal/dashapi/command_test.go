@@ -178,7 +178,7 @@ func TestEnqueueStorage(t *testing.T) {
 	admin := b.admin()
 	b.fs.Fail(filepath.Join(benchDir, "state.json.tmp"), errors.New("Platte voll"))
 	code, got := admin.do("action", "enqueue", "type", "TEST")
-	if want := phpText(`{"ok":false,"code":"storage","message":"Fehler: Datenordner nicht beschreibbar (Rechte des Web-Benutzers auf dem Server prüfen)."}`); code != 500 || got != want {
+	if want := phpText(`{"ok":false,"code":"storage","message":"Fehler: Datenordner nicht beschreibbar (Rechte des Dienst-Benutzers fwalarm auf dem Server prüfen)."}`); code != 500 || got != want {
 		t.Errorf("%d %s", code, got)
 	}
 	if b.cur() != nil || len(b.events(model.EvCreated)) != 0 {

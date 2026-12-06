@@ -124,9 +124,13 @@ describe('Antwort auf einen gültigen Aufruf', () => {
     await box(backend).status();
     const fresh = await knock();
     assert.ok(near(fresh.kv.box_age_s, 0), `frisch: ${fresh.kv.box_age_s}`);
+    // Fenster statt fester Toleranz: ageBoxStatus hält den Server an und
+    // startet ihn neu - das kann auf einem langsamen Rechner Sekunden dauern.
+    const t0 = now();
     await backend.state.ageBoxStatus(500);
-    const aged = await knock();
-    assert.ok(near(aged.kv.box_age_s, 500), `nach 500 s: ${aged.kv.box_age_s}`);
+    const aged = Number((await knock()).kv.box_age_s);
+    const t1 = now();
+    assert.ok(aged >= 500 && aged <= 500 + (t1 - t0) + 1, `nach 500 s: ${aged} (Fenster ${t1 - t0} s)`);
   });
 
   it('nas_send_failed=1, solange die letzte Meldung des Wächters scheiterte und keine spätere gelang', async () => {
@@ -178,6 +182,17 @@ describe('Gegenüberwachung: Jeder gültige Aufruf wird gemerkt', () => {
     const reader = await watchdogInfo(await session(backend, READER));
     assert.equal(reader.outside_seen_at, (await seen()).seen_at);
     assert.equal('outside_alert' in reader, false);
+    // Auch die Schwelle "stumm" ist eine Einstellung der Meldungen (Regel 6).
+    assert.equal('outside_silent_after_s' in reader, false);
+  });
+
+  it('check_interval_s: der geltende Abstand der vollen Läufe, für beide Rollen (0 = keine selbsttätigen)', async () => {
+    const reader = await session(backend, READER);
+    assert.equal((await watchdogInfo()).check_interval_s, 0, 'der Prüfstand läuft ohne selbsttätige Läufe');
+    assert.equal((await watchdogInfo(reader)).check_interval_s, 0);
+    await backend.configure({ ...WATCHER, check_interval_seconds: 900 });
+    assert.equal((await watchdogInfo()).check_interval_s, 900);
+    assert.equal((await watchdogInfo(reader)).check_interval_s, 900);
   });
 
   it('ein späterer Aufruf ersetzt den Zeitpunkt, ein ungültiger lässt ihn stehen', async () => {

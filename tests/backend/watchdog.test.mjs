@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
-  STATUS_KEY, WATCHER_TOKEN, box, now, postForm, serverClock, session, sha256, startBackend,
+  STATUS_KEY, WATCHER_TOKEN, box, now, postForm, serverClock, session, sha256, sleep, startBackend,
 } from './harness.mjs';
 
 let backend;
@@ -39,6 +39,16 @@ const silentBox = async (seconds = 700, headers = {}) => {
 // der Merker name ist s Sekunden alt.
 const ageMark = (name, seconds) => backend.state.ageMark(name, seconds);
 // Eine Einstellung unter "Meldungen an mich" setzen (type = Art oder 'global').
+// Liegt Mitternacht in Berlin weniger als 3 min voraus: warten bis kurz
+// danach (der Test braucht deutlich weniger als 3 min).
+async function awayFromMidnight(timeZone = 'Europe/Berlin') {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone, hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23',
+  }).formatToParts(new Date()).map((x) => [x.type, Number(x.value)]));
+  const left = 86400 - (p.hour * 3600 + p.minute * 60 + p.second);
+  if (left < 180) await sleep((left + 2) * 1000);
+}
+
 const notifySet = async (type, key, value) => {
   const r = await admin.post({ action: 'notify_set', type, key, value: String(value) });
   assert.equal(r.ok, true, `notify_set ${type}.${key}=${value}: ${JSON.stringify(r)}`);
@@ -658,6 +668,10 @@ describe('Wählbare Arten (ab Werk aus)', () => {
   });
 
   it('Wochenbericht: am gewählten Wochentag einmal, mit den Zahlen aus dem Verlauf', async () => {
+    // Der Test rechnet mit "heute": Kurz vor Mitternacht (Ortszeit des
+    // Servers) erst den Tageswechsel abwarten, sonst wechselt der Wochentag
+    // mitten im Test.
+    await awayFromMidnight();
     await b.status();
     await b.status({ last_alarm: '16.11.2026 10:05:00', alarm_seq: '1' });   // ein Relaisalarm
     const today = serverClock().weekday;
@@ -871,6 +885,9 @@ describe('Wie gemeldet wird (Einstellungen "Meldungen an mich")', () => {
     await notifySet('global', 'extra_id', deputy.id);
     await backend.configure({ bark_key_status: 'failstatus001' });   // Attrappe antwortet 500
     await silentBox();
+    // Die Meldung über den Neuanfang (reset) ging womöglich in derselben
+    // Sekunde an den Status-Key: last_send_ok_at weiter zurück.
+    await backend.state.ageMark('last_send_ok_at', 100);
     const mark = backend.bark.mark();
     let out = await run();
     assert.ok(parts(out).includes('NOTIFIED_OFFLINE'), out);

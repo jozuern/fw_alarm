@@ -25,7 +25,6 @@ import (
 func init() {
 	Register("enqueue", Action{Handle: handleEnqueue})
 	Register("cancel", Action{Handle: handleCancel})
-	StatusPart("command", commandPart)
 }
 
 // Sätze, wörtlich aus dashboard_api.php.

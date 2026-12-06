@@ -44,11 +44,25 @@ type StartInfo struct {
 	Mode                                StartMode
 	Rewound                             bool
 	RewindSource                        model.RewindSource
-	RuntimeDiscarded, SessionsDiscarded bool
+	RuntimeDiscarded, SessionsDiscarded bool      // kaputt: beiseitegelegt, leer angefangen
 	SessionsEnded                       bool      // Rücksprung durch ein anderes Programm (state-bump): alle Sitzungen beendet
-	LockUnavailable                     bool      // Sperre ließ sich nicht anlegen (Ordner nicht beschreibbar)
+	LockUnavailable                     bool      // Sperre ließ sich nicht anlegen – Start ohne Sperre
 	HistoryUnreadable                   bool      // history.jsonl (oder history.1.jsonl) war beim Start nicht lesbar
 	LastLifebeat                        time.Time // null = unbekannt
+	// LockDirWritable: Die Sperre fehlt (LockUnavailable), obwohl der
+	// Datenordner beschreibbar ist (server.lock ein Ordner, ohne Rechte,
+	// flock geht nicht) – ein zweites fw-alarm würde nicht abgewiesen und
+	// könnte daneben schreiben. Bei false war der Ordner nicht beschreibbar
+	// (dann sichert ohnehin keiner).
+	LockDirWritable bool
+	// Lesefehler (Rechte, Platte – weder "fehlt" noch kaputt): leer
+	// angefangen, die Datei als <base>.unreadable-<Zeit>.json beiseitegelegt
+	// (ging das nicht, liegt sie unverändert da, bis das nächste Sichern sie
+	// ersetzt).
+	RuntimeUnreadable, SessionsUnreadable bool
+	// EmergencyCause: warum Notbetrieb (nur bei StartEmergency) – ein Satz
+	// für Journal und fw-alarm health.
+	EmergencyCause string
 }
 
 // Open öffnet den Datenordner dir: Sperre server.lock (bis Close), dann
@@ -60,9 +74,12 @@ type StartInfo struct {
 // erster Durchgang die Not-Kopie aus dem geltenden Zustand neu.
 //
 // Einziger Fehler: ErrLocked – ein anderer Prozess arbeitet schon in diesem
-// Ordner. Lässt sich die Sperre gar nicht anlegen (Ordner nicht
-// beschreibbar), startet er trotzdem (StartInfo.LockUnavailable) und
-// bedient, was er lesen konnte.
+// Ordner. Lässt sich die Sperre sonst nicht anlegen, startet er trotzdem
+// (StartInfo.LockUnavailable; LockDirWritable, wenn der Ordner dabei
+// beschreibbar ist) und bedient, was er lesen konnte: Ein abgebrochener
+// Start hieße unter systemd (Restart=always) eine Neustart-Schleife – das
+// Dashboard samt Alarm von Hand fiele aus, was schwerer wiegt als ein
+// seltenes zweites Programm daneben.
 func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, StartInfo, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -84,7 +101,8 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 		return nil, StartInfo{}, ErrLocked
 	case err != nil:
 		info.LockUnavailable = true
-		log.Error("server.lock nicht anlegbar – Start trotzdem", "err", err)
+		info.LockDirWritable = s.dirWritable()
+		log.Error("server.lock nicht anlegbar – Start ohne Sperre", "err", err, "ordner_beschreibbar", info.LockDirWritable)
 	default:
 		s.release = release
 	}
@@ -92,8 +110,10 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 	now := clk.Now()
 	s.openState(now, &info)
 	s.openVolatile(now, &info)
-	info.HistoryUnreadable = !s.openHistory()
-	if src := s.startCheck(); src != "" && !info.Rewound {
+	cands, want := s.startCandidates()
+	found, readable := s.openHistory(want)
+	info.HistoryUnreadable = !readable
+	if src := s.startCheck(cands, found); src != "" && !info.Rewound {
 		// Ein Rücksprung, den ein anderes Programm in die outbox von
 		// state.json schrieb (fw-alarm state-bump; ältere Quellen siehe
 		// model.RewindSource) und der noch nicht im Verlauf steht: Dieser
@@ -121,8 +141,19 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 	log.Info("Ablage geöffnet", "start", info.Mode.String(), "ruecksprung", info.Rewound,
 		"laufzeit_verworfen", info.RuntimeDiscarded, "sitzungen_verworfen", info.SessionsDiscarded,
 		"sitzungen_beendet", info.SessionsEnded,
-		"sperre_fehlt", info.LockUnavailable)
+		"laufzeit_unlesbar", info.RuntimeUnreadable, "sitzungen_unlesbar", info.SessionsUnreadable,
+		"sperre_fehlt", info.LockUnavailable, "sperre_fehlt_ordner_beschreibbar", info.LockDirWritable)
 	return s, info, nil
+}
+
+// dirWritable: Lässt sich im Datenordner eine Datei anlegen? Probe mit
+// lockprobe.tmp (keine Spur früherer Nutzung), gleich wieder entfernt;
+// klemmt das Entfernen, räumt openVolatile sie mit den Temp-Dateien weg.
+func (s *Store) dirWritable() bool {
+	name := s.path(fileLockProbe)
+	err := s.fsys.WriteFileSync(name, nil)
+	s.dropTmp(name)
+	return err == nil
 }
 
 // endSessions beendet beim Start alle Sitzungen: Eine zurückgespielte
@@ -161,8 +192,9 @@ type docStatus int
 const (
 	docMissing docStatus = iota
 	docOK
-	docBroken // nicht lesbar: Lesefehler, kaputt, Regel verletzt, älteres Schema ohne Umstellung
-	docNewer  // Schema neuer als das Programm
+	docBroken     // gelesen, aber unbrauchbar: kaputt, Regel verletzt, älteres Schema ohne Umstellung
+	docNewer      // Schema neuer als das Programm
+	docUnreadable // Lesefehler (Rechte, Platte …): Der Inhalt ist unbekannt, die Datei kann heil sein
 )
 
 // stateRead ist eine gelesene Zustandsdatei.
@@ -193,7 +225,7 @@ func (s *Store) readState(name string) stateRead {
 		return stateRead{status: docMissing}
 	}
 	if err != nil {
-		return stateRead{status: docBroken, err: err}
+		return stateRead{status: docUnreadable, err: err}
 	}
 	doc, from, lifted, newer, err := decodeDoc(raw, model.DecodeState, stateMigrations)
 	switch {
@@ -231,11 +263,15 @@ func decodeDoc[T any](raw []byte, decode func([]byte) (T, error),
 //	state.json            state.prev.json   Folge
 //	lesbar                egal              normal
 //	fehlt                 fehlt, keine Spur Neuanfang (leerer Zustand, gleich gesichert)
-//	fehlt oder unlesbar   lesbar            Rückfall: beiseitelegen, Rücksprung, sichern
+//	fehlt oder kaputt     lesbar            Rückfall: beiseitelegen, Rücksprung, sichern
 //	Schema neuer          egal              Notbetrieb
+//	Lesefehler            egal              Notbetrieb (nie beiseitelegen, nie Rückfall)
 //	sonst                                   Notbetrieb
+//
+// Der Grund eines Notbetriebs steht im Journal und in info.EmergencyCause.
 func (s *Store) openState(now time.Time, info *StartInfo) {
 	cur, prev := s.readState(fileState), s.readState(filePrev)
+	var cause string
 	switch {
 	case cur.status == docOK:
 		info.Mode = StartNormal
@@ -244,17 +280,25 @@ func (s *Store) openState(now time.Time, info *StartInfo) {
 		// nicht: Ein Rückfall überschriebe den neueren Stand beim nächsten
 		// Sichern; der Weg zurück ist die Anleitung (state.schema-<n>.json).
 		info.Mode = StartEmergency
+		cause = fmt.Sprintf("state.json hat ein neueres Schema (%d) als dieses Programm", cur.from)
+	case cur.status == docUnreadable:
+		// Ein Lesefehler (Rechte, Platte) sagt nichts über den Inhalt: Die
+		// Datei kann heil sein. Ein Rückfall überschriebe sie beim nächsten
+		// Sichern mit einem älteren Stand – also weder beiseitelegen noch
+		// auf die Vorfassung zurückfallen.
+		info.Mode = StartEmergency
+		cause = "state.json nicht lesbar (" + cur.err.Error() + ") – kein Rückfall auf die Vorfassung; Rechte und Platte prüfen, dann neu starten"
 	case prev.status == docOK && (cur.status == docMissing || cur.status == docBroken):
 		info.Mode = StartFallback
 	case cur.status == docMissing && prev.status == docMissing:
-		info.Mode = s.freshOrEmergency()
+		info.Mode, cause = s.freshOrEmergency()
 	default:
 		info.Mode = StartEmergency
+		cause = "Empfängerliste nicht lesbar (state.json " + cur.describe() + ", state.prev.json " + prev.describe() + ")"
 	}
 
 	// Ein älteres Schema wird nur angehoben, wenn sein Original vollständig
 	// abgelegt ist – sonst Notbetrieb statt eines Anhebens ohne Original.
-	cause := "Empfängerliste nicht lesbar"
 	var start stateRead // die Datei, auf der gestartet wird
 	switch info.Mode {
 	case StartNormal:
@@ -272,6 +316,7 @@ func (s *Store) openState(now time.Time, info *StartInfo) {
 
 	if info.Mode == StartEmergency {
 		s.emergency = true
+		info.EmergencyCause = cause
 		s.state.Store(model.NewState())
 		s.log.Error("Notbetrieb: "+cause+" – nichts Festes wird geschrieben",
 			"state.json", cur.describe(), "state.prev.json", prev.describe())
@@ -320,18 +365,18 @@ func (s *Store) openState(now time.Time, info *StartInfo) {
 
 // freshOrEmergency: Fehlen beide Zustandsdateien, ist es nur ohne jede Spur
 // früherer Nutzung ein Neuanfang; lässt sich der Ordner nicht durchsehen,
-// ist das nicht sicher – Notbetrieb.
-func (s *Store) freshOrEmergency() StartMode {
+// ist das nicht sicher – Notbetrieb (mit Grund).
+func (s *Store) freshOrEmergency() (StartMode, string) {
 	traces, err := s.traces()
 	if err != nil {
 		s.log.Error("Datenordner nicht durchsehbar – kein Neuanfang", "err", err)
-		return StartEmergency
+		return StartEmergency, "state.json und state.prev.json fehlen, der Datenordner ist nicht durchsehbar (" + err.Error() + ")"
 	}
 	if len(traces) > 0 {
 		s.log.Error("Zustand fehlt, aber der Ordner wurde schon genutzt", "spuren", strings.Join(traces, ","))
-		return StartEmergency
+		return StartEmergency, "state.json und state.prev.json fehlen, aber der Datenordner wurde schon genutzt (" + strings.Join(traces, ", ") + ")"
 	}
-	return StartFresh
+	return StartFresh, ""
 }
 
 // traces nennt die Spuren früherer Nutzung im Datenordner: Not-Kopie,
@@ -359,7 +404,8 @@ func isTrace(name string) bool {
 	case fileRescue, fileHistory, fileHistory1, fileRuntime, fileSessions:
 		return true
 	}
-	for _, prefix := range []string{"state.corrupt-", "state.schema-", "runtime.corrupt-", "sessions.corrupt-"} {
+	for _, prefix := range []string{"state.corrupt-", "state.schema-", "runtime.corrupt-", "sessions.corrupt-",
+		"runtime.unreadable-", "sessions.unreadable-"} {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}
@@ -411,11 +457,17 @@ func (s *Store) repairSameFile(raw []byte) {
 	s.log.Warn("state.prev.json war dieselbe Datei wie state.json – durch eine Kopie ersetzt")
 }
 
-// moveAside legt eine unlesbare Datei als <base>.corrupt-<Unix-Zeit>.json
+// moveAside legt eine kaputte Datei als <base>.corrupt-<Unix-Zeit>.json
 // beiseite (gibt es den Namen schon, mit -2, -3 … davor) – für die
 // Fehlersuche.
 func (s *Store) moveAside(name, base string, now time.Time) error {
-	stem := fmt.Sprintf("%s.corrupt-%d", base, now.Unix())
+	return s.moveAsideAs(name, base, "corrupt", now)
+}
+
+// moveAsideAs legt name als <base>.<kind>-<Unix-Zeit>.json beiseite (kind:
+// corrupt oder unreadable), sonst wie moveAside.
+func (s *Store) moveAsideAs(name, base, kind string, now time.Time) error {
+	stem := fmt.Sprintf("%s.%s-%d", base, kind, now.Unix())
 	for i := 1; i <= 100; i++ {
 		target := stem + ".json"
 		if i > 1 {
@@ -432,7 +484,12 @@ func (s *Store) moveAside(name, base string, now time.Time) error {
 			return err
 		}
 		s.log.Warn("unlesbare Datei beiseitegelegt", "datei", name, "nach", target)
-		return s.fsys.SyncDir(s.dir)
+		if err := s.fsys.SyncDir(s.dir); err != nil {
+			// Umbenannt ist sie – nur ob das einen Stromausfall übersteht, ist
+			// offen; das nächste Sichern sichert den Ordner wieder.
+			s.log.Warn("Datenordner nach dem Beiseitelegen nicht gesichert (fsync)", "err", err)
+		}
+		return nil
 	}
 	return fmt.Errorf("kein freier Name für %s", stem)
 }

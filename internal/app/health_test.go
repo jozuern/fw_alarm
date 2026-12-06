@@ -129,7 +129,7 @@ func noFullKey(t *testing.T, text string) {
 }
 
 // fw-alarm health sagt, wen ein Alarm JETZT erreichte – aus derselben
-// Rechnung wie der Versand (dashapi.RecipientsNow) –, und ob die
+// Rechnung wie der Versand (alarmto.Now) –, und ob die
 // Probe-Sperre gerade gilt: gemessen beim Aufruf, nie beim Laden der Datei.
 func TestHealthAlarmTargets(t *testing.T) {
 	t.Run("LIVE mit drei Empfängern", func(t *testing.T) {
@@ -227,6 +227,7 @@ func TestHealthHints(t *testing.T) {
 
 	t.Run("nichts zu sagen", func(t *testing.T) {
 		h := newHealthSetup(t, nil, nil)
+		h.info.Mode = store.StartNormal // ein Neuanfang hat seinen eigenen Hinweis (unten)
 		h.update(threeRecipients)
 		if got := hints(h); len(got) != 0 {
 			t.Errorf("Hinweise: %q", got)
@@ -289,6 +290,28 @@ func TestHealthHints(t *testing.T) {
 			t.Fatalf("kein Rücksprung: %+v", h.info)
 		}
 		has(t, hints(h), "Gestartet auf der Vorfassung (state.prev.json)")
+	})
+
+	t.Run("Laufzeitdaten und Sitzungen nicht lesbar", func(t *testing.T) {
+		h := newHealthSetup(t, nil, nil)
+		h.info.RuntimeUnreadable, h.info.SessionsUnreadable = true, true
+		got := hints(h)
+		has(t, got, "runtime.json ließ sich beim Start nicht lesen")
+		has(t, got, "sessions.json ließ sich beim Start nicht lesen")
+		has(t, got, "runtime.unreadable-*.json")
+		has(t, got, "sessions.unreadable-*.json")
+	})
+
+	t.Run("Neuanfang mit leerem Datenordner", func(t *testing.T) {
+		h := newHealthSetup(t, nil, nil)
+		if h.info.Mode != store.StartFresh {
+			t.Fatalf("kein Neuanfang: %+v", h.info)
+		}
+		has(t, hints(h), "Gestartet mit leerem Datenordner")
+		h.info.Mode = store.StartNormal
+		if s := strings.Join(hints(h), " | "); strings.Contains(s, "leerem Datenordner") {
+			t.Errorf("Hinweis auch bei einem normalen Start: %s", s)
+		}
 	})
 
 	t.Run("Rücksprung mit älterer Quelle", func(t *testing.T) {

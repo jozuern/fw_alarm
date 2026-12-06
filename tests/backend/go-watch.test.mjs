@@ -86,6 +86,9 @@ describe('Prüf-Lauf (nur Go)', () => {
   it('ein unbrauchbarer Status-Key ist ein Fehlschlag (SEND_FAILED), kein \'abgeschaltet\'', async () => {
     await backend.configure({ bark_key_status: 'https://x' });
     await silentBox();
+    // Die Meldung über den Neuanfang (reset) ging in derselben Sekunde an
+    // den Status-Key: last_send_ok_at weiter zurück, sonst wären beide gleich.
+    await backend.state.ageMark('last_send_ok_at', 100);
     const mark = backend.bark.mark();
     let out = await run();
     assert.ok(says(out, 'SEND_FAILED'), out);
@@ -109,6 +112,7 @@ describe('Prüf-Lauf (nur Go)', () => {
   it('nach gescheitertem Versand frühestens 15 min später', async () => {
     await silentBox();
     await backend.configure({ bark_key_status: 'failstatus001' });   // Attrappe antwortet 500
+    await backend.state.ageMark('last_send_ok_at', 100);              // Meldung über den Neuanfang (reset)
     let out = await run();
     assert.ok(says(out, 'SEND_FAILED'), out);
     const tried = backend.bark.to('failstatus001').length;

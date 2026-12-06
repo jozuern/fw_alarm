@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"fwalarm/internal/config"
 	"fwalarm/internal/model"
 	"fwalarm/internal/mutes"
 	"fwalarm/internal/web"
@@ -98,8 +97,8 @@ func handleKeysList(x *Ctx) {
 // Hochwassermarke (nie eine schon vergebene), dazu ein eigener
 // Kurzbefehl-Token. Neue Version; Verlauf key_added.
 func handleKeysAdd(x *Ctx) {
-	label := config.TrimPHP(x.Form.Get("label"))
-	key := config.TrimPHP(x.Form.Get("key"))
+	label := model.TrimPHP(x.Form.Get("label"))
+	key := model.TrimPHP(x.Form.Get("key"))
 	if !model.ValidLabel(label) {
 		reply(x, msgBadLabel)
 		return
@@ -172,7 +171,7 @@ func handleKeysDelete(x *Ctx) {
 // dem alten Namen.
 func handleKeysRename(x *Ctx) {
 	id := formID(x)
-	label := config.TrimPHP(x.Form.Get("label"))
+	label := model.TrimPHP(x.Form.Get("label"))
 	if !model.ValidLabel(label) {
 		reply(x, msgBadLabel)
 		return
@@ -203,7 +202,7 @@ func handleKeysRename(x *Ctx) {
 // Keys maskiert.
 func handleKeysReplaceKey(x *Ctx) {
 	id := formID(x)
-	key := config.TrimPHP(x.Form.Get("key"))
+	key := model.TrimPHP(x.Form.Get("key"))
 	if !model.ValidKey(key) {
 		reply(x, msgBadKey)
 		return

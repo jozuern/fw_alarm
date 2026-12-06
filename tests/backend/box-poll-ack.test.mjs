@@ -278,6 +278,26 @@ describe('Welche Box bekommt Befehle (box_device_id)', () => {
     assert.equal((await command()).state, 'pending');
     assert.equal((await b.poll()).kv.type, 'TEST');
   });
+
+  it('die Quittung eines fremden Boards gilt wie eine verspätete: bestätigt, vermerkt, nichts quittiert', async () => {
+    await backend.configure({ box_device_id: 'fw-box-1' });
+    await b.status();
+    await enqueue('TEST');
+    assert.equal((await b.poll()).kv.type, 'TEST');
+    const foreign = await box(backend, { device_id: 'bastel-1' }).ack({ id: 1, result: 'executed', message: 'fremd' });
+    assert.equal(foreign.status, 200);
+    assert.equal(foreign.text, 'OK\n');
+    assert.equal((await command()).state, 'delivered', 'der Befehl der Box bleibt ausgeliefert');
+    const late = (await admin.log('system')).filter((e) => e.event === 'late_ack');
+    assert.deepEqual(late.map((e) => [e.id, e.type, e.result]), [[1, 'TEST', 'executed']]);
+    const raw = (await backend.state.log()).filter((e) => e.event === 'late_ack');
+    assert.deepEqual(raw.map((e) => e.device_id), ['bastel-1']);
+    assert.ok(!(await events('system')).includes('acked'));
+    // Die Box selbst quittiert danach ganz normal.
+    assert.equal((await b.ack({ id: 1, result: 'executed' })).text, 'OK\n');
+    assert.equal((await command()).state, 'acked');
+    assert.equal((await stored()).acked_by, 'fw-box-1');
+  });
 });
 
 describe('Demo-Alarm über die Box (ALARM-Befehl)', () => {
@@ -535,6 +555,21 @@ describe('Welche Box bekommt Befehle (box_device_id, alte Firmware)', () => {
     assert.equal(polled.kv.type, 'NONE');
     assert.equal((await command()).state, 'pending');
     assert.equal((await b.poll()).kv.type, 'TEST');
+  });
+
+  it('die Quittung eines fremden Boards gilt wie eine verspätete: nichts quittiert', async () => {
+    await backend.configure({ box_device_id: 'fw-box-1' });
+    const foreign = box(backend, { device_id: 'bastel-1' });
+    await b.oldStatus();
+    await foreign.oldStatus();
+    await enqueue('TEST');
+    assert.equal((await b.poll()).kv.type, 'TEST');
+    assert.equal((await foreign.ack({ id: 1, result: 'executed' })).text, 'OK\n');
+    assert.equal((await command()).state, 'delivered');
+    const late = (await backend.state.log()).filter((e) => e.event === 'late_ack');
+    assert.deepEqual(late.map((e) => [e.id, e.device_id]), [[1, 'bastel-1']]);
+    assert.equal((await b.ack({ id: 1, result: 'executed' })).text, 'OK\n');
+    assert.equal((await command()).state, 'acked');
   });
 });
 

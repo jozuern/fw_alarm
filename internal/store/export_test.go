@@ -62,7 +62,15 @@ func (s *Store) Closing() bool {
 func ParseHistoryLine(b []byte) (model.Entry, bool) { return parseLine(b) }
 
 // UIDsIn: welche der gesuchten uids unter den Zeilen stehen.
-func UIDsIn(lines [][]byte, want map[string]bool) map[string]bool { return uidsIn(lines, want) }
+func UIDsIn(lines [][]byte, want map[string]bool) map[string]bool {
+	found := map[string]bool{}
+	for _, l := range lines {
+		if uid, ok := wantedUID(l, want); ok {
+			found[uid] = true
+		}
+	}
+	return found
+}
 
 // MarshalDoc: die Form, in der die Ablage ein Dokument schreibt.
 func MarshalDoc(v any) ([]byte, error) { return marshalDoc(v) }

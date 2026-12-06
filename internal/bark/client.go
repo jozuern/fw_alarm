@@ -125,7 +125,8 @@ func forbiddenField(fields map[string]string) bool {
 // PostMany sendet alle Jobs gleichzeitig, in Runden (PHP: bark_post_many):
 // jede Runde nur die noch offenen, höchstens tries Runden (mindestens eine),
 // 500 ms Pause dazwischen. Nur HTTP 200 gilt als angenommen; ein 4xx wird nie
-// wiederholt (Key falsch), alles andere schon. Ein toter oder langsamer Key
+// wiederholt (Key falsch) – außer 408 und 429 (Zeitüberschreitung, zu viele
+// Anfragen: vorübergehend wie ein 5xx) –, alles andere schon. Ein toter oder langsamer Key
 // hält die anderen nicht auf. Ergebnisse in der Reihenfolge der Jobs.
 //
 // Probe-Sperre: Sie wird genau einmal am Anfang gelesen. Gilt sie, bekommt
@@ -220,13 +221,26 @@ func (c *Client) PostMany(ctx context.Context, jobs []Job, tries int) []Result {
 				c.log.Warn("Bark-Versand gescheitert", "key", MaskKey(jobs[i].Key),
 					"runde", attempt, "http", r.HTTP, "fehler", r.Err)
 			}
-			if !r.OK && !(r.HTTP >= 400 && r.HTTP < 500) {
+			if retryable(r) {
 				next = append(next, i)
 			}
 		}
 		open = next
 	}
 	return results
+}
+
+// retryable: Gehört ein Ergebnis in die nächste Runde? Nicht angenommen und
+// kein 4xx – 408 (Zeitüberschreitung) und 429 (zu viele Anfragen) sind
+// vorübergehend und zählen wie ein 5xx.
+func retryable(r Result) bool {
+	if r.OK {
+		return false
+	}
+	if r.HTTP == http.StatusRequestTimeout || r.HTTP == http.StatusTooManyRequests {
+		return true
+	}
+	return r.HTTP < 400 || r.HTTP >= 500
 }
 
 // guarded führt fn aus; eine Panik wird zum Fehlschlag mit neutralem Text.

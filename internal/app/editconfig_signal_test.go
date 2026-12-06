@@ -115,6 +115,9 @@ func TestEditConfigAbortStopsEditorGently(t *testing.T) {
 // die neuen Dateien root, und der Dienst könnte sie nicht lesen); ebenso
 // legt report-failure seinen Merker nur dann im Datenordner ab.
 func TestOwnerCheck(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("läuft als root – checkOwner lehnt root ab (Fall unten)")
+	}
 	dir := t.TempDir()
 	if err := checkOwner(dir, os.Geteuid(), "state-bump"); err != nil {
 		t.Errorf("Besitzer: %v", err)
@@ -126,6 +129,27 @@ func TestOwnerCheck(t *testing.T) {
 	if err := checkOwner(filepath.Join(dir, "fehlt"), os.Geteuid(), "state-bump"); err == nil {
 		t.Error("fehlender Datenordner gilt als in Ordnung")
 	}
+	// Als root abgelehnt – ausdrücklich, nicht erst über den Besitzer (ein
+	// root gehörender Ordner ließe root sonst durch).
+	err = checkOwner(dir, 0, "state-bump")
+	if err == nil || !strings.Contains(err.Error(), "nicht als root") || !strings.Contains(err.Error(), "sudo -u ") {
+		t.Errorf("als root: %v", err)
+	}
+}
+
+// serve und state-bump als root: abgelehnt, auch wenn der Datenordner root
+// gehört (dann mit dem Dienst-Benutzer im Vorschlag).
+func TestOwnerCheckRefusesRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("nur als root prüfbar: ein root gehörender Ordner")
+	}
+	dir := t.TempDir()
+	for _, cmd := range []string{"serve", "state-bump"} {
+		err := checkOwner(dir, 0, cmd)
+		if err == nil || !strings.Contains(err.Error(), "sudo -u fwalarm fw-alarm "+cmd) {
+			t.Errorf("%s: %v", cmd, err)
+		}
+	}
 }
 
 // serve von Hand als root (sudo fw-alarm serve) legte state.json und
@@ -133,6 +157,9 @@ func TestOwnerCheck(t *testing.T) {
 // fremder Datenordner wird abgelehnt (mit dem richtigen Aufruf), ein
 // fehlender nur als root (er gehörte dann root).
 func TestServeOwnerCheck(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("läuft als root – serve lehnt root ab (TestOwnerCheckRefusesRoot)")
+	}
 	dir := t.TempDir()
 	euid := os.Geteuid()
 	if err := serveTarget(dir, euid); err != nil {

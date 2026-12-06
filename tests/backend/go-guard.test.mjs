@@ -5,7 +5,7 @@
 // Konfiguration gilt weiter). Nur Go - PHP kennt keine Probe-Sperre.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { session, settle, startBackend, waitFor } from './harness.mjs';
+import { STATUS_KEY, session, settle, startBackend, waitFor } from './harness.mjs';
 
 describe('Probe-Sperre (nur Go)', () => {
   let backend;
@@ -82,6 +82,37 @@ describe('Probe-Sperre (nur Go)', () => {
     assert.deepEqual(keysHit(mark), [KEY_A], 'nichts an einen anderen Key');
     const toAnna = backend.bark.since(mark).map((r) => r.fields.level);
     assert.deepEqual(toAnna, ['critical', 'critical', 'active'], 'Alarm, Entwarnung, Test-Push an Anna');
+  });
+
+  it('Probe-Sperre: Meldungen an den Admin (notify_test) erreichen den Stellvertreter nicht, wenn er gesperrt ist', async () => {
+    const { carla } = await three();
+    const set = await admin.post({ action: 'notify_set', type: 'global', key: 'extra_id', value: String(carla.id) });
+    assert.equal(set.ok, true, JSON.stringify(set));
+    const until = guardTime(30);
+
+    // Status-Key freigegeben, der Stellvertreter (Carla) nicht.
+    await backend.configure({ send_guard_keys: [KEY_A, STATUS_KEY], send_guard_until: until });
+    let mark = backend.bark.mark();
+    const probe = await admin.post({ action: 'notify_test', type: 'box_offline' });
+    assert.equal(probe.ok, true, JSON.stringify(probe));
+    await settle();
+    assert.deepEqual(keysHit(mark), [STATUS_KEY], 'nur der Status-Key, nicht der Stellvertreter');
+
+    // Auch der Status-Key gesperrt: nichts geht hinaus, die Probe scheitert.
+    await backend.configure({ send_guard_keys: [KEY_A], send_guard_until: until });
+    mark = backend.bark.mark();
+    const held = await admin.post({ action: 'notify_test', type: 'box_offline' });
+    assert.equal(held.ok, false, JSON.stringify(held));
+    assert.match(held.message, /Probe FEHLGESCHLAGEN/);
+    await settle();
+    assert.deepEqual(keysHit(mark), [], 'nichts an einen Key');
+
+    // Ohne Sperre gehen beide.
+    await backend.configure({});
+    mark = backend.bark.mark();
+    assert.equal((await admin.post({ action: 'notify_test', type: 'box_offline' })).ok, true);
+    await settle();
+    assert.deepEqual(keysHit(mark), [KEY_C, STATUS_KEY].sort());
   });
 
   it('abgelaufene Probe-Sperre: alles geht wieder', async () => {

@@ -448,7 +448,7 @@ describe('Treiber für den Go-Server', () => {
       const failed = await admin.post({ action: 'keys_add', label: 'Anna', key: 'annakey00001' });
       assert.equal(failed.http, 500, JSON.stringify(failed));
       assert.equal(failed.code, 'storage');
-      assert.equal(failed.message, 'Fehler: Datenordner nicht beschreibbar (Rechte des Web-Benutzers auf dem Server prüfen).');
+      assert.equal(failed.message, 'Fehler: Datenordner nicht beschreibbar (Rechte des Dienst-Benutzers fwalarm auf dem Server prüfen).');
       let h = await backend.health();
       assert.equal(h.save_ok, '0', h.text);
       assert.equal(h.state, 'normal');

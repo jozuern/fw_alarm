@@ -11,24 +11,36 @@ import (
 )
 
 // checkOwner: Ein Befehl, der im Datenordner dir Dateien anlegt oder
-// ersetzt, muss als dessen Besitzer laufen (euid: os.Geteuid()). Liefe er
-// als root (sudo), gehörten state.json, server.lock und Co. danach root mit
-// Rechten 0600 – der Dienst (Benutzer fwalarm) könnte sie beim nächsten
-// Start nicht lesen und hielte den Stand für kaputt. Kein stilles chown:
-// abgelehnt, mit dem richtigen Aufruf (command) im Text. Wo das Betriebssystem keine
-// Besitzer kennt (Windows), gilt jeder als Besitzer.
+// ersetzt, muss als dessen Besitzer laufen (euid: os.Geteuid()) – und nie
+// als root, auch wenn der Ordner root gehört (sudo, oder ein von Hand als
+// root angelegter Ordner): Dann gehörten state.json, server.lock und Co.
+// root mit Rechten 0600 – der Dienst (Benutzer fwalarm) könnte sie beim
+// nächsten Start nicht lesen und hielte den Stand für kaputt. Kein stilles
+// chown: abgelehnt, mit dem richtigen Aufruf (command) im Text. Wo das
+// Betriebssystem keine Besitzer kennt (Windows, euid -1), gilt jeder als
+// Besitzer.
 func checkOwner(dir string, euid int, command string) error {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return fmt.Errorf("Datenordner %s nicht lesbar: %w", dir, err)
 	}
 	uid, _, ok := ownerOf(info)
-	if !ok || uid == euid {
+	if !ok {
 		return nil
 	}
 	name := strconv.Itoa(uid)
 	if u, err := user.LookupId(name); err == nil && u.Username != "" {
 		name = u.Username
+	}
+	if euid == 0 {
+		if uid == 0 {
+			name = "fwalarm" // der Dienst-Benutzer; ein root gehörender Ordner muss ihm erst übergeben werden
+		}
+		return fmt.Errorf("fw-alarm %s läuft nicht als root – was er im Datenordner %s anlegte, gehörte root, "+
+			"und der Dienst könnte es nicht lesen. Stattdessen: sudo -u %s fw-alarm %s", command, dir, name, command)
+	}
+	if uid == euid {
+		return nil
 	}
 	return fmt.Errorf("der Datenordner %s gehört %s, dieser Aufruf läuft als Benutzer %d – was er dort anlegte, "+
 		"könnte der Server nicht lesen. Stattdessen: sudo -u %s fw-alarm %s", dir, name, euid, name, command)

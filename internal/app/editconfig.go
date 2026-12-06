@@ -18,6 +18,7 @@ import (
 
 	"fwalarm/internal/config"
 	"fwalarm/internal/control"
+	"fwalarm/internal/fsutil"
 )
 
 const (
@@ -376,22 +377,14 @@ func (s *editSession) replace() error {
 	if err := copyOwner(s.tmpPath, s.info); err != nil {
 		return fmt.Errorf("Besitzer: %w", err)
 	}
-	f, err := os.OpenFile(s.tmpPath, os.O_RDWR, 0)
-	if err != nil {
+	if err := fsutil.SyncFile(s.tmpPath); err != nil {
 		return err
-	}
-	serr := f.Sync()
-	if cerr := f.Close(); serr == nil {
-		serr = cerr
-	}
-	if serr != nil {
-		return serr
 	}
 	if err := os.Rename(s.tmpPath, s.target); err != nil {
 		return err
 	}
 	s.copyState = copyReplaced
-	return syncParent(s.target)
+	return fsutil.SyncDir(filepath.Dir(s.target))
 }
 
 // askEditAgain fragt, bis b oder v kommt; das Ende der Eingabe heißt

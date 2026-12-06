@@ -2,6 +2,7 @@ package bark
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -115,6 +116,35 @@ func TestPostManyRounds(t *testing.T) {
 		r := c.PostMany(context.Background(), jobs("keyaaaa1"), 3)
 		if m.n("keyaaaa1") != 1 || r[0].OK || r[0].HTTP != 400 {
 			t.Errorf("n=%d %+v", m.n("keyaaaa1"), r[0])
+		}
+	})
+	for _, code := range []int{408, 429} {
+		t.Run(fmt.Sprintf("%d wird wiederholt wie ein 5xx", code), func(t *testing.T) {
+			var first atomic.Bool
+			m := newMock(t, func(w http.ResponseWriter, r *http.Request, key string) {
+				if !first.Swap(true) {
+					w.WriteHeader(code)
+				}
+			})
+			c, clk, _ := newClient(m, nil)
+			done := make(chan []Result, 1)
+			go func() { done <- c.PostMany(context.Background(), jobs("keyaaaa1"), 2) }()
+			waitPending(t, clk, 1)
+			clk.Advance(500 * time.Millisecond)
+			r := <-done
+			if m.n("keyaaaa1") != 2 || !r[0].OK || r[0].HTTP != 200 {
+				t.Errorf("n=%d %+v", m.n("keyaaaa1"), r[0])
+			}
+		})
+	}
+	t.Run("andere 4xx genau ein Versuch", func(t *testing.T) {
+		for _, code := range []int{401, 403, 404, 413} {
+			m := newMock(t, func(w http.ResponseWriter, r *http.Request, key string) { w.WriteHeader(code) })
+			c, _, _ := newClient(m, nil)
+			r := c.PostMany(context.Background(), jobs("keyaaaa1"), 3)
+			if m.n("keyaaaa1") != 1 || r[0].OK || r[0].HTTP != code {
+				t.Errorf("%d: n=%d %+v", code, m.n("keyaaaa1"), r[0])
+			}
 		}
 	})
 	t.Run("nur 200 zählt, 204 nicht", func(t *testing.T) {

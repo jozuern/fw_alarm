@@ -13,7 +13,7 @@
 // eine unbekannte Zeitzone, eine unzulässige Probe-Sperre oder einen
 // bark_host mit Abfrage, Fragment oder Zugangsdaten hat, keinen einzigen
 // Wert setzt oder auf einem Unix-Socket lauscht, ohne eine brauchbare
-// proxy_client_ip_header zu nennen (Parse liefert dann einen Fehler). Alles
+// proxy_client_ip_header zu nennen (ParseAt liefert dann einen Fehler). Alles
 // andere sind Hinweise (Warnings): Der Server arbeitet mit der Datei.
 //
 // Im laufenden Server hält ein Provider die geltende Fassung im Speicher,
@@ -33,6 +33,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"fwalarm/internal/model"
 )
 
 // Config hält einen geladenen Stand. Er wird nach dem Laden nicht mehr
@@ -167,18 +169,7 @@ func keyNames() []string {
 	return names
 }
 
-// Gültiger Bark-Key (PHP: valid_bark_key).
-var barkKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{5,64}$`)
-
-func validBarkKey(key string) bool { return barkKeyPattern.MatchString(key) }
-
 var sha256HexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-// TrimPHP entfernt, was PHPs trim() entfernt (nicht mehr – z.B. kein
-// geschütztes Leerzeichen): für Werte aus der Konfiguration und aus
-// Kopfzeilen, die PHP vor dem Vergleich so bereinigte. Die eine Fassung für
-// config und web (model hält eine eigene, es importiert nichts von uns).
-func TrimPHP(s string) string { return strings.Trim(s, " \t\n\r\x00\x0b") }
 
 // clientIPHeaderPattern: erlaubte Zeichen im Namen der Kopfzeile aus
 // proxy_client_ip_header – PHP prüft nach strtoupper und "-" → "_" auf
@@ -191,7 +182,7 @@ var clientIPHeaderPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // unbrauchbar – dann zählt der Absender selbst, und alle Besucher über den
 // Proxy sind EIN Absender.
 func (c *Config) ClientIPHeader() (string, bool) {
-	name := TrimPHP(c.ProxyClientIPHeader)
+	name := model.TrimPHP(c.ProxyClientIPHeader)
 	if !clientIPHeaderPattern.MatchString(name) {
 		return "", false
 	}
@@ -223,7 +214,7 @@ func (c *Config) clientIPHeaderKnown() bool {
 // brauchbaren, aber unbekannten Kopfzeile.
 func (c *Config) unknownClientIPHeader() string {
 	return fmt.Sprintf("proxy_client_ip_header „%s“ ist keine Kopfzeile, die ein Proxy setzt (bekannt: %s) – vertippt?",
-		TrimPHP(c.ProxyClientIPHeader), strings.Join(knownClientIPHeaders, ", "))
+		model.TrimPHP(c.ProxyClientIPHeader), strings.Join(knownClientIPHeaders, ", "))
 }
 
 // Location liefert die Zeitzone der Konfiguration (für Zeitstempel in
@@ -394,7 +385,7 @@ func (c *Config) Warnings() []string {
 	if len(c.TrustedProxies) > 0 {
 		if _, ok := c.ClientIPHeader(); !ok {
 			reason := "leer"
-			if TrimPHP(c.ProxyClientIPHeader) != "" {
+			if model.TrimPHP(c.ProxyClientIPHeader) != "" {
 				reason = "unbrauchbar (nur Buchstaben, Ziffern, - und _)"
 			}
 			w = append(w, "trusted_proxies ist gesetzt, proxy_client_ip_header aber "+reason+
@@ -411,14 +402,14 @@ func (c *Config) Warnings() []string {
 			c.CheckIntervalSeconds))
 	}
 	for i, key := range c.BarkKeysAlarm {
-		if !validBarkKey(TrimPHP(key)) {
+		if !model.ValidKey(model.TrimPHP(key)) {
 			w = append(w, fmt.Sprintf("bark_keys_alarm: Eintrag %d ist kein gültiger Bark-Key und wird nie alarmiert", i+1))
 		}
 	}
 	if hint := barkHostWarning(c.BarkHost); hint != "" {
 		w = append(w, hint)
 	}
-	if c.BarkKeyStatus != "" && !validBarkKey(c.BarkKeyStatus) {
+	if c.BarkKeyStatus != "" && !model.ValidKey(c.BarkKeyStatus) {
 		w = append(w, "bark_key_status ist kein gültiger Bark-Key – Meldungen an den Admin scheitern")
 	}
 	if keys, until, active := c.SendGuard(at); active {

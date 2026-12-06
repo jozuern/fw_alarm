@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"fwalarm/internal/alarmto"
 	"fwalarm/internal/config"
 	"fwalarm/internal/core"
 	"fwalarm/internal/model"
@@ -20,14 +21,6 @@ import (
 
 func init() {
 	Register("demo_set", Action{Handle: handleDemoSet})
-	// Für das Banner: Demo-Modus, Listen-Version des Servers (die Oberfläche
-	// vergleicht sie mit der, die die Box meldet) und ob die Box die
-	// Demo-Liste nachweislich übernommen hat.
-	StatusPart("demo", func(x *Ctx) any {
-		return demoInfo(modeNow(x.Core, x.Core.Store.State(), x.Core.Cfg(), x.Core.Clock.Now()))
-	})
-	StatusPart("nas_keys_version", func(x *Ctx) any { return listVersion(x) })
-	StatusPart("demo_sync_ok", demoSyncOK)
 }
 
 // demoMode ist der Demo-Modus, wie ein Alarm ihn JETZT erlebt: enabled =
@@ -46,13 +39,13 @@ type demoMode struct {
 //     bei gesetztem Schalter UND brauchbarem Key (model.State.DemoEnabled –
 //     sonst alarmiert der Server die volle Liste).
 //   - Im Notbetrieb gilt allein, wohin der Versand geht (rcp aus
-//     recipientsOf): Steht in der Not-Kopie ein gültiger Demo-Empfänger,
+//     alarmto.Of): Steht in der Not-Kopie ein gültiger Demo-Empfänger,
 //     geht ein Alarm nur an ihn – dann zeigt auch der Status den
 //     Demo-Modus mit ihm (Aufgabe 20b: der Bildschirm sagte sonst LIVE,
 //     während der Alarm eine Person erreichte). Sonst LIVE.
-func modeOf(st *model.State, rcp Recipients, emergency bool) demoMode {
+func modeOf(st *model.State, rcp alarmto.Recipients, emergency bool) demoMode {
 	if emergency {
-		if rcp.Source == SourceRescue && rcp.Demo && len(rcp.Targets) == 1 {
+		if rcp.Source == alarmto.SourceRescue && rcp.Demo && len(rcp.Targets) == 1 {
 			t := rcp.Targets[0]
 			return demoMode{enabled: true, keyID: t.ID, label: t.Label, key: t.Key}
 		}
@@ -67,7 +60,7 @@ func modeOf(st *model.State, rcp Recipients, emergency bool) demoMode {
 // modeNow: modeOf für die Momentaufnahme st – mit den Empfängern, an die
 // ein Alarm aus ihr ginge.
 func modeNow(c *core.Core, st *model.State, cfg *config.Config, now time.Time) demoMode {
-	return modeOf(st, recipientsOf(c, st, cfg, now), c.Store.Emergency())
+	return modeOf(st, alarmto.Of(c, st, cfg, now), c.Store.Emergency())
 }
 
 // expect: der Wert von expect_demo, der diesen Modus bestätigt – "0" = LIVE,
@@ -110,7 +103,7 @@ func listVersion(x *Ctx) int {
 // Sperre des Demo-Alarms über die Box (Version, genau ein Empfänger, frisch;
 // model.DemoBlockReason) – das Banner darf nicht "gefahrlos testen" sagen, wo
 // der Server sperrt.
-func demoSyncOK(x *Ctx) any {
+func demoSyncOK(x *Ctx) bool {
 	st := x.Core.Store.State()
 	return st.DemoEnabled() &&
 		st.DemoBlockReason(x.Core.Store.Runtime().Box, x.Core.Clock.Now(), x.Core.Cfg().OfflineAfterSeconds) == ""
@@ -133,7 +126,7 @@ func handleDemoSet(x *Ctx) {
 		if enable {
 			r := d.Find(id)
 			if r == nil {
-				return nil, refuse("Demo-Empfänger nicht gefunden. Zuerst im Panel \"Alarm-Empfänger\" anlegen, dann Demo-Modus einschalten.")
+				return nil, refuse("Demo-Empfänger nicht gefunden. Zuerst im Bereich „Empfänger“ anlegen, dann Demo-Modus einschalten.")
 			}
 			d.Demo = model.Demo{Enabled: true, KeyID: r.ID, Key: r.Key, Label: r.Label, ChangedAt: now.Unix(), By: by}
 			message = "DEMO-MODUS aktiviert: Alarme gehen nur noch an \"" + r.Label + "\". " +

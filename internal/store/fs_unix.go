@@ -9,16 +9,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// syncDir sichert den Ordner selbst (fsync), damit ein Umbenennen einen
-// Stromausfall übersteht.
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	return errors.Join(d.Sync(), d.Close())
-}
-
 // lockFile nimmt flock(LOCK_EX|LOCK_NB) auf name. Die Sperre gehört der
 // geöffneten Datei: Schließen gibt sie frei, das Ende des Prozesses auch.
 // Zwei Öffnungen im selben Prozess sperren einander ebenfalls aus.

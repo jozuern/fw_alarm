@@ -25,7 +25,7 @@ func TestDemoSetIsOneChange(t *testing.T) {
 
 	b.fs.Fail(tmp, errors.New("Platte voll"))
 	code, body := admin.do("action", "demo_set", "enabled", "1", "id", "2")
-	if code != 500 || body != phpText(`{"ok":false,"code":"storage","message":"Fehler: Datenordner nicht beschreibbar (Rechte des Web-Benutzers auf dem Server prüfen)."}`) {
+	if code != 500 || body != phpText(`{"ok":false,"code":"storage","message":"Fehler: Datenordner nicht beschreibbar (Rechte des Dienst-Benutzers fwalarm auf dem Server prüfen)."}`) {
 		t.Errorf("%d %s", code, body)
 	}
 	if st := b.c.Store.State(); st.Demo.Enabled || st.KeysVersion != 10 || len(b.events(model.EvDemoEnabled)) != 0 {
@@ -79,7 +79,7 @@ func TestDemoSetIsOneChange(t *testing.T) {
 		t.Errorf("Verlauf: %s", got)
 	}
 	// Nicht aus der Liste: abgelehnt, nichts geändert.
-	admin.want(`{"ok":false,"message":"Demo-Empfänger nicht gefunden. Zuerst im Panel \"Alarm-Empfänger\" anlegen, dann Demo-Modus einschalten."}`,
+	admin.want(`{"ok":false,"message":"Demo-Empfänger nicht gefunden. Zuerst im Bereich „Empfänger“ anlegen, dann Demo-Modus einschalten."}`,
 		"action", "demo_set", "enabled", "1", "id", "99")
 	if st := b.c.Store.State(); st.Demo.KeyID != 2 || st.KeysVersion != 31 {
 		t.Errorf("abgelehnt, aber geändert: %+v %d", st.Demo, st.KeysVersion)

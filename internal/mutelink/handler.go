@@ -24,7 +24,6 @@ import (
 	"net/http"
 	"time"
 
-	"fwalarm/internal/config"
 	"fwalarm/internal/core"
 	"fwalarm/internal/model"
 	"fwalarm/internal/mutes"
@@ -35,8 +34,12 @@ import (
 )
 
 // Bremse gegen Durchprobieren (PHP: MUTE_MAX_FAILURES, MUTE_FAILURE_WINDOW):
-// höchstens 20 Fehlversuche je Absender in 15 Minuten, danach 429 für
-// weitere FEHLversuche.
+// je Absender (web.ThrottleKey: IPv4 einzeln, IPv6 je /64) 20 Fehlversuche
+// in einem Fenster von 15 Minuten ab dem ersten, danach 429 für weitere
+// FEHLversuche. Sie bremst nur, sie sperrt niemanden sicher aus: Gezählt
+// werden höchstens 500 Absender zugleich (ein neuer darüber hinaus wird gar
+// nicht gezählt), und wer viele Adressen hat, probiert entsprechend mehr. Die
+// eigentliche Sicherung ist die Länge des Tokens (model.NewMuteToken).
 const (
 	maxFailures   = 20
 	failureWindow = 900 * time.Second
@@ -101,9 +104,9 @@ func Handler(c *core.Core) web.Handler {
 				return
 			}
 		}
-		token := config.TrimPHP(field(f, r, "t"))
-		key := config.TrimPHP(field(f, r, "key"))
-		state := asciiLower(config.TrimPHP(field(f, r, "state")))
+		token := model.TrimPHP(field(f, r, "t"))
+		key := model.TrimPHP(field(f, r, "key"))
+		state := asciiLower(model.TrimPHP(field(f, r, "state")))
 		if state != "on" && state != "off" {
 			reply(w, html, ansNoState)
 			return
@@ -182,7 +185,13 @@ func switchMute(ctx context.Context, c *core.Core, token, key string, want bool)
 		}
 		r := &d.Recipients[i]
 		res.muteMax = d.MuteMax(cfgMax)
-		if r.Muted == want {
+		// Nichts zu tun nur, wenn gespeicherter UND wirksamer Zustand schon
+		// stimmen: Eine überfällige Stummschaltung (mutes.Expire kam nicht zum
+		// Sichern) ist wirksam schon laut – "stumm" schaltet dann neu stumm
+		// (frisches muted_at), statt "bereits stumm" zu melden, während der
+		// Alarm laut käme; "laut" speichert laut (die Box alarmiert sonst
+		// weiter stumm, sie kennt nur den gespeicherten Zustand).
+		if effective := r.Muted && !model.MuteIsStale(*r, res.now, res.muteMax); r.Muted == want && effective == want {
 			res.entry = *r
 			return errSame
 		}
@@ -234,8 +243,9 @@ func tellAdmin(c *core.Core, label string, muted bool, now time.Time) {
 	})
 }
 
-// reject: ein Fehlversuch – gezählt in der Bremse "mute"; gesperrt 429,
-// sonst 404 (PHP: mute_reject).
+// reject: ein Fehlversuch – gezählt in der Bremse "mute" (sofern sie noch
+// Platz für diesen Absender hat, siehe maxFailures); hat er schon 20 im
+// Fenster: 429, sonst 404 (PHP: mute_reject).
 func reject(c *core.Core, w http.ResponseWriter, r *http.Request, html bool) {
 	hit := web.ThrottleHit(c, "mute", web.ThrottleKey(web.ClientIP(c, r)), maxFailures, failureWindow)
 	if hit.Blocked {

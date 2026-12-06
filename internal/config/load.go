@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
+
+	"fwalarm/internal/model"
 )
 
 // Größer ist keine Konfiguration; so liest der Prüfer nie eine riesige Datei
@@ -23,11 +25,8 @@ const maxFileSize = 1 << 20
 // von Hand.
 const maxGuardAhead = 3 * time.Hour
 
-// Load liest und prüft die Datei; Fehler = die Datei ist fehlerhaft.
-func Load(path string) (*Config, error) { return LoadAt(path, time.Now()) }
-
-// LoadAt wie Load, mit dem Zeitpunkt des Ladens (gegen ihn wird die
-// Probe-Sperre geprüft).
+// LoadAt liest und prüft die Datei; Fehler = die Datei ist fehlerhaft. now:
+// der Zeitpunkt des Ladens (gegen ihn wird die Probe-Sperre geprüft).
 func LoadAt(path string, now time.Time) (*Config, error) {
 	data, err := readFile(path)
 	if err != nil {
@@ -53,11 +52,9 @@ func readFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// Parse prüft den Inhalt einer Datei; Fehler = fehlerhaft.
-func Parse(data []byte) (*Config, error) { return ParseAt(data, time.Now()) }
-
-// ParseAt wie Parse, mit dem Zeitpunkt des Ladens. Fehlertexte nennen
-// Zeilen und Schlüssel, nie einen Wert (er kann ein Geheimnis sein).
+// ParseAt prüft den Inhalt einer Datei; Fehler = fehlerhaft. now wie bei
+// LoadAt. Fehlertexte nennen Zeilen und Schlüssel, nie einen Wert (er kann
+// ein Geheimnis sein).
 func ParseAt(data []byte, now time.Time) (*Config, error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("keine gültige UTF-8-Datei")
@@ -111,9 +108,9 @@ func ParseAt(data []byte, now time.Time) (*Config, error) {
 	}
 
 	// Vereinheitlichen wie der PHP-Code bei jedem Gebrauch.
-	c.MachineTokenSHA256 = strings.ToLower(TrimPHP(c.MachineTokenSHA256))
-	c.WatcherTokenSHA256 = strings.ToLower(TrimPHP(c.WatcherTokenSHA256))
-	c.BarkKeyStatus = TrimPHP(c.BarkKeyStatus)
+	c.MachineTokenSHA256 = strings.ToLower(model.TrimPHP(c.MachineTokenSHA256))
+	c.WatcherTokenSHA256 = strings.ToLower(model.TrimPHP(c.WatcherTokenSHA256))
+	c.BarkKeyStatus = model.TrimPHP(c.BarkKeyStatus)
 	c.LoginMaxFailures = max(1, c.LoginMaxFailures)
 	c.lockoutClamped = c.LoginLockoutWindowSeconds > MaxLockoutWindowSeconds
 	c.LoginLockoutWindowSeconds = clampLockout(c.LoginLockoutWindowSeconds)
@@ -229,7 +226,7 @@ func checkRequiredBarkHost(host string) error {
 // Unterpfad), aber ungewöhnlich: Beim Bark-Server von api.day.app wäre sein
 // erster Teil das Gerät, an das dann jede Nachricht ginge.
 func barkHostWarning(host string) string {
-	if TrimPHP(host) == "" {
+	if model.TrimPHP(host) == "" {
 		return "bark_host ist leer – der Server kann nichts senden"
 	}
 	h := barkHostTrimmed(host)
@@ -270,7 +267,7 @@ func checkSendGuard(c *Config, now time.Time) error {
 		return nil
 	}
 	for i, key := range c.SendGuardKeys {
-		if !validBarkKey(key) {
+		if !model.ValidKey(key) {
 			return fmt.Errorf("Probe-Sperre: Eintrag %d in send_guard_keys ist kein gültiger Bark-Key", i+1)
 		}
 	}
