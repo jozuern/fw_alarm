@@ -215,6 +215,9 @@ static const char* BARK_KEYS_ALARM[] = {
 // (kein offener Alarm, kein Cooldown/Warten auf Öffnen, Kontakt offen, keine
 // offene Warnung) und frühestens 1 h nach dem letzten Start. Alarmzähler und
 // Zustand bleiben erhalten (RTC); die Start-Meldung nennt den Grund.
-// 0 = abgeschaltet. Fehlen die Werte in einer älteren config.h, gelten diese.
-#define HEAP_SELFHEAL_MIN_BLOCK  45000UL                // Bytes
+// 30000 ist dieselbe Schwelle, ab der das Dashboard "wenig Speicher" meldet
+// (internal/watch/health.go) - liegt der Wert der Box im Betrieb nahe daran,
+// kleiner stellen oder 0. 0 = abgeschaltet. Fehlen die Werte in einer
+// älteren config.h, gelten diese.
+#define HEAP_SELFHEAL_MIN_BLOCK  30000UL                // Bytes (= Warnschwelle des Dashboards)
 #define HEAP_SELFHEAL_AFTER_MS   (10UL*60UL*1000UL)     // 10 min
