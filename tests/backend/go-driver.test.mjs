@@ -654,8 +654,8 @@ describe('Treiber für den Go-Server', () => {
       const t = now();
       await backend.stopServer();
       backend.files.write('sessions.json', {
-        schema: 1,
-        sessions: { [sha256('abc')]: { user: 'admin', role: 'admin', csrf: 'c', auth_stamp: 's', created_at: t, last_seen: t } },
+        schema: 2,
+        sessions: { [sha256('abc')]: { user: 'admin', role: 'admin', csrf: 'c', auth_stamp: 's', created_at: t, last_seen: t, passkey_id: '' } },
       });
       await backend.startServer();
       await backend.state.ageSession('boss925_dashboard=abc', 3600);

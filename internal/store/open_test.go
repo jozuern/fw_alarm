@@ -511,6 +511,36 @@ func TestMigrationKeepsOriginal(t *testing.T) {
 	}
 }
 
+// sessions.json im Schema 1 (vor den Passkeys) wird angehoben, nicht
+// verworfen: Niemand wird beim Einspielen abgemeldet, und der angehobene
+// Stand wird gesichert (Spec §8.2).
+func TestOpenKeepsSchemaOneSessions(t *testing.T) {
+	f := storetest.New()
+	plant(t, f, "state.json", sample(12))
+	f.Put(at("sessions.json"), []byte(sessionsSchemaOne))
+	s, info := open(t, f)
+	if info.Mode != store.StartNormal || info.SessionsDiscarded || info.SessionsUnreadable {
+		t.Fatalf("Start: %s, %+v", mode(info.Mode), info)
+	}
+	got := s.Sessions().Sessions
+	if len(got) != 2 || got["aa11"].User != "admin" || got["bb22"].Role != "readonly" || got["aa11"].PasskeyID != "" {
+		t.Fatalf("Sitzungen: %+v", got)
+	}
+	flush(t, s)
+	b, ok := f.Get(at("sessions.json"))
+	if !ok || !bytes.Contains(b, []byte(`"schema": 2,`)) {
+		t.Fatalf("sessions.json nach Flush:\n%s", b)
+	}
+	if ss := sessionsIn(f); ss == nil || len(ss.Sessions) != 2 {
+		t.Errorf("gesichert: %+v", ss)
+	}
+	for _, name := range f.Names() {
+		if strings.Contains(name, "sessions.corrupt-") {
+			t.Errorf("beiseitegelegt: %s", name)
+		}
+	}
+}
+
 // Nach einem Start im Notbetrieb schreibt die Ablage nichts Festes – kein
 // Beiseitelegen, kein Aufräumen, kein Sichern, auch nicht auf Verlangen.
 func TestEmergencyWritesNothing(t *testing.T) {
@@ -554,7 +584,7 @@ func TestRuntimeDiscarded(t *testing.T) {
 	f := storetest.New()
 	plant(t, f, "state.json", sample(12))
 	f.Put(at("runtime.json"), garbage)
-	f.Put(at("sessions.json"), []byte(`{"schema": 1, "sessions": {"ab": {"user": "admin"}}}`))
+	f.Put(at("sessions.json"), []byte(`{"schema": 2, "sessions": {"ab": {"user": "admin"}}}`))
 	s, info := open(t, f)
 	if info.Mode != store.StartNormal || !info.RuntimeDiscarded || !info.SessionsDiscarded {
 		t.Fatalf("Start: %s, %+v", mode(info.Mode), info)

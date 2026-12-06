@@ -7,8 +7,9 @@ import (
 	"strings"
 )
 
-// SessionsSchema ist die Nummer des Dateiformats von sessions.json.
-const SessionsSchema = 1
+// SessionsSchema ist die Nummer des Dateiformats von sessions.json (2: mit
+// passkey_id; die Umstellung von 1 steht in store/migrate.go).
+const SessionsSchema = 2
 
 // Sessions sind die Sitzungen des Dashboards (sessions.json), Schlüssel =
 // SHA-256 (hex) der Sitzungs-ID – die ID selbst steht nirgends.
@@ -25,6 +26,9 @@ type Session struct {
 	AuthStamp string `json:"auth_stamp"`
 	CreatedAt int64  `json:"created_at"`
 	LastSeen  int64  `json:"last_seen"`
+	// PasskeyID: der Passkey, mit dem sich die Sitzung angemeldet hat;
+	// "" = mit Passwort angemeldet (Spec §8.2).
+	PasskeyID string `json:"passkey_id"`
 }
 
 // NewSessions liefert eine leere Sitzungsablage.

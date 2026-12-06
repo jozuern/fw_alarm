@@ -622,7 +622,7 @@ func TestServeBrokenConfigEndsSessions(t *testing.T) {
 		if err := os.MkdirAll(b.state, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		doc := `{"schema":1,"sessions":{"` + strings.Repeat("ab", 32) + `":{"user":"admin","role":"admin","csrf":"c","auth_stamp":"s","created_at":1,"last_seen":2}}}`
+		doc := `{"schema":2,"sessions":{"` + strings.Repeat("ab", 32) + `":{"user":"admin","role":"admin","csrf":"c","auth_stamp":"s","created_at":1,"last_seen":2,"passkey_id":""}}}`
 		if err := os.WriteFile(sessions, []byte(doc), 0o600); err != nil {
 			t.Fatal(err)
 		}

@@ -75,6 +75,12 @@ func UIDsIn(lines [][]byte, want map[string]bool) map[string]bool {
 // MarshalDoc: die Form, in der die Ablage ein Dokument schreibt.
 func MarshalDoc(v any) ([]byte, error) { return marshalDoc(v) }
 
+// LiftSessions hebt ein sessions.json-Dokument über die echte Tabelle von
+// Schema from auf model.SessionsSchema.
+func LiftSessions(data []byte, from int) ([]byte, error) {
+	return lift(sessionsMigrations, data, from, model.SessionsSchema)
+}
+
 // SetMigration setzt für einen Test eine Umstellung von Schema from ein
 // (doc: state, runtime oder sessions); restore stellt den alten Stand her.
 func SetMigration(doc string, from int, fn func([]byte) ([]byte, error)) (restore func()) {

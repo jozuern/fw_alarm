@@ -48,9 +48,9 @@ const (
   "throttle": { "login": {}, "mute": {} },
   "outbox": []
 }`
-	sessionObject = `{ "user": "admin", "role": "admin", "csrf": "c", "auth_stamp": "s", "created_at": 1, "last_seen": 2 }`
+	sessionObject = `{ "user": "admin", "role": "admin", "csrf": "c", "auth_stamp": "s", "created_at": 1, "last_seen": 2, "passkey_id": "" }`
 	sessionsText  = `{
-  "schema": 1,
+  "schema": 2,
   "sessions": { "abc": ` + sessionObject + ` }
 }`
 )
@@ -149,10 +149,13 @@ func TestStrictDecode(t *testing.T) {
 			{"andere Schreibweise", `"user": "admin",`, `"User": "admin",`, "sessions[abc].User"},
 			{"doppelte Sitzung", `"sessions": { "abc": `, `"sessions": { "abc": ` + sessionObject + `, "abc": `, `Feld "sessions[abc]": doppelt`},
 			{"Daten nach dem Dokument", "\n}", "\n}\n\"x\"", "nach dem Dokument"},
-			{"anderes Schema", `"schema": 1,`, `"schema": 3,`, `Feld "schema": 3 statt 1`},
-			{"schema fehlt", "\"schema\": 1,\n  ", ``, `Feld "schema": fehlt`},
+			{"anderes Schema", `"schema": 2,`, `"schema": 3,`, `Feld "schema": 3 statt 2`},
+			{"Schema 1 (vor passkey_id)", `"schema": 2,`, `"schema": 1,`, `Feld "schema": 1 statt 2`},
+			{"schema fehlt", "\"schema\": 2,\n  ", ``, `Feld "schema": fehlt`},
 			{"Tabelle der Sitzungen fehlt", ",\n  \"sessions\": { \"abc\": " + sessionObject + " }", ``, `Feld "sessions": fehlt`},
 			{"Feld einer Sitzung fehlt", `"csrf": "c", `, ``, `Feld "sessions[abc].csrf": fehlt`},
+			{"passkey_id fehlt", `, "passkey_id": ""`, ``, `Feld "sessions[abc].passkey_id": fehlt`},
+			{"passkey_id kein Text", `"passkey_id": ""`, `"passkey_id": 0`, "sessions[abc].passkey_id"},
 		}},
 	}
 	for _, doc := range docs {
@@ -227,7 +230,7 @@ func TestEachDocumentChecksItsOwnSchema(t *testing.T) {
 		{"Sessions", sessionsText, func(b []byte) error { _, err := DecodeSessions(b); return err }, SessionsSchema},
 	} {
 		t.Run(doc.name, func(t *testing.T) {
-			err := doc.decode([]byte(strings.Replace(doc.text, `"schema": 1,`, `"schema": 99,`, 1)))
+			err := doc.decode([]byte(strings.Replace(doc.text, fmt.Sprintf(`"schema": %d,`, doc.want), `"schema": 99,`, 1)))
 			var se *SchemaError
 			if !errors.As(err, &se) || se.Found != 99 || se.Want != doc.want {
 				t.Fatalf("erwartet SchemaError{99, %d}, bekommen %#v", doc.want, err)

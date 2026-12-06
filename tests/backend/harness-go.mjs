@@ -128,7 +128,7 @@ function emptyRuntime() {
     watch, throttle: { login: {}, mute: {} }, outbox: [],
   };
 }
-const emptySessions = () => ({ schema: 1, sessions: {} });
+const emptySessions = () => ({ schema: 2, sessions: {} });
 
 // Ein neues Stumm-Token wie der Server es vergibt: 16 Zeichen A-Z a-z 0-9.
 function newMuteToken() {

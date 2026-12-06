@@ -112,6 +112,32 @@ describe('Sitzungen und Cookies (nur Go)', () => {
     assert.equal((await status(readers.at(-1))).status, 200, 'die neueste Lese-Sitzung lebt');
     assert.equal(Object.keys(await storedSessions()).length, 33, 'gespeichert: 32 + Admin');
   });
+  it('Sitzung aus sessions.json Schema 1 bleibt angemeldet', async () => {
+    const login = await rawLogin(backend, ADMIN.user, ADMIN.password);
+    assert.equal(login.status, 302);
+    const session = pairOf(setCookie(login, SESSION));
+    assert.equal((await status(session)).status, 200);
+
+    // Wie vor den Passkeys gesichert: Schema 1, ohne passkey_id.
+    await backend.stopServer();
+    const doc = backend.files.read('sessions.json');
+    assert.equal(doc.schema, 2);
+    const old = { schema: 1, sessions: {} };
+    for (const [key, { passkey_id: passkeyID, ...rest }] of Object.entries(doc.sessions)) {
+      assert.equal(passkeyID, '', 'mit Passwort angemeldet');
+      old.sessions[key] = rest;
+    }
+    backend.files.write('sessions.json', old);
+    await backend.startServer();
+
+    assert.equal((await status(session)).status, 200, 'weiter angemeldet');
+    assert.ok(!backend.files.list().some((n) => n.startsWith('sessions.corrupt-')), 'nicht beiseitegelegt');
+    await backend.stopServer();
+    const lifted = backend.files.read('sessions.json');
+    await backend.startServer();
+    assert.equal(lifted.schema, 2, 'angehoben gesichert');
+    assert.deepEqual(Object.keys(lifted.sessions), Object.keys(old.sessions));
+  });
   it('eine lebende Lese-Sitzung vor der des Admins (untergeschoben) verdrängt sie nicht', async () => {
     const login = async (account) => pairOf(setCookie(await rawLogin(backend, account.user, account.password), SESSION));
     const admin = await login(ADMIN);
