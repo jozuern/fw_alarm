@@ -184,7 +184,10 @@ export default async function ({ browser, base, backend, assert, shot }) {
     await page.click('.rcp-add-submit');
     await page.waitFor(`!!document.querySelector('.rcp-add-test')`, 10000);
     assert((await text(page, '.rcp-msg-add')).includes('hinzugefügt'), 'Rückmeldung: ' + await text(page, '.rcp-msg-add'));
-    assert(await page.eval(`document.activeElement?.classList.contains('rcp-add-test')`), 'Fokus auf „Test-Push senden“');
+    // Den Fokus setzt ein useEffect erst nach dem nächsten Bild – auf einem
+    // ausgelasteten Rechner (CI) später als das Erscheinen des Knopfs.
+    await page.waitFor(`document.activeElement?.classList.contains('rcp-add-test')`, 3000)
+      .catch(() => assert(false, 'Fokus auf „Test-Push senden“'));
     ids.lena = (await list()).keys.find((k) => k.label === 'Lena').id;
     assert((await entry(ids.lena)).phone === '+49 171 2345678', 'Telefon gespeichert');
     await page.waitFor(`!!document.querySelector('#rcp-${ids.lena}')`, 5000);
