@@ -19,8 +19,8 @@
   // nichts zurück und nehmen keinen Fokus - die Person ist nur auf ihre id
   // geschlüsselt, halb Getipptes lebt in lokalem Zustand.
 
-  const MAX_KEYS = 10;                                   // wie MAX_ALARM_KEYS (common.php)
-  const KEY_RE = /^[A-Za-z0-9_-]{5,64}$/;                // wie valid_bark_key()
+  const MAX_KEYS = 10;                                   // wie model.MaxRecipients im Server
+  const KEY_RE = /^[A-Za-z0-9_-]{5,64}$/;                // wie model.ValidKey im Server
   const KEY_HINT = '5–64 Zeichen: Buchstaben, Ziffern, Unter- und Bindestrich (steht in der Bark-App unter dem QR-Code)';
   const SYNC_WARN_MS = 60000;                            // Hinweis „nicht übernommen“ erst nach 60 s
   const NBSP = '\u00a0';
@@ -45,14 +45,6 @@
   }
 
   // ---- Texte ----------------------------------------------------------------
-  // Dauer wie notify_duration_label() in common.php („12 Std“, „30 Min“).
-  function durationLabel(seconds) {
-    const s = Number(seconds) || 0;
-    if (s > 0 && s % 3600 === 0) return `${s / 3600}${NBSP}Std`;
-    if (s > 0 && s % 60 === 0) return `${s / 60}${NBSP}Min`;
-    return `${s}${NBSP}s`;
-  }
-
   // Heute nur die Uhrzeit, sonst mit Datum (Zeitzone der Wache, Server-Uhr).
   const serverNow = () => Date.now() / 1000 + (store.getState().serverOffset || 0);
   const isToday = (epoch) => L.dayKey(epoch) === L.dayKey(serverNow());
@@ -121,9 +113,13 @@
 
   // Eigene kleine Komponente: Der Text hängt am Sekundentakt (nur echte
   // Wechsel zeichnen neu - die Auswahl ist ein einfacher Text).
+  // Scheitert der Abruf der Liste, steht der letzte Stand grau und mit dem
+  // Zusatz „nicht aktualisiert“ da (wie in der Prüfliste).
   function SyncLine({ count }) {
     const sig = store.useStore((s) => {
-      const x = syncOf(s);
+      const x = s.keysFailed && s.keys && !s.keysCorrupt
+        ? { tone: 'unknown', text: 'Liste nicht aktualisiert – angezeigt ist der letzte bekannte Stand' }
+        : syncOf(s);
       return x ? `${x.tone}|${x.text}` : '';
     });
     if (!sig || count === null) return null;
@@ -135,10 +131,12 @@
   }
 
   // ---- Liste ----------------------------------------------------------------
-  function RecipientRow({ entry, demo, current }) {
+  // stale: Abruf der Liste gescheitert - die Pillen sind dann grau (der
+  // Zustand kann sich inzwischen geändert haben; Farbe heißt sonst „aktuell“).
+  function RecipientRow({ entry, demo, current, stale }) {
     const v = L.recipientView(entry, demo, 0);
     const pills = html`<span class="rcp-pills">
-      <${ui.Pill} tone=${v.pill.tone} class="rcp-state-pill">${v.pill.text}</${ui.Pill}>
+      <${ui.Pill} tone=${stale ? 'neutral' : v.pill.tone} class="rcp-state-pill">${v.pill.text}</${ui.Pill}>
       ${v.isDemoTarget ? html`<${ui.Pill} tone="warn" class="rcp-demo-pill">Demo-Empfänger</${ui.Pill}>` : null}
     </span>`;
     return html`<${ui.Row} id=${`rcp-${entry.id}`} class=${cx('rcp-row', v.paused && 'is-paused')}
@@ -148,6 +146,7 @@
   function RecipientList({ entries, selId, demo }) {
     const corrupt = store.useStore((s) => s.keysCorrupt);
     const error = store.useStore((s) => s.keysError);
+    const stale = store.useStore((s) => s.keysFailed);
     if (corrupt) return html`<p class="rcp-corrupt"><span aria-hidden="true">✕ </span>${corrupt}</p>`;
     if (!entries) {
       return html`<${ui.Group} class="rcp-list"><${ui.Item} class="rcp-empty">${error || 'Wird geladen…'}</${ui.Item}></${ui.Group}>`;
@@ -156,7 +155,7 @@
       return html`<${ui.Group} class="rcp-list"><${ui.Item} class="rcp-empty">Noch keine Empfänger eingetragen – die Box nutzt solange ihre fest eingebaute Startliste.</${ui.Item}></${ui.Group}>`;
     }
     return html`<${ui.Group} class="rcp-list">${entries.map((e) => html`<${RecipientRow} key=${e.id} entry=${e} demo=${demo}
-      current=${selId === Number(e.id)}/>`)}</${ui.Group}>`;
+      current=${selId === Number(e.id)} stale=${stale}/>`)}</${ui.Group}>`;
   }
 
   // ---- Lautstärke für die Stumm-Frage ------------------------------------------
@@ -165,7 +164,8 @@
   // hat (Regler 4 -> 0, sofort „Stumm“: sonst hieße es „leise (4 von 10)“,
   // ankommen würde aber lautlos). volRef hält die zuletzt abgeschickte Stufe
   // samt dem Server-Wert, gegen den sie lief ({value, base}); sobald die
-  // Liste einen anderen Wert meldet, gilt wieder der Server.
+  // Liste einen anderen Wert meldet, gilt wieder der Server - und der Merker
+  // geht (Person), sonst käme er zurück, wenn der Wert wieder auf base springt.
   function questionVolume(entry, volRef) {
     const server = volOf(entry);
     const p = volRef.current;
@@ -253,6 +253,8 @@
     const [draft, setDraft] = useState(null);       // null = zeigt den gespeicherten Wert
     const [pending, setPending] = useState(null);   // {value, base} während/nach dem Speichern
     const alive = useAlive();
+    // Meldet die Liste einen anderen Wert, ist der gemerkte erledigt (Regel wie ui.useOptimistic).
+    useEffect(() => { if (pending && pending.base !== value) setPending(null); }, [value, pending]);
     const shown = draft !== null ? draft : (pending && pending.base === value ? pending.value : value);
     const commit = () => {
       if (draft === null) return;
@@ -578,6 +580,8 @@
   // ---- Person (Sheet bzw. Panel) -------------------------------------------------
   function Person({ entry, demo, readOnly, onDeleted }) {
     const volRef = useRef(null);   // zuletzt abgeschickte Stumm-Lautstärke (siehe questionVolume)
+    const serverVol = volOf(entry);
+    useEffect(() => { if (volRef.current && volRef.current.base !== serverVol) volRef.current = null; }, [serverVol]);
     const v = L.recipientView(entry, demo, 0);
     const lines = stateLines(entry, v);
     let demoNote = '';
@@ -695,7 +699,7 @@
     return html`<div class="rcp-explain">
       <p><strong>Stumm (Arbeitsmodus):</strong> Alarme kommen weiterhin als Critical Alert an – nur mit der
         eingestellten <strong>Stumm-Lautstärke</strong> (0${NBSP}=${NBSP}lautlos). ${muteMax > 0
-          ? `Nach ${durationLabel(muteMax)} schaltet der Server automatisch wieder laut.`
+          ? `Nach ${L.durationLabel(muteMax)} schaltet der Server automatisch wieder laut.`
           : 'Eine automatische Rückschaltung ist abgeschaltet (Einstellungen → „Automatisch wieder laut nach“).'}</p>
       <p><strong>Dauerhaft stumm</strong> schaltet genau diese automatische Rückschaltung für einen Empfänger ab –
         für längere Abwesenheiten (Schichtdienst, Krankheit, Urlaub). Die Stummschaltung gilt dann, bis sie jemand

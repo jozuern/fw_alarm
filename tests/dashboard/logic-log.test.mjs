@@ -114,3 +114,14 @@ test('log constants and filter', () => {
   assert.equal(L.failReason({ http: 0 }), 'keine Verbindung/Timeout');
   assert.equal(L.failReason({ http: 502 }), 'HTTP 502');
 });
+
+test('failReason nennt den Grund des Servers (err), z.B. die Probe-Sperre', () => {
+  assert.equal(L.failReason({ http: 0, err: 'Probe-Sperre: nicht gesendet' }), 'Probe-Sperre: nicht gesendet');
+  assert.equal(L.failReason({ http: 0, err: 'Zeitüberschreitung' }), 'Zeitüberschreitung');
+  assert.equal(L.failReason({ http: 0, err: '' }), 'keine Verbindung/Timeout');
+  assert.equal(L.failReason({ http: 500, err: 'x' }), 'HTTP 500 (x)');
+  assert.equal(L.failReason({ http: 0, err: 'a'.repeat(300) }).length, 160);
+  // Im Ergebnis eines Versands steht er bei den nicht Erreichten.
+  const r = L.buildUnreached(null, 'alarm', { results: [{ id: 3, label: 'C', ok: false, http: 0, err: 'Probe-Sperre: nicht gesendet' }] }, null, 1);
+  assert.equal(r.unreached.entries[0].reason, 'Probe-Sperre: nicht gesendet');
+});

@@ -141,6 +141,8 @@ function pairs() {
     add(theme, 'page', 'Tab-Leiste aktiv', '--accent-text', ['--bg', '--bar-bg']);
     add(theme, 'page', 'Seitenleiste Eintrag', '--side-text', ['--side-bg']);
     add(theme, 'page', 'Seitenleiste Fuß/Anzahl', '--text-2', ['--side-bg']);
+    // Abmelden während eines Versands abgelehnt: Rückmeldung (.msg-error) im Fuß.
+    add(theme, 'page', 'Seitenleiste Abmelden abgelehnt', '--crit-text', ['--side-bg']);
     add(theme, 'page', 'Seitenleiste gewählt', '--text', ['--side-bg', '--side-on']);
     add(theme, 'page', 'Demo-Band', '#000000', ['--bg', '--warn']);
     // Band „keine aktuelle Antwort vom Server“ (getönt, orange bzw. rot).
@@ -213,6 +215,7 @@ function pairs() {
     add(theme, 'page', 'Einstellungen: Warnung auf der Seite', '--warn-text', ['--bg']);
     add(theme, 'page', 'Einstellungen: Gerade ist Ruhezeit', '--info-text', ['--bg']);
     add(theme, 'page', 'Einstellungen: letzter bekannter Stand', '--unknown-text', ['--bg']);
+    add(theme, 'page', 'Einstellungen: nicht aktualisiert (.stale-note)', '--unknown-text', ['--bg']);
     add(theme, 'page', 'Einstellungen: Probealarm-Fenster (Link)', '--accent-text', ['--bg']);
     add(theme, 'page', 'Einstellungen: Probealarm-Fenster (Text)', '--text-2', ['--bg']);
     for (const [name, fg] of [['Text', '--text'], ['DEMO-MODUS / nicht übernommen', '--warn-text'], ['LIVE / übernommen', '--ok-text'],

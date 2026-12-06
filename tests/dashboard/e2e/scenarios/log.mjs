@@ -211,6 +211,17 @@ export default async function ({ browser, base, backend, assert, shot }) {
     await page.waitFor(`!!document.querySelector('a[href="#/verlauf?filter=alarm"]')`, 10000);
     await page.click('a[href="#/verlauf?filter=alarm"]');
     await page.waitFor(`(document.querySelector('.log-filter .seg[aria-pressed=true]')?.textContent || '').trim() === 'Alarme'`, 5000);
+    // Filter per Hand (Adresse wird ersetzt, die Suche bleibt), danach wieder
+    // ein Link auf „Alarme“: Der Router muss die ersetzte Adresse kennen -
+    // sonst hielte er „Alarme“ für unverändert, und der Link bliebe wirkungslos.
+    await page.eval(`FW.store.setLogQuery('REAL')`);
+    await page.eval(`Array.from(document.querySelectorAll('.log-filter .seg')).find((b) => b.textContent.trim() === 'Alle').click()`);
+    await page.waitFor(`(document.querySelector('.log-filter .seg[aria-pressed=true]')?.textContent || '').trim() === 'Alle'
+      && location.hash === '#/verlauf'`, 5000);
+    assert(await page.eval(`FW.store.getState().log.query`) === 'REAL', 'Filter per Hand: Suche bleibt');
+    await page.eval(`location.hash = '#/verlauf?filter=alarm'`);
+    await page.waitFor(`(document.querySelector('.log-filter .seg[aria-pressed=true]')?.textContent || '').trim() === 'Alarme'`, 5000);
+    assert(await page.eval(`FW.store.getState().log.query`) === '', 'Filter aus dem Link: Suche geleert');
 
     // ---- Tippfläche der Filter ---------------------------------------------------
     await open(page, base, '#/verlauf');

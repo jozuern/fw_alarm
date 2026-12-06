@@ -85,6 +85,18 @@ test('403 with code csrf → csrf + onCsrfError, no retry', async () => {
   assert.equal(old.calls.length, 1);
 });
 
+test('403 als HTML-Seite (z.B. von Cloudflare) ist kein CSRF-Fehler', async () => {
+  const { api } = setup(() => reply(403, '<html><body><h1>Access denied</h1></body></html>'));
+  let csrfErrors = 0;
+  api.onCsrfError(() => { csrfErrors += 1; });
+  await assert.rejects(api.post({ action: 'alarm', expect_demo: '0' }),
+    (e) => e.kind === 'http' && e.status === 403 && e.message === 'Access denied');
+  assert.equal(csrfErrors, 0);
+  // JSON mit fremdem code: ebenfalls ein HTTP-Fehler.
+  const other = setup(() => reply(403, { ok: false, code: 'forbidden', message: 'Nein.' }));
+  await assert.rejects(other.api.post({ action: 'x' }), (e) => e.kind === 'http' && e.message === 'Nein.');
+});
+
 test('500 html → http with short text', async () => {
   const html = `<html><body><h1>500 Internal Server Error</h1><p>${'x'.repeat(300)}</p></body></html>`;
   const { api } = setup(() => reply(500, html));
@@ -251,11 +263,12 @@ test('errorText and errorKind', async () => {
   assert.equal(api.errorText(new E('readonly', 'Nur Admin.', 403)), 'Nur Admin.');
   assert.equal(api.errorText(new E('mode_changed', '', 409)), 'Der Demo-/LIVE-Modus hat sich geändert – Aktion wurde NICHT ausgeführt.');
   assert.match(api.errorText(new E('timeout', '', 0)), /^Keine Antwort vom Server \(Zeitüberschreitung\) – ob die Aktion ausgeführt wurde, ist unklar/);
-  assert.equal(api.errorText(new E('network', '', 0)), 'Server nicht erreichbar – Verbindung prüfen.');
+  // Abgerissene Verbindung nach einem POST: Er kann angekommen sein - unklar wie die Zeitüberschreitung.
+  assert.equal(api.errorText(new E('network', '', 0)), 'Verbindung zum Server abgebrochen – ob die Aktion ausgeführt wurde, ist unklar. Bitte Anzeige/Verlauf prüfen.');
   assert.equal(api.errorText(new E('http', 'kaputt', 500)), 'Fehler (HTTP 500): kaputt');
   assert.equal(api.errorText(new E('http', '', 0)), 'Fehler.');
   assert.equal(api.errorKind(new E('timeout', '', 0)), 'warn');
-  assert.equal(api.errorKind(new E('network', '', 0)), 'error');
+  assert.equal(api.errorKind(new E('network', '', 0)), 'warn');
   assert.equal(api.errorKind(new Error('x')), 'error');
   assert.equal(api.kindOf({ ok: true }), 'ok');
   assert.equal(api.kindOf({ ok: false }), 'error');

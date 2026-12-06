@@ -154,14 +154,18 @@
   // BEIDEN Stellen nachziehen.
   const HEAP_WARN = 50000;
   const MAX_ALLOC_WARN = 30000;
-  const lowBytes = (v, limit) => { const b = parseInt(v, 10); return !isNaN(b) && b < limit; };
+  // 0 bzw. kein Wert = unbekannt (ältere Firmware meldet manches nicht),
+  // nicht „wenig“ - gleiche Regel wie im Prüf-Lauf (heap > 0).
+  const lowBytes = (v, limit) => { const b = parseInt(v, 10); return !isNaN(b) && b > 0 && b < limit; };
   const weakWifi = (s) => { const dbm = parseInt(s.rssi, 10); return !isNaN(dbm) && dbm <= -80; };
   const lowMemory = (s) => lowBytes(s.free_heap, HEAP_WARN) || lowBytes(s.max_alloc_heap, MAX_ALLOC_WARN);
   // heartbeat_ok=0 heißt nur dann "gescheitert", wenn es schon einen Versuch
   // gab: Nach einem Neustart meldet die Box 0 und "nie", bis der erste
-  // Heartbeat fällig ist - das ist kein Fehler (gleiche Regel im Wächter-Cron).
-  const heartbeatFailed = (s) => !na(s.heartbeat_ok) && !flagged(s.heartbeat_ok)
-    && !na(s.last_heartbeat) && s.last_heartbeat !== 'nie';
+  // Heartbeat fällig ist - das ist kein Fehler (gleiche Regel im Prüf-Lauf:
+  // genau '0', fehlendes Feld = in Ordnung).
+  const trimmed = (v) => (na(v) ? '' : String(v).trim());
+  const heartbeatFailed = (s) => trimmed(s.heartbeat_ok) === '0'
+    && trimmed(s.last_heartbeat) !== '' && trimmed(s.last_heartbeat) !== 'nie';
   // Neustart durch Watchdog/Absturz/Brownout: als Hinweis nur am ersten Tag
   // nach dem Neustart - der Grund bleibt sonst wochenlang stehen und würde
   // als Dauer-Hinweis nur noch übersehen.
@@ -208,39 +212,59 @@
   };
 
   // ---- Wächter -------------------------------------------------------------
+  // Abstand der Prüf-Läufe: meldet der Server (check_interval_s aus
+  // config.toml); 0 = selbsttätige Läufe abgeschaltet (nur auf Befehl);
+  // ältere Stände ohne das Feld bzw. unbrauchbare Werte: 15 min.
+  const CHECK_INTERVAL_FALLBACK_S = 900;
+  function checkIntervalOf(info) {
+    const raw = info ? info.check_interval_s : undefined;
+    if (raw === 0 || raw === '0') return 0;
+    return Number(raw) > 0 ? Math.round(Number(raw)) : CHECK_INTERVAL_FALLBACK_S;
+  }
+  // „15 Minuten“, „1 Minute“, „90 Sekunden“ - für Hilfetexte.
+  function intervalWords(seconds) {
+    const s = Math.max(1, Math.round(Number(seconds) || 0));
+    if (s % 60 !== 0) return `${s} Sekunden`;
+    return s === 60 ? '1 Minute' : `${s / 60} Minuten`;
+  }
+
   // Selbstüberwachung des Offline-Wächters: Der Wächter, der das Schweigen
   // der Box melden soll, darf nicht selbst unbemerkt schweigen.
+  // intervalS: Abstand seiner Läufe (für den Hilfetext der Prüfzeile; 0 =
+  // abgeschaltet - gewarnt wird dann wie beim Standard nach 35 min).
   function watchdogState(info, serverTime) {
     if (!info) return null;
+    const intervalS = checkIntervalOf(info);
+    const make = (warn, text) => ({ warn, text, intervalS });
     if (!info.configured) {
-      return { warn: true, text: 'nicht konfiguriert (bark_key_status in config.toml setzen)' };
+      return make(true, 'nicht konfiguriert (bark_key_status in config.toml setzen)');
     }
     if (!info.last_run) {
-      return { warn: true, text: 'noch nie gelaufen – läuft der Wächter auf dem Server?' };
+      return make(true, 'noch nie gelaufen – läuft der Wächter auf dem Server?');
     }
     const age = Math.max(0, serverTime - info.last_run);
-    // Der Wächter läuft alle 15 min - erst warnen, wenn mehr als zwei
-    // Läufe ausgefallen sind (35 min).
-    if (age > 2100) {
-      return { warn: true, text: `seit ${fmtUptime(age)} nicht gelaufen – Wächter auf dem Server prüfen!` };
+    // Erst warnen, wenn mehr als zwei Läufe ausgefallen sind (plus 5 min
+    // Spielraum; beim Standard von 15 min also nach 35 min).
+    if (age > 2 * (intervalS || CHECK_INTERVAL_FALLBACK_S) + 300) {
+      return make(true, `seit ${fmtUptime(age)} nicht gelaufen – Wächter auf dem Server prüfen!`);
     }
     // Läuft, aber sein letzter Bark-Versand ist gescheitert (und seitdem kam
     // kein erfolgreicher): Dann würde er eine Offline-Box gar nicht melden.
     const sendOk = Number(info.last_send_ok_at) || 0;
     const sendFailed = Number(info.last_send_failed_at) || 0;
     if (sendFailed > sendOk) {
-      return { warn: true, text: `läuft, kann aber nicht melden (Bark-Versand fehlgeschlagen ${fmtRelTime(sendFailed, serverTime)}) – Status-Key/cURL prüfen` };
+      return make(true, `läuft, kann aber nicht melden (Bark-Versand fehlgeschlagen ${fmtRelTime(sendFailed, serverTime)}) – Status-Key und Verbindung zu Bark prüfen`);
     }
     // Läuft und könnte melden - aber der Admin hat genau die Ausfall-Meldung
     // abgeschaltet. Das ist seine Entscheidung, soll aber nicht in
     // Vergessenheit geraten.
     if (info.offline_alert === false) {
-      return { warn: true, text: 'läuft, aber die Meldung „Box offline“ ist abgeschaltet – ein Ausfall der Box würde nicht gemeldet' };
+      return make(true, 'läuft, aber die Meldung „Box offline“ ist abgeschaltet – ein Ausfall der Box würde nicht gemeldet');
     }
     if (info.web_alert === false) {
-      return { warn: true, text: 'läuft, aber die Meldung „Dashboard defekt“ ist abgeschaltet' };
+      return make(true, 'läuft, aber die Meldung „Dashboard defekt“ ist abgeschaltet');
     }
-    return { warn: false, text: `läuft (zuletzt ${age < 60 ? 'gerade eben' : 'vor ' + fmtUptime(age)})` };
+    return make(false, `läuft (zuletzt ${age < 60 ? 'gerade eben' : 'vor ' + fmtUptime(age)})`);
   }
 
   // Außen-Wächter (seit dem Umzug: das NAS): klopft alle 5 min über api/alive.php an.
@@ -301,6 +325,14 @@
       },
       cls: (s) => ((flagged(s.alarm_pending) || flagged(s.isr_latched)
         || flagged(s.waiting_for_release) || flagged(s.cooldown)) ? 'warn' : '') },
+    // Neuere Firmware: Auslösungen, die die Box in der Sperrzeit nach einem
+    // Alarm (Cooldown/Wiederbewaffnung) bewusst verworfen hat. Nur, wenn es
+    // welche gab; grau - eine Auskunft, kein Hinweis.
+    { id: 'suppressed', group: 'Alarmkette', label: 'Verworfene Auslösungen (Sperrzeit)',
+      show: (s) => parseInt(s.suppressed_count, 10) > 0,
+      tip: 'Wie oft der Melder-Kontakt seit dem letzten Einschalten der Box ausgelöst hat, während nach einem Alarm noch die Sperrzeit lief (Cooldown bzw. Warten auf Kontakt-Öffnung). Diese Auslösungen verwirft die Box bewusst – so wird ein flatternder Kontakt nicht zum Alarm-Spam. Steigt der Wert ungewöhnlich, Melder und Lader prüfen.',
+      value: (s) => String(parseInt(s.suppressed_count, 10)),
+      cls: () => 'unknown' },
     { id: 'delivery', group: 'Alarmkette', label: 'Zustellung',
       tip: 'Wie viele Empfänger beim letzten/laufenden Alarm erfolgreich benachrichtigt wurden (erreicht/gesamt). Läuft die Zustellung noch, versucht die Box automatisch weiter, bis alle versorgt sind (Nachsende-Puffer). Rot heißt: Die Box sendet nicht mehr nach, aber nicht alle wurden erreicht – die übrigen ggf. per „Alarm an alle senden“ bzw. telefonisch verständigen. Achtung: Die Box zählt gegen ihre AKTUELLE Empfängerliste – wurde die Liste nach dem Alarm geändert (auch ein Demo-Wechsel), kann sich die Gesamtzahl verschoben haben.',
       value: (s) => {
@@ -390,7 +422,13 @@
     // Server-seitig, nicht Box-seitig: Der Wächter muss auch dann
     // laufen, wenn die Box offline ist - deshalb live.
     { id: 'watchdog', group: 'Wartung', label: 'Offline-Wächter (Server)', live: true,
-      tip: 'Der Wächter auf dem Server prüft alle 15 Minuten, ob die Box sich noch meldet, und schickt sonst eine Bark-Warnung. Hier steht, ob er selbst noch läuft – der Wächter darf nicht unbemerkt ausfallen. Welche Meldungen er schickt, stellt der Admin unter „Einstellungen → Meldungen“ ein.',
+      tip: (ctx) => {
+        const every = ctx.watchdog && ctx.watchdog.intervalS !== undefined ? ctx.watchdog.intervalS : CHECK_INTERVAL_FALLBACK_S;
+        const how = every === 0
+          ? 'Die selbsttätigen Läufe des Wächters auf dem Server sind in seiner Konfiguration abgeschaltet – er prüft nur auf Befehl, ob die Box sich noch meldet, und schickt sonst eine Bark-Warnung.'
+          : `Der Wächter auf dem Server prüft alle ${intervalWords(every)}, ob die Box sich noch meldet, und schickt sonst eine Bark-Warnung.`;
+        return `${how} Hier steht, ob er selbst noch läuft – der Wächter darf nicht unbemerkt ausfallen. Welche Meldungen er schickt, stellt der Admin unter „Einstellungen → Meldungen“ ein.`;
+      },
       value: (s, ctx) => (ctx.watchdog ? ctx.watchdog.text : 'n/a'),
       cls: (s, ctx) => (ctx.watchdog && ctx.watchdog.warn ? 'warn' : '') },
     // Der Gegenpart von außen: das NAS prüft alle 5 min, ob der Server
@@ -413,7 +451,7 @@
     // NAS-seitigen Zeilen nur bei "Box offline".
     const unsure = !!ctx.stale || !!ctx.statusError || !!ctx.authLost;
     const dim = !!ctx.offline;
-    return ROW_DEFS.map((def) => {
+    return ROW_DEFS.filter((def) => !def.show || def.show(s)).map((def) => {
       const cls = def.cls ? (def.cls(s, ctx) || '') : '';
       return {
         group: def.group,
@@ -659,9 +697,12 @@
     // Empfänger und Letzter Alarm kommen vom NAS, nicht von der Box: Bei
     // offline Box bleiben sie aktuell - ohne frische NAS-Antwort sind sie
     // aber genauso unsicher wie der Rest (grau, Spec §5.3).
-    const rf = ctx.keysError && !ctx.keysCorrupt && !ctx.keysSummary
+    // Scheitert ihr Abruf, bleibt der letzte Stand stehen - grau und mit
+    // Zusatz, wie „Letzter Alarm“ (er darf nicht frisch aussehen).
+    let rf = ctx.keysError && !ctx.keysCorrupt && !ctx.keysSummary
       ? { text: 'nicht abrufbar', tone: 'unknown' }
       : recipientsFact(ctx.keysSummary, ctx.demo, ctx.keysCorrupt);
+    if (ctx.keysFailed && !ctx.keysCorrupt && ctx.keysSummary) rf = { text: `${rf.text} (nicht aktualisiert)`, tone: 'unknown' };
     rows.push({ id: 'keys', label: 'Empfänger', value: rf.text, tone: unsure ? 'unknown' : rf.tone, href: '#/empfaenger' });
 
     // Letzter Alarm: Scheitert sein eigener Abruf (Verlauf, filter=alarm_core),
@@ -819,6 +860,7 @@
   const ACK_RESULTS = {
     executed: 'ausgeführt',
     skipped_busy: 'übersprungen – Box nicht auslösebereit',
+    skipped_unsafe_list: 'übersprungen – Empfängerliste der Box ist nicht der bestätigte Demo-Empfänger',
     duplicate_ignored: 'Duplikat ignoriert',
     status_failed: 'Bark-Versand fehlgeschlagen',
     unknown_command: 'unbekannter Befehlstyp'
@@ -829,7 +871,9 @@
     'bark status send FAILED - check BARK_KEY_STATUS/WLAN': 'Bark-Versand fehlgeschlagen – Status-Key/WLAN prüfen',
     'alarm state machine blocked by cooldown or rearm': 'Cooldown/Wiederbewaffnung aktiv',
     'command id already handled in this boot': 'Befehls-ID wurde bereits verarbeitet',
-    'unsupported command type': 'Befehlstyp unbekannt'
+    'unsupported command type': 'Befehlstyp unbekannt',
+    'box key list is not the confirmed single demo recipient': 'die Liste der Box enthält nicht genau den bestätigten Demo-Empfänger',
+    'alarm delivery in progress': 'eine Alarm-Zustellung läuft gerade'
   };
   const fmtAckResult = (v) => ACK_RESULTS[v] || v;
   const fmtAckMessage = (v) => ACK_MESSAGES[v] || v;
@@ -1021,16 +1065,33 @@
   }
 
   // ---- Nicht Erreichte -----------------------------------------------------
-  // Grund eines fehlgeschlagenen Empfängers: http 0 heißt beim NAS-Versand
-  // "keine Verbindung zu Bark bzw. Zeitüberschreitung" - nicht "HTTP 0".
-  const failReason = (r) => (Number(r.http) === 0 ? 'keine Verbindung/Timeout' : `HTTP ${r.http}`);
+  // Grund eines fehlgeschlagenen Empfängers: http 0 heißt beim Versand des
+  // Servers "keine Antwort von Bark" - nicht "HTTP 0". Nennt der Server den
+  // Grund (err, z.B. „Probe-Sperre: nicht gesendet“ oder „Zeitüberschreitung“),
+  // steht er da.
+  const failReason = (r) => {
+    const err = typeof r.err === 'string' ? r.err.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+    if (Number(r.http) === 0) return err || 'keine Verbindung/Timeout';
+    return `HTTP ${r.http}${err ? ` (${err})` : ''}`;
+  };
 
   const whatOf = (action) => (action === 'alarm' ? 'REAL ALARM' : 'ENTWARNUNG');
 
   // Gemerkte nicht Erreichte (aus localStorage o.ä.) streng prüfen: Was nicht
   // genau so aussieht wie von buildUnreached() geliefert, wird verworfen -
   // ebenso ein Stand, der älter als ein halber Tag ist.
+  // Das Alter zählt nach der Uhr DIESES Geräts: saved = Date.now() beim
+  // Speichern (at ist die Server-Zeit für die Anzeige; ältere Einträge ohne
+  // saved: at). nowMs = Date.now(). Liegt der Zeitpunkt mehr als 5 min in
+  // der Zukunft (Geräte-Uhr zurückgestellt), gilt er nicht - sonst lebte
+  // der Eintrag beliebig lange.
   const UNREACHED_MAX_AGE_MS = 12 * 3600 * 1000;
+  const FUTURE_SLACK_MS = 5 * 60 * 1000;
+  function freshEnough(v, nowMs) {
+    const ref = Number.isFinite(v.saved) ? v.saved : v.at;
+    const age = nowMs - ref;
+    return Number.isFinite(age) && age < UNREACHED_MAX_AGE_MS && age > -FUTURE_SLACK_MS;
+  }
   function validateUnreached(raw, nowMs) {
     if (!raw) return null;
     try {
@@ -1038,7 +1099,7 @@
       const okEntry = (e) => !!e && Number.isInteger(e.id) && e.id >= 0
         && typeof e.name === 'string' && typeof e.reason === 'string';
       if (v && (v.action === 'alarm' || v.action === 'false_alarm') && Number.isFinite(v.at)
-          && nowMs - v.at < UNREACHED_MAX_AGE_MS
+          && freshEnough(v, nowMs)
           && Array.isArray(v.entries) && v.entries.length > 0 && v.entries.every(okEntry)) {
         return {
           action: v.action,
@@ -1065,7 +1126,7 @@
     try {
       const v = JSON.parse(raw);
       if (v && (v.action === 'alarm' || v.action === 'false_alarm') && Number.isFinite(v.at)
-          && nowMs - v.at < UNREACHED_MAX_AGE_MS) {
+          && freshEnough(v, nowMs)) {
         return { action: v.action, what: whatOf(v.action), at: v.at };
       }
     } catch (err) {
@@ -1125,6 +1186,15 @@
   }
 
   // ---- Empfänger -----------------------------------------------------------
+  // Dauer wie textde.DurationLabel im Server („12 Std“, „30 Min“, „45 s“),
+  // mit geschütztem Leerzeichen.
+  function durationLabel(seconds) {
+    const s = Number(seconds) || 0;
+    if (s > 0 && s % 3600 === 0) return `${s / 3600}\u00a0Std`;
+    if (s > 0 && s % 60 === 0) return `${s / 60}\u00a0Min`;
+    return `${s}\u00a0s`;
+  }
+
   const volWords = (vol) => { const v = Number(vol) || 0; return v === 0 ? 'lautlos' : `leise (Lautstärke ${v} von 10)`; };
 
   // now bleibt im Aufruf, damit die Zeilenlogik später Zeitabhängiges
@@ -1192,12 +1262,15 @@
   // extra = { names, ids, what } für 'resend'; keysCorrupt: Liste samt
   // Sicherung auf dem Server unlesbar - dann sendet der Server an die Not-Liste
   // aus config.toml (bark_keys_alarm). Im Demo-Modus nicht: Der Demo-Key steht im
-  // Demo-Zustand selbst.
+  // Demo-Zustand selbst. keysStale: der letzte Abruf der Liste ist
+  // gescheitert - Zahl und Stumme sind evtl. nicht mehr aktuell.
   function alarmQuestion(action, demo, keys, extra) {
     extra = extra || {};
     const demoOn = !!(demo && demo.enabled);
     const corrupt = !!extra.keysCorrupt && !demoOn;
     const loaded = Array.isArray(keys);
+    const stale = loaded && !corrupt && extra.keysStale
+      ? ' Achtung: Die Empfängerliste konnte zuletzt nicht aktualisiert werden – Angaben evtl. veraltet.' : '';
     const targets = targetKeys(demo, keys);
     const n = targets.length;
     const mode = demoOn ? `DEMO-MODUS: nur „${demoName(demo)}“` : 'LIVE';
@@ -1218,35 +1291,35 @@
     if (action === 'box_alarm') {
       return {
         title: 'Demo-Alarm über die Box auslösen?',
-        text: `DEMO-MODUS: Der Alarm durchläuft die komplette Alarm-Kette der Box und geht an „${demoName(demo)}“. Danach greift der normale 5-Minuten-Cooldown der Box.${mutedAlarm}`
+        text: `DEMO-MODUS: Der Alarm durchläuft die komplette Alarm-Kette der Box und geht an „${demoName(demo)}“. Danach greift der normale 5-Minuten-Cooldown der Box.${mutedAlarm}${stale}`
       };
     }
     if (action === 'resend') {
       const names = (extra.names || []).join(', ');
       return {
         title: 'Erneut senden?',
-        text: `Aktuell ${mode}: ${extra.what || 'Alarm'} erneut senden – NUR an: ${names}?${mutedAlarm}`
+        text: `Aktuell ${mode}: ${extra.what || 'Alarm'} erneut senden – NUR an: ${names}?${mutedAlarm}${stale}`
       };
     }
     if (action === 'false_alarm') {
       return {
         title: demoOn ? `Demo-Entwarnung an ${demoName(demo)} senden?` : 'Entwarnung an alle senden?',
         text: demoOn
-          ? `${mode}. Die Entwarnung geht nur an diesen Empfänger.${mutedClear}`
-          : `${mode}. ENTWARNUNG („Der letzte Alarm war ein FEHLALARM“ – Critical Alert mit kurzem Ton, kommt auch durch Stummschalter durch) ${sendTo}${mutedClear}`
+          ? `${mode}. Die Entwarnung geht nur an diesen Empfänger.${mutedClear}${stale}`
+          : `${mode}. ENTWARNUNG („Der letzte Alarm war ein FEHLALARM“ – Critical Alert mit kurzem Ton, kommt auch durch Stummschalter durch) ${sendTo}${mutedClear}${stale}`
       };
     }
     return {
       title: demoOn ? `Demo-Alarm an ${demoName(demo)} senden?` : 'Alarm an alle senden?',
       text: demoOn
-        ? `${mode}. Der Alarm geht nur an diesen Empfänger (1 Empfänger), alle anderen pausieren.${mutedAlarm}`
-        : `${mode}. ECHTEN FEUERWEHR-ALARM direkt vom Server senden ${sendTo}${mutedAlarm}`
+        ? `${mode}. Der Alarm geht nur an diesen Empfänger (1 Empfänger), alle anderen pausieren.${mutedAlarm}${stale}`
+        : `${mode}. ECHTEN FEUERWEHR-ALARM direkt vom Server senden ${sendTo}${mutedAlarm}${stale}`
     };
   }
 
   // „Automatisch wieder laut nach“ verkürzen: Wer schon länger stumm ist als
   // der neue Wert, wird beim nächsten Abgleich sofort laut geschaltet (und
-  // bekommt eine Nachricht) - Regel wie mute_is_stale() in common.php
+  // bekommt eine Nachricht) - Regel wie model.MuteIsStale im Server
   // (ohne Zeitpunkt = fällig; dauerhaft Stumme nie). Seconds: 0 = nie.
   // null = nicht kürzer (keine Frage); count null = Liste unbekannt.
   function muteShortenImpact(keys, next, current, now) {
@@ -1313,13 +1386,13 @@
     RESET_REASONS, RESET_WARN, HEAP_WARN, MAX_ALLOC_WARN, ALARM_RECENT_S,
     keyProgressParts, deliveryIncomplete, heartbeatFailed, weakWifi, lowMemory, resetWarnFresh,
     isStuck, alarmStanding,
-    watchdogState, outsideState,
+    CHECK_INTERVAL_FALLBACK_S, checkIntervalOf, intervalWords, watchdogState, outsideState,
     boxRows, collectHints, verdict, overviewRows, unsureBand, keysSummary, recipientsFact,
     ALARM_KINDS, deriveAlarmInfo, alarmFact,
     STATE_LABELS, ACK_RESULTS, ACK_MESSAGES, fmtAckResult, fmtAckMessage, COMMAND_LINGER_S, COMMAND_ACK_GIVEUP_S, commandLine,
     describeLogEntry, LOG_FILTERS, LOG_STEP, LOG_MAX, LOG_EMPTY, logMatches,
     failReason, whatOf, UNREACHED_MAX_AGE_MS, validateUnreached, validateSendMarker, sendMarkerNote, buildUnreached,
-    volWords, recipientView, muteQuestion, alarmQuestion, muteShortenImpact, muteShortenQuestion, armTimeoutFor, expectDemoOf,
+    durationLabel, volWords, recipientView, muteQuestion, alarmQuestion, muteShortenImpact, muteShortenQuestion, armTimeoutFor, expectDemoOf,
     browserAlertFor
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -526,9 +526,15 @@ test('sendNasAlarm 401 while in flight → no reload, result kept', async () => 
   h.timers.advance(5000);
   await settle();
   assert.equal(h.s().authLost, true);
-  assert.deepEqual(h.timers.intervals(), []);   // Abfragen gestoppt
+  assert.deepEqual(h.timers.intervals(), [1000]);   // Abfragen gestoppt, nur der Sekundentakt läuft
+  const statusCalls = h.gets('status').length;
+  const t0 = h.s().nowMs;
   h.timers.advance(3000);
   assert.equal(h.reloads.count, 0);
+  assert.equal(h.s().nowMs, t0 + 3000);              // Zeitangaben laufen weiter
+  assert.equal(h.gets('status').length, statusCalls);
+  // Abgemeldet: keine neue Alarm-Bestätigung (der Server nähme nichts an).
+  assert.equal(h.store.confirmAlarm('alarm'), null);
   gate.resolve(reply(200, partialResult));
   await sending;
   await settle();
@@ -926,10 +932,29 @@ test('Empfänger: beschädigte Liste, Fehler vor dem ersten Laden', async () => 
   await h.store.refreshKeys();
   assert.equal(h.s().keysError, '');
   assert.equal(h.s().nasKeysVersion, 5);
+  await h.store.refreshStatus();
+  assert.equal(h.d().overviewRows.find((r) => r.id === 'keys').value, '2, alle laut');
   h.routes.keys_list = () => { throw new TypeError('x'); };
   await h.store.refreshKeys();
-  assert.equal(h.s().keysError, '');            // alter Stand bleibt stehen
+  assert.equal(h.s().keysError, '');            // alter Stand bleibt stehen …
   assert.equal(h.s().keys.keys.length, 2);
+  assert.equal(h.s().keysFailed, true);         // … aber nicht als frisch
+  let row = h.d().overviewRows.find((r) => r.id === 'keys');
+  assert.equal(row.value, '2, alle laut (nicht aktualisiert)');
+  assert.equal(row.tone, 'unknown');
+  // Die Alarm-Frage sagt, dass die Liste evtl. veraltet ist.
+  h.store.confirmAlarm('alarm');
+  assert.match(h.s().confirm.text, /Empfängerliste konnte zuletzt nicht aktualisiert werden/);
+  h.store.closeConfirm();
+  // Antwort ohne ok (kein keys_corrupt) zählt ebenso.
+  h.routes.keys_list = () => reply(200, keysBody());
+  await h.store.refreshKeys();
+  assert.equal(h.s().keysFailed, false);
+  row = h.d().overviewRows.find((r) => r.id === 'keys');
+  assert.equal(row.value, '2, alle laut');
+  h.routes.keys_list = () => reply(200, { ok: false, message: 'x' });
+  await h.store.refreshKeys();
+  assert.equal(h.s().keysFailed, true);
   h.routes.keys_list = () => reply(500, { ok: false, code: 'keys_corrupt', message: 'Liste kaputt.' });
   await h.store.refreshKeys();
   assert.equal(h.s().keysCorrupt, 'Liste kaputt.');
@@ -1166,12 +1191,15 @@ test('Fix 2: nicht gespeichert → neue Referenz und Revision, auch bei gleichen
   assert.notEqual(h.s().settings, settings0);
   assert.equal(h.s().rev.settings, 1);
   await settle();
+  // Demo: Der Zustand ändert sich NUR über den Modus-Abgleich (updateDemo) -
+  // ein Fehlschlag baut ihn nicht an ihm vorbei neu auf.
   const demo0 = h.s().demo;
   h.routes.demo_set = () => reply(200, { ok: false, message: 'Demo-Modus konnte nicht gespeichert werden (data_dir prüfen).' });
-  await h.store.demoSet(true, 2);
-  assert.notEqual(h.s().demo, demo0);
+  const d = await h.store.demoSet(true, 2);
+  assert.equal(d.ok, false);
+  assert.equal(h.s().demo, demo0);
   assert.equal(h.s().demo.enabled, false);
-  assert.equal(h.s().rev.demo, 1);
+  assert.equal(h.s().rev.demo, undefined);
 });
 
 // Ein Test-Push ändert keine Listendaten: Scheitert er (bis zu 30 s später),
@@ -1631,4 +1659,183 @@ test('M6: Alarm-Frage holt die Empfängerliste neu – die offene Frage bleibt, 
   h.store.confirmResend();
   await settle();
   assert.ok(h.gets('keys_list').length > m);
+});
+
+test('M17: Halten-Bestätigung ohne Bestätigung zu → Hinweis an der Aktion, Ergebnis bleibt unverändert', async () => {
+  const h = harness();
+  h.store.init(ADMIN);
+  await h.store.refreshStatus();
+  await h.store.refreshKeys();
+  const NOTE = 'Bestätigung abgelaufen – NICHTS gesendet.';
+  // 1) Frist läuft ab (Timer).
+  const id = h.store.confirmAlarm('alarm');
+  const ms = h.s().confirm.deadline - h.clock.now;
+  h.timers.advance(ms);
+  assert.equal(h.s().confirm, null);
+  assert.equal(h.s().confirmNote.text, NOTE);
+  assert.equal(h.s().result, null);                   // kein Ergebnis erfunden
+  assert.equal(await h.store.confirmNow(id), null);
+  assert.equal(h.posts('alarm').length, 0);
+  // Die nächste Aktion löscht den Hinweis.
+  const id2 = h.store.confirmAlarm('false_alarm');
+  assert.equal(h.s().confirmNote, null);
+  // 2) Bestätigt nach der Frist (Timer liefen nicht, iOS im Hintergrund).
+  h.clock.now = h.s().confirm.deadline;
+  assert.equal(await h.store.confirmNow(id2), null);
+  assert.equal(h.s().confirmNote.text, NOTE);
+  assert.equal(h.posts('false_alarm').length, 0);
+  // 3) Tab versteckt - und ein „Antwort unklar“ davor bleibt GENAU so stehen
+  // (mit „erst Verlauf prüfen“, ohne Nachsendung), es wird kein „NICHT gesendet“.
+  h.routes.alarm = () => { throw new TypeError('Failed to fetch'); };
+  await h.store.sendNasAlarm('alarm', '0');
+  await settle();
+  const unclear = h.s().result;
+  assert.match(unclear.head, /^Antwort unklar/);
+  assert.equal(h.s().confirmNote, null);              // der Versand hat den alten Hinweis gelöscht
+  h.store.confirmAlarm('alarm');
+  h.doc.hidden = true;
+  h.doc.fire('visibilitychange');
+  assert.equal(h.s().confirm, null);
+  assert.equal(h.s().confirmNote.text, NOTE);
+  assert.equal(h.s().result, unclear);
+  assert.equal(h.s().result.tone, 'warn');
+  assert.equal(h.s().result.offerRetry, false);
+  h.doc.hidden = false;
+  h.doc.fire('visibilitychange');
+  h.store.stop();
+  // 4) Abbrechen von Hand und Bestätigungen ohne Halten: kein Hinweis.
+  h.store.clearConfirmNote();
+  const id3 = h.store.confirmAlarm('alarm');
+  h.store.closeConfirm(id3);
+  assert.equal(h.s().confirmNote, null);
+  h.store.openConfirm({ title: 'Löschen?', text: 'x', hold: false, onConfirm: () => {} });
+  h.timers.advance(30000);
+  assert.equal(h.s().confirm, null);
+  assert.equal(h.s().confirmNote, null);
+  // 5) Ein Ergebnis mit Nachsende-Angebot bleibt nach Ablauf seiner Frage unverändert.
+  h.routes.alarm = () => reply(200, partialResult);
+  await h.store.sendNasAlarm('alarm', '0');
+  await settle();
+  const done = h.s().result;
+  assert.ok(h.store.confirmResend());
+  h.timers.advance(30000);
+  assert.equal(h.s().confirmNote.text, NOTE);
+  assert.equal(h.s().result, done);
+  assert.equal(h.d().retry.label, 'Nur an Tom erneut senden');
+  assert.equal(h.posts('alarm').length, 2);
+});
+
+test('Abgemeldet mit stehendem Ergebnis: pageshow/focus startet den Sekundentakt wieder', async () => {
+  const h = harness();
+  h.store.init(ADMIN);
+  h.store.start();
+  await settle();
+  const gate = deferred();
+  h.routes.alarm = () => gate.promise;
+  const sending = h.store.sendNasAlarm('alarm', '0');
+  await settle();
+  h.routes.status = () => reply(401, { ok: false });
+  h.timers.advance(5000);
+  await settle();
+  assert.equal(h.s().authLost, true);
+  h.store.stop();                                     // z.B. iOS-Seitencache
+  assert.deepEqual(h.timers.intervals(), []);
+  h.fireWin('pageshow');
+  assert.deepEqual(h.timers.intervals(), [1000]);     // nur der Takt, keine Abfragen
+  gate.resolve(reply(200, partialResult));
+  await sending;
+});
+
+test('Nachsendung nur an ids, die es noch gibt; „nichts gesendet“ bietet sie nicht erneut an', async () => {
+  const h = harness();
+  h.store.init(ADMIN);
+  await h.store.refreshStatus();
+  await h.store.refreshKeys();
+  h.routes.alarm = () => reply(200, {
+    ok: false, message: '1 von 3 erreicht.', started_at: T0,
+    results: [{ id: 1, label: 'Josh', ok: true, http: 200 }, { id: 2, label: 'Tom', ok: false, http: 0 }, { id: 7, label: 'Weg', ok: false, http: 500 }]
+  });
+  await h.store.sendNasAlarm('alarm', '0');
+  // id 7 steht nicht (mehr) in der Liste: Sie bleibt als Name stehen, nachgesendet wird nur an Tom.
+  assert.equal(h.s().unreached.entries.length, 2);
+  assert.deepEqual(plain(h.d().retry.ids), [2]);
+  assert.equal(h.d().retry.label, 'Nur an Tom erneut senden');
+  // Gar keiner mehr in der Liste: kein Angebot.
+  h.routes.keys_list = () => reply(200, keysBody({ keys: [{ id: 1, label: 'Josh', key_masked: 'jo…01', muted: false, mute_volume: 0 }] }));
+  await h.store.refreshKeys();
+  assert.equal(h.d().retry, null);
+  h.routes.keys_list = () => reply(200, keysBody());
+  await h.store.refreshKeys();
+  assert.deepEqual(plain(h.d().retry.ids), [2]);
+  // Antwort ohne Versand („nichts gesendet“): kein neues Angebot.
+  h.routes.alarm = () => reply(200, { ok: false, message: 'Keiner der gewählten Empfänger ist noch in der Liste.', results: [] });
+  await h.store.sendNasAlarm('alarm', '0', [2], T0);
+  assert.equal(h.s().result.offerRetry, false);
+  assert.equal(h.d().retry, null);
+  assert.equal(h.s().unreached.entries.length, 2);   // die Namen bleiben
+});
+
+test('Abgemeldet: keine Nachsende-Frage, kein Angebot', async () => {
+  const h = harness();
+  h.store.init(ADMIN);
+  h.routes.alarm = () => reply(200, partialResult);
+  await h.store.sendNasAlarm('alarm', '0');
+  assert.ok(h.d().retry);
+  h.routes.keys_list = () => reply(401, { ok: false });
+  await h.store.refreshKeys();
+  assert.equal(h.s().authLost, true);
+  assert.equal(h.d().retry, null);
+  assert.equal(h.store.confirmResend(), null);
+});
+
+test('„Letzte Ereignisse“ und Meldungen/Einstellungen: gescheiterter Abruf wird vermerkt', async () => {
+  const h = harness();
+  h.store.init(ADMIN);
+  h.store.setRoute('uebersicht', true);
+  await settle();
+  assert.equal(h.s().recent.failed, false);
+  h.routes.log_view = () => { throw new TypeError('x'); };
+  await h.store.refreshLog();
+  assert.equal(h.s().recent.failed, true);
+  assert.ok(Array.isArray(h.s().recent.entries));    // alter Stand bleibt
+  h.routes.log_view = (f) => reply(200, { ok: true, entries: [], server_time: T0, filter: f.filter });
+  await h.store.refreshLog();
+  assert.equal(h.s().recent.failed, false);
+  h.store.setRoute('einstellungen/meldungen');
+  await settle();
+  assert.ok(h.s().notify);
+  h.routes.notify_list = () => reply(200, { ok: false });
+  await h.store.refreshNotify();
+  assert.equal(h.s().notifyFailed, true);
+  assert.equal(h.s().notifyError, '');               // schon geladen: kein Fehlertext, Stand bleibt
+  assert.ok(h.s().notify);
+  h.routes.settings_list = () => { throw new TypeError('x'); };
+  await h.store.refreshSettings();
+  assert.equal(h.s().settingsFailed, true);
+  h.routes.notify_list = () => reply(200, { ok: true, configured: true, quiet_now: false, global: [], types: [] });
+  await h.store.refreshNotify();
+  assert.equal(h.s().notifyFailed, false);
+});
+
+test('gemerkte Namen und Versand-Merker: Alter nach der Uhr des Geräts', async () => {
+  const storage = memoryStorage();
+  const h = harness({ storage });
+  h.store.init(ADMIN);
+  // Server-Uhr 3 h voraus: at ist Server-Zeit, saved die des Geräts.
+  h.routes.status = () => reply(200, statusBody({ server_time: T0 + 3 * 3600 }));
+  await h.store.refreshStatus();
+  h.routes.alarm = () => reply(200, partialResult);
+  await h.store.sendNasAlarm('alarm', '0');
+  const saved = JSON.parse(storage.getItem('fwAlarm.lastUnreached'));
+  assert.equal(saved.saved, h.clock.now);
+  assert.ok(Math.abs(saved.at - (h.clock.now + 3 * 3600 * 1000)) < 5);
+  // 11 h später (Geräte-Uhr) neu geladen: noch da - obwohl at 14 h „alt“ wäre, rechnete man gegen die Server-Uhr falsch herum.
+  const h2 = harness({ storage });
+  h2.clock.now = h.clock.now + 11 * 3600 * 1000;
+  h2.store.init(ADMIN);
+  assert.ok(h2.s().unreached);
+  const h3 = harness({ storage });
+  h3.clock.now = h.clock.now + 13 * 3600 * 1000;
+  h3.store.init(ADMIN);
+  assert.equal(h3.s().unreached, null);
 });

@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
   const FW = root.FW = root.FW || {};
-  const { html, useEffect, useMemo } = root.htmPreact;
+  const { html, useEffect, useMemo, useRef } = root.htmPreact;
   const store = FW.store;
   const ui = FW.ui;
   const L = FW.logic;
@@ -95,15 +95,31 @@
     // alte Suche nicht mehr - sie würde den gesuchten Alarm verstecken.
     const wanted = L.LOG_FILTERS.includes(routeQuery && routeQuery.filter) ? routeQuery.filter : 'all';
     const fromRoute = !!(routeQuery && routeQuery.filter);
-    useEffect(() => { store.setLogFilter(wanted, { clearQuery: fromRoute }); }, [wanted, fromRoute]);
+    // picked: Filter, den die Person gerade per Hand gewählt hat - kommt er
+    // über die nachgeführte Adresse zurück, ist er schon gesetzt, und die
+    // Suche bleibt (nur ein Filter aus einem Link leert sie).
+    const picked = useRef(null);
+    useEffect(() => {
+      const mine = picked.current === wanted;
+      picked.current = null;
+      if (!mine) store.setLogFilter(wanted, { clearQuery: fromRoute });
+    }, [wanted, fromRoute]);
 
     // Filterwechsel per Hand: Adresse nachführen (ohne neuen Verlaufseintrag und
     // ohne Seitenwechsel), damit Neu-Laden und Zurück den Filter behalten.
+    // replaceState meldet keinen hashchange - der Router (main.js) hörte die
+    // neue Adresse sonst nicht und hielte den alten Filter: Ein Link auf
+    // genau diesen alten Filter (z.B. „Letzter Alarm“) bliebe dann wirkungslos.
     function pick(value) {
       store.setLogFilter(value);
       try {
         const hash = value === 'all' ? '#/verlauf' : `#/verlauf?filter=${value}`;
+        if (root.location.hash === hash) return;
+        picked.current = value;
         root.history.replaceState(null, '', root.location.pathname + root.location.search + hash);
+        let ev;
+        try { ev = new root.HashChangeEvent('hashchange'); } catch (err) { ev = new root.Event('hashchange'); }
+        root.dispatchEvent(ev);
       } catch (err) { /* Adresse bleibt, wie sie ist */ }
     }
 

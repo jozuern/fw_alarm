@@ -237,3 +237,50 @@ test('M7: Verkürzen von „Automatisch wieder laut nach“ – wer sofort laut 
   assert.match(L.muteShortenQuestion({ count: 1, names: ['Anna'] }, '2 Std').text, /1 stumm geschalteter Empfänger wird sofort wieder laut/);
   assert.match(L.muteShortenQuestion({ count: null, names: [] }, '2 Std').text, /länger stumm/);
 });
+
+test('Quittungen der neueren Firmware: unsichere Demo-Liste, Zustellung läuft', () => {
+  const line = (r, m) => L.commandLine({ id: 9, type: 'ALARM', state: 'acked', acked_at: 100, ack_result: r, ack_message: m }, 200);
+  const a = line('skipped_unsafe_list', 'box key list is not the confirmed single demo recipient');
+  assert.equal(a.text, 'Befehl #9 ALARM: bestätigt – übersprungen – Empfängerliste der Box ist nicht der bestätigte Demo-Empfänger (die Liste der Box enthält nicht genau den bestätigten Demo-Empfänger)');
+  assert.equal(a.tone, 'warn');
+  const t = L.commandLine({ id: 10, type: 'TEST', state: 'acked', acked_at: 100, ack_result: 'skipped_busy', ack_message: 'alarm delivery in progress' }, 200);
+  assert.equal(t.text, 'Befehl #10 TEST: bestätigt – übersprungen – Box nicht auslösebereit (eine Alarm-Zustellung läuft gerade)');
+  assert.equal(t.tone, 'warn');
+  assert.equal(L.describeLogEntry({ event: 'acked', id: 9, type: 'ALARM', result: 'skipped_unsafe_list', message: 'box key list is not the confirmed single demo recipient' }).text,
+    'Befehl #9 ALARM bestätigt: übersprungen – Empfängerliste der Box ist nicht der bestätigte Demo-Empfänger (die Liste der Box enthält nicht genau den bestätigten Demo-Empfänger)');
+});
+
+test('validateUnreached / validateSendMarker: Alter nach der Uhr des Geräts (saved), Zukunft höchstens 5 min', () => {
+  const H = 3600 * 1000;
+  const entries = [{ id: 1, name: 'A', reason: 'x' }];
+  // at = Server-Zeit (Anzeige), saved = Geräte-Uhr: Das Alter zählt nach saved.
+  const u = (at, saved) => JSON.stringify({ action: 'alarm', at, saved, startedAt: 0, entries });
+  assert.ok(L.validateUnreached(u(100 * H, 1 * H), 2 * H));           // Server-Uhr weit voraus: egal
+  assert.equal(L.validateUnreached(u(1 * H, 1 * H), 13 * H + 1), null);
+  assert.equal(L.validateUnreached(u(1 * H, 1 * H + 6 * 60000), 1 * H), null);   // > 5 min in der Zukunft
+  assert.ok(L.validateUnreached(u(1 * H, 1 * H + 4 * 60000), 1 * H));
+  // Ältere Einträge ohne saved: at.
+  assert.equal(L.validateUnreached(JSON.stringify({ action: 'alarm', at: 1 * H + 10 * 60000, entries }), 1 * H), null);
+  const m = (at, saved) => JSON.stringify({ action: 'alarm', at, saved });
+  assert.ok(L.validateSendMarker(m(100 * H, 1 * H), 2 * H));
+  assert.equal(L.validateSendMarker(m(1 * H, 1 * H + 6 * 60000), 1 * H), null);
+  assert.equal(L.validateSendMarker(m(1 * H, 1 * H), 13 * H + 1), null);
+});
+
+test('alarmQuestion: Liste nicht aktualisiert → Hinweis „evtl. veraltet“', () => {
+  const keys = [{ id: 1, label: 'A', muted: false }];
+  const note = /Empfängerliste konnte zuletzt nicht aktualisiert werden – Angaben evtl\. veraltet\.$/;
+  assert.match(L.alarmQuestion('alarm', { enabled: false }, keys, { keysStale: true }).text, note);
+  assert.match(L.alarmQuestion('false_alarm', { enabled: false }, keys, { keysStale: true }).text, note);
+  assert.match(L.alarmQuestion('resend', { enabled: false }, keys, { keysStale: true, names: ['A'], ids: [1], what: 'REAL ALARM' }).text, note);
+  assert.doesNotMatch(L.alarmQuestion('alarm', { enabled: false }, keys, {}).text, /veraltet/);
+  // Nicht geladen bzw. beschädigt haben ihren eigenen Satz.
+  assert.doesNotMatch(L.alarmQuestion('alarm', { enabled: false }, null, { keysStale: true }).text, /veraltet/);
+});
+
+test('durationLabel wie textde.DurationLabel', () => {
+  assert.equal(L.durationLabel(43200), '12\u00a0Std');
+  assert.equal(L.durationLabel(1800), '30\u00a0Min');
+  assert.equal(L.durationLabel(45), '45\u00a0s');
+  assert.equal(L.durationLabel(0), '0\u00a0s');
+});

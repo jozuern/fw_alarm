@@ -8,7 +8,8 @@
   // Home-Bildschirm-App hat keinen Neu-laden-Knopf). Dann statt der App eine
   // schlichte Meldung mit „Neu laden“, gebaut ohne Preact. Dieselbe Meldung
   // bei einem Fehler in boot() (unten).
-  // Aufbau wie die Ersatzanzeige in lib/shell.php (Klassen .boot*).
+  // Aufbau wie die Ersatzanzeige in internal/web/templates/app.html
+  // (Klassen .boot*).
   function showBootError(reason) {
     if (root.console && root.console.error) root.console.error('Alarm-Wächter: Start abgebrochen –', reason);
     const doc = root.document;
@@ -86,11 +87,6 @@
     const query = {};
     if (qi >= 0) new URLSearchParams(raw.slice(qi + 1)).forEach((v, k) => { query[k] = v; });
     return { path, query };
-  }
-
-  function navigate(hash) {
-    const target = `#/${String(hash || '').replace(/^#?\/*/, '')}`;
-    if (root.location.hash !== target) root.location.hash = target;
   }
 
   // Aktuelle Adresse lesen; eine unbekannte wird (ohne neuen Verlaufseintrag)
@@ -187,12 +183,6 @@
   }
 
   // ---- Rahmen ------------------------------------------------------------------
-  function logout() {
-    const form = root.document.getElementById('logout-form');
-    if (!form) return;
-    store.forgetDevice();   // gemerkte Namen gehen mit der Abmeldung
-    form.submit();
-  }
 
   function NavLabel({ item, badge }) {
     return html`<span class="nav-label">${item.label}</span>${item.id === 'uebersicht' && badge ? html`<${ui.Badge} ...${badge}/>` : null}`;
@@ -216,9 +206,17 @@
     return html`<p class="side-age">${text}</p>`;
   }
 
+  // Abmelden während eines Versands lehnt ui.logout ab - der Grund steht
+  // unter dem Knopf.
   function Sidebar({ section, badge, verdict }) {
     const user = store.useStore((s) => s.user);
     const readOnly = store.useStore((s) => s.readOnly);
+    const [msg, setMsg] = useState(null);
+    const logout = () => {
+      setMsg(null);
+      const res = ui.logout();
+      if (res) setMsg(res);
+    };
     const total = store.useStore((s) => {
       const sum = store.derive(s).keysSummary;
       return sum ? sum.total : -1;
@@ -238,6 +236,7 @@
       })}</nav>
       <div class="side-foot">
         <p class="side-user"><span>${user || 'Angemeldet'}${readOnly ? ' (nur lesen)' : ''}</span><span aria-hidden="true"> · </span><button type="button" class="link-btn" onClick=${logout}>Abmelden</button></p>
+        <${ui.Msg} msg=${msg} class="side-msg"/>
         <${StatusAge}/>
       </div>
     </aside>`;
@@ -283,6 +282,12 @@
   const VIEW_OF = { uebersicht: 'Overview', empfaenger: 'Recipients', verlauf: 'Log', einstellungen: 'Settings' };
   const VIEW_TITLE = { uebersicht: 'Übersicht', empfaenger: 'Empfänger', verlauf: 'Verlauf', einstellungen: 'Einstellungen' };
 
+  // Eigene Fehlergrenzen um Bänder, Navigation und Bestätigungen: Stürzt
+  // einer dieser Teile ab, bleibt die Ansicht (mit „Auslösen“) bedienbar.
+  function Part({ text, children }) {
+    return html`<${ui.Boundary} inline=${true} text=${text}>${children}</${ui.Boundary}>`;
+  }
+
   function App() {
     const wide = useMedia(WIDE_QUERY);
     const route = useRoute();
@@ -321,9 +326,11 @@
     const props = { wide, query: route.query, sub, id: sub.length ? sub[0] : null, path: sub };
     const bands = unsure || demoOn;
     return html`<div class=${cx('shell', wide ? 'is-wide' : 'is-narrow', bands && 'has-band')}>
-      ${wide ? html`<${Sidebar} section=${section} badge=${badge} verdict=${verdict}/>` : null}
+      ${wide ? html`<${Part} text="Die Seitenleiste konnte nicht angezeigt werden."><${Sidebar} section=${section} badge=${badge} verdict=${verdict}/></${Part}>` : null}
       <div class="main-col">
-        ${bands ? html`<div class="bands">${unsure ? html`<${UnsureBand}/>` : null}${demoOn ? html`<${DemoBand}/>` : null}</div>` : null}
+        ${bands ? html`<div class="bands">${
+          unsure ? html`<${Part} text="Das Band „keine aktuelle Antwort“ konnte nicht angezeigt werden – bitte neu laden."><${UnsureBand}/></${Part}>` : null}${
+          demoOn ? html`<${Part} text="Das Demo-Band konnte nicht angezeigt werden – der Demo-Modus ist AKTIV. Bitte neu laden."><${DemoBand}/></${Part}>` : null}</div>` : null}
         <main class="content" id="main" ref=${mainRef}>
           <${ui.Boundary} key=${section} title=${VIEW_TITLE[section]}>
             ${View ? html`<${View} ...${props}/>`
@@ -331,8 +338,8 @@
           </${ui.Boundary}>
         </main>
       </div>
-      ${wide ? null : html`<${TabBar} section=${section} badge=${badge}/>`}
-      <${ui.ConfirmHost}/>
+      ${wide ? null : html`<${Part} text="Die Navigation konnte nicht angezeigt werden – bitte neu laden."><${TabBar} section=${section} badge=${badge}/></${Part}>`}
+      <${ui.Boundary} fallback=${ui.ConfirmFallback}><${ui.ConfirmHost}/></${ui.Boundary}>
     </div>`;
   }
 
@@ -361,7 +368,7 @@
     // Im Hintergrund geöffnet (z.B. neuer Tab am PC): wie beim Verstecken
     // gleich wieder anhalten - die Regeln dafür stehen im Store.
     if (doc.hidden) doc.dispatchEvent(new Event('visibilitychange'));
-    // Die Ersatzanzeige aus lib/shell.php („Wird geladen…“) erst jetzt
+    // Die Ersatzanzeige aus internal/web/templates/app.html („Wird geladen…“) erst jetzt
     // entfernen; die äußerste Fehlergrenze fängt Fehler im Rahmen selbst
     // (Bänder, Tab-Leiste, Seitenleiste) - auch dann bleibt ein Ausweg.
     const el = doc.getElementById('app');
@@ -369,7 +376,7 @@
     render(html`<${ui.Boundary} title=${TITLE} text="Die Oberfläche konnte nicht angezeigt werden."><${App}/></${ui.Boundary}>`, el);
   }
 
-  FW.main = { SECTIONS, THEMES, parseRoute, navigate, getTheme, setTheme, App };
+  FW.main = { SECTIONS, THEMES, parseRoute, getTheme, setTheme, App };
 
   try {
     boot();

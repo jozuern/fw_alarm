@@ -419,6 +419,17 @@ export default async function ({ browser, base, backend, assert, shot }) {
     await pushBox(backend, admin);
     await page.eval('FW.store.refreshStatus()');
     await page.waitFor(`!document.querySelector('.set-box-stale')`, 8000);
+    // Neuere Firmware: verworfene Auslösungen in der Sperrzeit - eigene Zeile, grau, kein Hinweis.
+    assert(await page.eval(`!document.querySelector('#box-suppressed')`), 'ohne suppressed_count: keine Zeile');
+    await pushBox(backend, admin, { suppressed_count: '2' });
+    await page.eval('FW.store.refreshStatus()');
+    await page.waitFor(`document.querySelectorAll('.box-row').length === 15 && !!document.querySelector('#box-suppressed.tone-unknown')`, 8000);
+    assert(await text(page, '#box-suppressed .row-label') === 'Verworfene Auslösungen (Sperrzeit)', 'Zeile verworfene Auslösungen');
+    assert(await text(page, '#box-suppressed .row-value') === '2', 'Anzahl verworfene Auslösungen');
+    assert(await page.eval(`!FW.store.derive().hints.some((h) => /Verworfen|Sperrzeit/.test(h.text))`), 'verworfene Auslösungen: kein Hinweis');
+    await pushBox(backend, admin);
+    await page.eval('FW.store.refreshStatus()');
+    await page.waitFor(`!document.querySelector('#box-suppressed')`, 8000);
 
     // ---- Design: Hell bleibt über das Neuladen -----------------------------------
     await go(page, '#/einstellungen');
@@ -447,7 +458,7 @@ export default async function ({ browser, base, backend, assert, shot }) {
     await page.waitFor(`document.querySelector('#set-alert .switch').getAttribute('aria-checked') === 'true' && localStorage.getItem('fwAlarm.browserAlert') === '1'`, 5000);
     assert(await page.eval('window.__permAsked') === 1, 'Erlaubnis einmal erfragt');
     // Ausgangsstand abwarten: Die erste Status-Antwort legt fest, wovon aus ein
-    // Übergang zählt (php -S arbeitet Anfragen nacheinander ab).
+    // Übergang zählt (erst danach den Zustand der Box ändern).
     await page.waitFor(`FW.store.getState().lastOkAt > 0 && ['ok', 'hints'].includes(FW.store.derive().verdict.key)`, 10000);
     await page.eval('FW.store.refreshStatus()');
     // Tab versteckt, Box verstummt: genau EINE Benachrichtigung.

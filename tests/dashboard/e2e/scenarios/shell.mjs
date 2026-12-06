@@ -224,6 +224,74 @@ export default async function ({ browser, base, backend, assert, shot }) {
   await page.waitFor(`!document.querySelector('.confirm')`, 3000);
   assert(await fired(page) === 4, 'Bestätigen-Knopf löst aus');
 
+  // Frist der Halten-Bestätigung: Die Restzeit gehört zur Beschreibung,
+  // 5 s vor Ablauf kommt eine Ansage; danach schließt sie sich, löst nichts
+  // aus und hinterlässt den Hinweis „NICHTS gesendet“ (an der Aktion).
+  await openTestConfirm(page, true);
+  assert(await page.eval(`(() => { const c = document.querySelector('.confirm-count');
+    const ids = (document.querySelector('.sheet').getAttribute('aria-describedby') || '').split(' ');
+    return !!c && !c.hasAttribute('aria-hidden') && ids.includes(c.id); })()`), 'Restzeit wird Screenreadern genannt');
+  await page.waitFor(`Array.from(document.querySelectorAll('body > p.sr-only[role=status]')).some((p) => p.textContent.includes('Noch 5 Sekunden'))`, 12000);
+  await page.waitFor(`!document.querySelector('.confirm')`, 8000);
+  assert(await fired(page) === 4, 'Frist abgelaufen: nichts ausgelöst');
+  assert(await page.eval(`FW.store.getState().confirmNote?.text`) === 'Bestätigung abgelaufen – NICHTS gesendet.', 'Hinweis nach Ablauf');
+  assert(await page.eval(`FW.store.getState().result`) === null, 'Ablauf erfindet kein Ergebnis');
+  await page.waitFor(`(document.querySelector('.ov-confirm-note')?.textContent || '').includes('NICHTS gesendet')`, 3000);
+  await page.click('.ov-confirm-note-hide');
+  await page.waitFor(`!document.querySelector('.ov-confirm-note')`, 3000);
+
+  // Ersatz einer abgestürzten Bestätigung: fest über allem (Sheet-Ebene),
+  // nicht unten nach der Tab-Leiste; „Schließen“ verwirft die Bestätigung.
+  await openTestConfirm(page, true);
+  await page.eval(`(() => { const b = document.createElement('div'); b.id = 'fb-probe'; document.body.appendChild(b);
+    htmPreact.render(htmPreact.h(FW.ui.ConfirmFallback, {}), b); })()`);
+  // (nach dem Hereingleiten gemessen)
+  await page.waitFor(`(() => { const l = document.querySelector('#fb-probe .sheet-layer');
+    const sh = l && l.querySelector('.sheet');
+    if (!sh || sh.getAnimations().some((a) => a.playState === 'running')) return false;
+    const r = sh.getBoundingClientRect();
+    return getComputedStyle(l).position === 'fixed' && r.top >= 0 && r.bottom <= innerHeight + 1
+      && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#fb-probe') !== null; })()`, 3000);
+  await page.click('#fb-probe .confirm-fallback-close');
+  await page.waitFor(`!document.querySelector('#fb-probe .sheet-layer') && !document.querySelector('.confirm')`, 3000);
+  assert(await fired(page) === 4, 'Ersatz schließen: nichts ausgelöst');
+  await page.eval(`(() => { const b = document.getElementById('fb-probe'); htmPreact.render(null, b); b.remove(); })()`);
+
+  // Sofort-Anzeige (ui.useOptimistic): Der gewählte Wert gilt, solange der
+  // Server noch den alten meldet. Meldet er etwas anderes, ist der gemerkte
+  // erledigt - er kommt auch nicht zurück, wenn der Server-Wert (z.B. aus
+  // einer anderen Sitzung) wieder auf den alten Stand springt.
+  await page.eval(`(() => {
+    const { html, render, useState } = htmPreact;
+    const box = document.createElement('div');
+    box.id = 'opt-probe';
+    document.querySelector('main').appendChild(box);
+    function Holder() {
+      const [v, set] = useState(false);
+      window.__setServer = set;
+      return html\`<\${FW.ui.Switch} id="opt-switch" label="Probe" checked=\${v}
+        onChange=\${() => new Promise((r) => { window.__resolveSave = r; })}/>\`;
+    }
+    render(html\`<\${Holder}/>\`, box);
+  })()`);
+  const sw = `document.getElementById('opt-switch').getAttribute('aria-checked')`;
+  await page.eval(`document.getElementById('opt-switch').click()`);
+  await page.waitFor(`${sw} === 'true'`, 2000);                 // sofort an, Server noch aus
+  await page.eval(`window.__setServer(true)`);                   // Server bestätigt
+  await page.waitFor(`${sw} === 'true'`, 2000);
+  await page.eval(`window.__setServer(false)`);                  // andere Sitzung schaltet zurück
+  await sleep(100);
+  assert(await page.eval(sw) === 'false', 'alter Merker kommt nicht zurück');
+  await page.eval(`window.__resolveSave({ ok: true })`);
+  await sleep(100);
+  assert(await page.eval(sw) === 'false', 'auch nicht nach der Antwort');
+  // Scheitert die Speicherung, springt der Schalter sofort zurück.
+  await page.eval(`document.getElementById('opt-switch').click()`);
+  await page.waitFor(`${sw} === 'true'`, 2000);
+  await page.eval(`window.__resolveSave({ ok: false })`);
+  await page.waitFor(`${sw} === 'false'`, 2000);
+  await page.eval(`(() => { const b = document.getElementById('opt-probe'); htmPreact.render(null, b); b.remove(); })()`);
+
   // ---- PC-Breite -------------------------------------------------------------
   await pushBox(backend, admin);
   await page.viewport({ width: 1280, height: 800, mobile: false, scale: 1 });

@@ -79,16 +79,20 @@
       keys: null,               // letzte Antwort von keys_list
       keysCorrupt: '',          // Meldung: Liste samt Sicherung unlesbar
       keysError: '',            // Liste konnte noch nie geladen werden
+      keysFailed: false,        // letzter Abruf der Liste gescheitert (alter Stand steht noch)
       alarmInfo: undefined,     // undefined = noch nicht geladen, null = nichts im Verlauf
       alarmInfoFailed: false,   // letzter Abruf von „Letzter Alarm“ gescheitert
       // error: Text zum Verlauf; moreFailed: er gehört zu „Ältere laden“ (steht
       // dann unten am Knopf), sonst oben über der Liste.
       log: { filter: 'all', limit: L.LOG_STEP, entries: null, more: false, error: '', moreFailed: false, query: '', serverTime: 0, loadingMore: false },
-      recent: { entries: null, serverTime: 0 },   // "Letzte Ereignisse" der breiten Übersicht
+      // "Letzte Ereignisse" der breiten Übersicht; failed: letzter Abruf gescheitert.
+      recent: { entries: null, serverTime: 0, failed: false },
       notify: null,
       notifyError: '',
+      notifyFailed: false,      // letzter Abruf gescheitert (alter Stand steht noch)
       settings: null,
       settingsError: '',
+      settingsFailed: false,
       busyCount: 0,
       alarmInFlight: false,
       keyTestInFlight: false,
@@ -98,10 +102,13 @@
       unreached: null,
       result: null,
       confirm: null,
+      // Hinweis an der Aktion, wenn eine Halten-Bestätigung ohne Bestätigung
+      // zuging ({text, id}) - steht NEBEN dem Ergebnis, ersetzt es nie.
+      confirmNote: null,
       browserAlert: false,
       // Revision je Bereich: steigt, wenn eine Änderung NICHT gespeichert
       // wurde (Bedienelemente auf den Stand des Servers zurücksetzen).
-      rev: { keys: 0, notify: 0, settings: 0, demo: 0 },
+      rev: { keys: 0, notify: 0, settings: 0 },
       nowMs: Date.now()
     };
   }
@@ -183,7 +190,7 @@
       // Server-Zeit (ms) der letzten erfolgreichen Status-Antwort (Band).
       lastOkMs: s.lastOkAt ? s.lastOkAt + s.serverOffset * 1000 : 0,
       nasKeysVersion: s.nasKeysVersion,
-      keysSummary, keysCorrupt: !!s.keysCorrupt, keysError: !!s.keysError,
+      keysSummary, keysCorrupt: !!s.keysCorrupt, keysError: !!s.keysError, keysFailed: !!s.keysFailed,
       alarmInfoFailed: !!s.alarmInfoFailed, alarmInfoKnown: s.alarmInfo !== undefined,
       demo: s.demo, demoOn, deviceHint: s.deviceHint, mismatchMs,
       readOnly: s.readOnly, authLost: s.authLost,
@@ -232,11 +239,16 @@
 
   // Nachsende-Angebot für die gemerkten nicht Erreichten - nur an Einträge
   // der gepflegten Liste (id > 0), nicht an die Not-Liste aus config.toml.
+  // Ist die Empfängerliste geladen, nur an ids, die es dort noch gibt (ein
+  // inzwischen Gelöschter bekäme ohnehin nichts; der Knopf nennt dann die
+  // richtige Zahl). Abgemeldet gibt es kein Angebot.
   function retryOf(s) {
     const u = s.unreached;
     const r = s.result;
-    if (!u || !r || !r.offerRetry || r.phase === 'sending') return null;
-    const list = u.entries.filter((e) => e.id > 0);
+    if (!u || !r || !r.offerRetry || r.phase === 'sending' || s.authLost) return null;
+    const known = s.keys && Array.isArray(s.keys.keys) && !s.keysCorrupt
+      ? new Set(s.keys.keys.map((k) => Number(k.id))) : null;
+    const list = u.entries.filter((e) => e.id > 0 && (!known || known.has(e.id)));
     if (!list.length) return null;
     return {
       ids: list.map((e) => e.id),
@@ -371,11 +383,15 @@
       const data = await api.get('keys_list', {}, api.TIMEOUT.POLL);
       if (!data.ok) {
         if (data.code === 'keys_corrupt') showKeysCorrupt(data);
+        else markKeysFailed();
         return;
       }
-      if (!Array.isArray(data.keys)) return;
+      if (!Array.isArray(data.keys)) {
+        markKeysFailed();
+        return;
+      }
       updateDemo(data.demo);
-      set({ keys: keep(state.keys, data), keysCorrupt: '', keysError: '', nasKeysVersion: data.version ?? state.nasKeysVersion });
+      set({ keys: keep(state.keys, data), keysCorrupt: '', keysError: '', keysFailed: false, nasKeysVersion: data.version ?? state.nasKeysVersion });
     } catch (err) {
       if (isAuth(err)) return;
       // Je nach Server-Stand kommt "Liste beschädigt" auch als HTTP-Fehler.
@@ -383,13 +399,19 @@
         showKeysCorrupt(err.data);
         return;
       }
-      // Netz-Schluckauf: die zuletzt bekannte Liste stehen lassen (alles
-      // andere sähe nach Datenverlust aus) - Fehler nur, wenn noch nichts da ist.
-      if (!state.keys && !state.keysCorrupt) {
-        set({ keysError: 'Empfängerliste konnte nicht geladen werden – neuer Versuch läuft automatisch.' });
-      }
+      markKeysFailed();
     }
   });
+
+  // Abruf gescheitert (Netz, HTTP-Fehler, Antwort ohne ok): die zuletzt
+  // bekannte Liste stehen lassen (alles andere sähe nach Datenverlust aus),
+  // aber als „nicht aktualisiert“ markieren - grau in Prüfliste und Liste,
+  // Hinweis in der Alarm-Frage. Fehlertext, solange noch nichts da ist.
+  function markKeysFailed() {
+    const patch = { keysFailed: true };
+    if (!state.keys && !state.keysCorrupt) patch.keysError = 'Empfängerliste konnte nicht geladen werden – neuer Versuch läuft automatisch.';
+    set(patch);
+  }
 
   const LOG_MORE_ERROR = 'Ältere Einträge konnten nicht geladen werden – bitte noch einmal versuchen.';
   const LOG_LOAD_ERROR = 'Verlauf konnte nicht geladen werden – neuer Versuch läuft automatisch.';
@@ -434,13 +456,19 @@
     }
   }
 
+  // Scheitert der Abruf, bleibt der letzte Stand - mit failed (die Ansicht
+  // sagt dann „nicht aktualisiert“).
   async function loadRecent() {
+    const failed = () => set({ recent: Object.assign({}, state.recent, { failed: true }) });
     try {
       const data = await api.get('log_view', { limit: RECENT_LIMIT, filter: 'all' }, api.TIMEOUT.POLL);
-      if (!data.ok) return;
-      set({ recent: { entries: keep(state.recent.entries, Array.isArray(data.entries) ? data.entries : []), serverTime: Number(data.server_time) || 0 } });
+      if (!data.ok) {
+        failed();
+        return;
+      }
+      set({ recent: { entries: keep(state.recent.entries, Array.isArray(data.entries) ? data.entries : []), serverTime: Number(data.server_time) || 0, failed: false } });
     } catch (err) {
-      // letzter bekannter Stand bleibt
+      if (!isAuth(err)) failed();
     }
   }
 
@@ -472,18 +500,27 @@
   });
 
   // Meldungen/Einstellungen: nur für den Admin und nur auf ihren Seiten.
-  // Wie bei der Empfängerliste: Fehler nur, solange noch nichts geladen ist.
+  // Wie bei der Empfängerliste: Fehlertext nur, solange noch nichts geladen
+  // ist; danach bleibt der alte Stand stehen, markiert als nicht aktualisiert.
   function adminPoller(action, dataKey, pick) {
     const errorKey = `${dataKey}Error`;
+    const failedKey = `${dataKey}Failed`;
+    const failed = () => {
+      const patch = { [failedKey]: true };
+      if (state[dataKey] === null) patch[errorKey] = 'Einstellungen konnten nicht geladen werden – neuer Versuch läuft automatisch.';
+      set(patch);
+    };
     return api.makePoller(async () => {
       if (state.authLost || !wantsSettings(state)) return;
       try {
         const data = await api.get(action, {}, api.TIMEOUT.POLL);
-        if (!data.ok) return;
-        set({ [dataKey]: keep(state[dataKey], pick(data)), [errorKey]: '' });
+        if (!data.ok) {
+          failed();
+          return;
+        }
+        set({ [dataKey]: keep(state[dataKey], pick(data)), [errorKey]: '', [failedKey]: false });
       } catch (err) {
-        if (isAuth(err)) return;
-        if (state[dataKey] === null) set({ [errorKey]: 'Einstellungen konnten nicht geladen werden – neuer Versuch läuft automatisch.' });
+        if (!isAuth(err)) failed();
       }
     });
   }
@@ -505,7 +542,7 @@
     const patch = { nowMs: now };
     if (!state.authLost) patch.stale = !!state.lastOkAt && now - state.lastOkAt > STALE_AFTER_MS;
     set(patch);
-    if (state.confirm && now >= state.confirm.deadline) closeConfirm();
+    if (state.confirm && now >= state.confirm.deadline) expireConfirm(state.confirm.id);
   }
 
   function stopBackground() {
@@ -513,8 +550,18 @@
     backgroundTimer = null;
   }
 
+  // Abgemeldet, die Seite bleibt aber für ein Alarm-Ergebnis stehen: dann
+  // läuft nur noch der Sekundentakt (Zeitangaben wie „Status vor …“ sollen
+  // nicht stehen bleiben) - keine Abfragen.
   function start() {
-    if (state.authLost || timers.length) return;
+    if (timers.length) return;
+    if (state.authLost) {
+      if (!state.authReloading) {
+        tick();
+        timers = [setInterval(tick, INTERVAL.TICK)];
+      }
+      return;
+    }
     stopBackground();
     // Sofort einmal takten: Nach langer Zeit im Hintergrund gilt der alte
     // Stand gleich als veraltet - nicht erst nach dem ersten Sekundentakt.
@@ -556,7 +603,7 @@
   function handleVisibility() {
     resetMismatch();
     if (env.hidden()) {
-      closeConfirm();
+      if (state.confirm) expireConfirm(state.confirm.id);
       stop();
       if (state.browserAlert && !state.authLost) backgroundTimer = setInterval(refreshStatus.tick, INTERVAL.BACKGROUND);
     } else {
@@ -569,8 +616,10 @@
   // feuert (iOS-Seitencache, Home-Bildschirm-App), läuft sonst nichts mehr -
   // der alte Stand sähe frisch aus. pageshow/focus bei sichtbarer Seite
   // starten deshalb wieder (start() tut nichts, wenn schon alles läuft).
+  // Abgemeldet startet start() nur den Sekundentakt (bzw. nichts, wenn die
+  // Anmeldeseite gleich geladen wird).
   function heal() {
-    if (!env.hidden() && !timers.length && !state.authLost) start();
+    if (!env.hidden() && !timers.length) start();
   }
 
   // Sitzung serverseitig abgelaufen (HTTP 401): Abfragen aus, "Abgemeldet",
@@ -582,11 +631,15 @@
     stop();
     const keep = state.alarmInFlight;
     set({ authLost: true, authReloading: !keep });
-    if (keep) return;
+    if (keep) {
+      if (!env.hidden()) start();   // nur der Sekundentakt
+      return;
+    }
     setTimeout(() => {
       // Inzwischen doch ein Versand gestartet? Dann ebenfalls stehen lassen.
       if (state.alarmInFlight) {
         set({ authReloading: false });
+        if (!env.hidden()) start();
         return;
       }
       env.reload();
@@ -647,6 +700,7 @@
   function openConfirm(opts) {
     const o = opts || {};
     closeConfirm();
+    clearConfirmNote();
     const expectDemo = typeof o.expectDemo === 'string' ? o.expectDemo : null;
     // Frage aus einem schon überholten Stand: gar nicht erst öffnen.
     if (expectDemo !== null && L.expectDemoOf(state.demo) !== expectDemo) {
@@ -668,9 +722,27 @@
         tag: o.tag ? String(o.tag) : null
       }
     });
-    confirmTimer = setTimeout(() => closeConfirm(id), deadline - Date.now());
+    confirmTimer = setTimeout(() => expireConfirm(id), deadline - Date.now());
     return id;
   }
+
+  // Eine Halten-Bestätigung (Alarm, Entwarnung, Demo-Alarm über die Box,
+  // Nachsendung) schließt sich ohne Bestätigung - Frist abgelaufen oder Tab
+  // versteckt: Das steht danach an der Aktion (confirmNote), damit niemand
+  // glaubt, es sei etwas gesendet worden. Das bisherige Ergebnis (z.B.
+  // „Antwort unklar – erst Verlauf prüfen“) bleibt UNVERÄNDERT stehen - ein
+  // rotes „NICHT gesendet“ an seiner Stelle lüde zum blinden zweiten Alarm
+  // ein. Gelöscht wird der Hinweis mit der nächsten Aktion. Andere
+  // Bestätigungen schließen still.
+  const EXPIRED_NOTE = 'Bestätigung abgelaufen – NICHTS gesendet.';
+  let confirmNoteSeq = 0;
+  function expireConfirm(id) {
+    const c = state.confirm;
+    if (!c || (id !== undefined && id !== null && id !== c.id)) return;
+    closeConfirm(c.id);
+    if (c.hold) set({ confirmNote: { text: EXPIRED_NOTE, id: ++confirmNoteSeq } });
+  }
+  const clearConfirmNote = () => { if (state.confirmNote) set({ confirmNote: null }); };
 
   // Ohne id: die offene schließen; mit id nur genau diese (ein veraltetes
   // Sheet darf keine neuere Bestätigung schließen).
@@ -691,12 +763,17 @@
     const action = confirmAction;
     const expired = Date.now() >= c.deadline;
     const modeChanged = c.expectDemo !== null && L.expectDemoOf(state.demo) !== c.expectDemo;
-    closeConfirm();
     if (modeChanged) {
+      closeConfirm();
       showModeChangedNote();
       return Promise.resolve(null);
     }
-    if (expired || !action) return Promise.resolve(null);
+    if (expired) {
+      expireConfirm(c.id);
+      return Promise.resolve(null);
+    }
+    closeConfirm();
+    if (!action) return Promise.resolve(null);
     try {
       return Promise.resolve(action());
     } catch (err) {
@@ -720,14 +797,14 @@
     box_alarm: 'Halten: Demo-Alarm senden'
   };
   function confirmAlarm(kind, onResult) {
-    if (state.alarmInFlight || !CONFIRM_LABELS[kind]) return null;
+    if (state.alarmInFlight || state.authLost || !CONFIRM_LABELS[kind]) return null;
     const demo = state.demo;
     const demoOn = !!(demo && demo.enabled);
     // Der Alarm über die Box ist ein reines Demo-Werkzeug - im LIVE-Modus
     // wäre er ein echter Alarm an alle (der Server blockt das zusätzlich).
     if (kind === 'box_alarm' && !demoOn) return null;
     const expect = L.expectDemoOf(demo);
-    const q = L.alarmQuestion(kind, demo, keyList(), { keysCorrupt: !!state.keysCorrupt });
+    const q = L.alarmQuestion(kind, demo, keyList(), { keysCorrupt: !!state.keysCorrupt, keysStale: !!state.keysFailed });
     const run = kind === 'box_alarm' ? () => enqueueBoxAlarm(expect) : () => sendNasAlarm(kind, expect);
     const send = () => run().then((res) => {
       if (typeof onResult === 'function') {
@@ -749,11 +826,11 @@
   function confirmResend() {
     const u = state.unreached;
     const retry = retryOf(state);
-    if (state.alarmInFlight || !u || !retry) return null;
+    if (state.alarmInFlight || state.authLost || !u || !retry) return null;
     const ids = retry.ids;
     const demo = state.demo;
     const expect = L.expectDemoOf(demo);
-    const q = L.alarmQuestion('resend', demo, keyList(), { names: retry.names, what: u.what, ids });
+    const q = L.alarmQuestion('resend', demo, keyList(), { names: retry.names, what: u.what, ids, keysStale: !!state.keysFailed });
     const id = openConfirm({
       title: q.title, text: q.text, confirmLabel: 'Halten: erneut senden', hold: true, expectDemo: expect, tag: 'resend',
       onConfirm: () => sendNasAlarm(u.action, expect, ids, u.startedAt)
@@ -792,9 +869,12 @@
   // Wer zuletzt NICHT erreicht wurde, bleibt stehen, bis ein neueres
   // Ergebnis es ersetzt oder "Ausblenden" - auch über ein Neuladen hinweg
   // (localStorage, max. 12 h; iOS verwirft sessionStorage mit der App).
+  // at ist Server-Zeit (Anzeige), saved die Uhr dieses Geräts (Höchstalter,
+  // siehe L.validateUnreached) - beim Prüfen nach dem Neuladen kennt der
+  // Store die Server-Zeit noch nicht.
   function setUnreached(value) {
     set({ unreached: value });
-    writeStored(UNREACHED_STORE, value ? JSON.stringify(value) : null);
+    writeStored(UNREACHED_STORE, value ? JSON.stringify(Object.assign({}, value, { saved: Date.now() })) : null);
   }
 
   function restoreUnreached() {
@@ -807,14 +887,14 @@
 
   // Merker „Versand ohne Ergebnis“ (siehe L.validateSendMarker).
   function markSend(action, atMs) {
-    writeStored(SEND_STORE, JSON.stringify({ action, at: atMs }));
+    writeStored(SEND_STORE, JSON.stringify({ action, at: atMs, saved: Date.now() }));
   }
   const clearSendMark = () => writeStored(SEND_STORE, null);
 
   function restoreSendMark() {
     const raw = readStored(SEND_STORE);
     if (!raw) return null;
-    const value = L.validateSendMarker(raw, (Date.now() / 1000 + state.serverOffset) * 1000);
+    const value = L.validateSendMarker(raw, Date.now());
     if (!value) clearSendMark();
     return value;
   }
@@ -860,9 +940,11 @@
     // gesendet" lässt die Namen stehen.
     if (results.length) setUnreached(r.unreached);
     const head = `${L.fmtClockMs(nowMs)} Uhr, ${what}: ${data.message || (data.ok ? 'Gesendet.' : 'Fehler.')}`;
+    // Nachsendung nur nach einem Ergebnis MIT Versand: „nichts gesendet“
+    // (z.B. keiner der Gewählten mehr in der Liste) bietet sie nicht erneut an.
     setResult(makeResult({
       phase: 'done', tone: data.ok === false ? 'fail' : 'ok', head, action, what, resend: !!resend,
-      fresh: results.length > 0, failed: r.failed, reached: r.reached, total: results.length, offerRetry: true, at: nowMs
+      fresh: results.length > 0, failed: r.failed, reached: r.reached, total: results.length, offerRetry: results.length > 0, at: nowMs
     }));
     return outcome(data.ok !== false, head, data.ok === false ? 'error' : 'ok');
   }
@@ -878,7 +960,7 @@
     if (state.alarmInFlight) return outcome(false, 'Es läuft bereits ein Versand – bitte dessen Ergebnis abwarten.', 'error');
     const what = L.whatOf(action);
     const resend = onlyIds !== null && onlyIds !== undefined;
-    set({ alarmInFlight: true, busyCount: state.busyCount + 1 });
+    set({ alarmInFlight: true, busyCount: state.busyCount + 1, confirmNote: null });
     // Verwirft der Browser die Seite vor der Antwort (iOS beim Wechsel in die
     // Telefon-App), weiß die neu geladene Seite so: Ergebnis unbekannt.
     markSend(action, (Date.now() / 1000 + state.serverOffset) * 1000);
@@ -938,7 +1020,7 @@
   // EIN Muster: Zähler laufender Aktionen hoch, POST, Ergebnis als
   // {ok, text, kind}, danach nachladen, was die Aktion verändert haben kann.
   // o.slice: Bereich, dessen Bedienelemente die Aktion verändert ('keys',
-  // 'notify', 'settings', 'demo') - siehe freshen().
+  // 'notify', 'settings') - siehe freshen().
   async function runAction(fields, opts) {
     const o = opts || {};
     let failed = true;
@@ -981,6 +1063,7 @@
   // Befehl an die Box (TEST bzw. im Demo-Modus ALARM): Die Befehlszeile zeigt
   // ihn ab jetzt - "Befehl angelegt." wäre nur eine Doppelung.
   function enqueue(fields) {
+    clearConfirmNote();
     return runAction(fields, {
       text: (data) => (data.ok ? '' : (data.message || 'Fehler.')),
       after: [refreshStatus, refreshLog]
@@ -1020,8 +1103,10 @@
       }
       fields.id = String(id);
     }
+    // Kein slice: Der Demo-Zustand ändert sich nur über updateDemo (sonst
+    // ginge eine offene Alarm-Frage am Modus-Abgleich vorbei); der Knopf hat
+    // keinen eigenen Bedienzustand, den ein Fehlschlag zurücksetzen müsste.
     return runAction(fields, {
-      slice: 'demo',
       onData: (data) => { if (data.ok && data.demo) updateDemo(data.demo); },
       after: [refreshStatus, refreshKeys, refreshLog]
     });
@@ -1192,7 +1277,7 @@
     INTERVAL, STALE_AFTER_MS, env,
     init, start, stop, tick, getState, subscribe, useStore, derive, setRoute,
     refreshAll, refreshStatus, refreshKeys, refreshLog, refreshAlarmInfo, refreshNotify, refreshSettings,
-    openConfirm, closeConfirm, confirmNow, confirmAlarm, confirmResend,
+    openConfirm, closeConfirm, confirmNow, confirmAlarm, confirmResend, clearConfirmNote,
     enqueueTest, enqueueBoxAlarm, cancelCommand, sendNasAlarm, clearResult, dismissResult,
     demoSet, keyAdd, keyDelete, keyMute, keyPermanent, keyVolume, keyTest, keyRename, keyReplace, keyPhone, keyNewLinks,
     notifySet, notifyTest, settingsSet, forgetDevice,

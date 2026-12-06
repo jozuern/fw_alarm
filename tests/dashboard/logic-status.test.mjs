@@ -271,3 +271,61 @@ test('I1: Prüfzeilen Empfänger und Letzter Alarm grau, solange unsicher bzw. i
   for (const id of ['box', 'wifi', 'watch', 'keys', 'alarm']) assert.equal(row({ authLost: true }, id).tone, 'unknown', id);
   assert.ok(L.boxRows(base, { authLost: true }).every((r) => r.tone === 'unknown'));
 });
+
+test('Prüf-Lauf: Grenze aus check_interval_s (2 × Abstand + 5 min), sonst 15 min', () => {
+  const w = (info, age) => L.watchdogState({ configured: true, last_run: 1000, ...info }, 1000 + age);
+  // Ohne Feld: 900 s → Warnung erst nach 2100 s.
+  assert.equal(w({}, 2100).warn, false);
+  assert.equal(w({}, 2101).warn, true);
+  assert.equal(w({}, 10).intervalS, 900);
+  // 60 s Abstand → nach 420 s.
+  assert.equal(w({ check_interval_s: 60 }, 420).warn, false);
+  assert.equal(w({ check_interval_s: 60 }, 421).warn, true);
+  // 1 h Abstand: 2 h ohne Lauf sind noch normal.
+  assert.equal(w({ check_interval_s: 3600 }, 7200).warn, false);
+  // 0 = selbsttätige Läufe abgeschaltet: Warnung wie beim Standard, der Hilfetext sagt es.
+  assert.equal(w({ check_interval_s: 0 }, 10).intervalS, 0);
+  assert.equal(w({ check_interval_s: 0 }, 2100).warn, false);
+  assert.equal(w({ check_interval_s: 0 }, 2101).warn, true);
+  // Unbrauchbare Werte: Standard.
+  assert.equal(w({ check_interval_s: 'x' }, 10).intervalS, 900);
+  // Hilfetext der Prüfzeile nennt den tatsächlichen Abstand.
+  const tip = (info) => L.boxRows({}, { offline: false, watchdog: L.watchdogState({ configured: true, last_run: 1000, ...info }, 1010) })
+    .find((r) => r.id === 'watchdog').tip;
+  assert.match(tip({}), /prüft alle 15 Minuten,/);
+  assert.match(tip({ check_interval_s: 60 }), /prüft alle 1 Minute,/);
+  assert.match(tip({ check_interval_s: 90 }), /prüft alle 90 Sekunden,/);
+  assert.match(tip({ check_interval_s: 0 }), /selbsttätigen Läufe des Wächters auf dem Server sind in seiner Konfiguration abgeschaltet – er prüft nur auf Befehl/);
+  assert.doesNotMatch(tip({ check_interval_s: 0 }), /alle \d+/);
+  assert.match(L.boxRows({}, { offline: false, watchdog: null }).find((r) => r.id === 'watchdog').tip, /prüft alle 15 Minuten,/);
+  // Bark-Versand gescheitert: kein „cURL“ mehr im Text.
+  const failed = L.watchdogState({ configured: true, last_run: 1000, last_send_failed_at: 900, last_send_ok_at: 800 }, 1100).text;
+  assert.match(failed, /Status-Key und Verbindung zu Bark prüfen$/);
+  assert.doesNotMatch(failed, /cURL/);
+});
+
+test('Prüfliste: Empfängerliste nicht aktualisiert → grau mit Zusatz', () => {
+  const row = (o) => L.overviewRows({ status: base, offline: false, stale: false, statusError: null, demo: null, seenAge: 5,
+    watchdog: null, keysSummary: { total: 3, muted: 0, permanent: 0, overdue: 0 }, keysCorrupt: false, alarmFact: { text: 'keiner', tone: '' }, ...o })
+    .find((r) => r.id === 'keys');
+  assert.deepEqual(plain(row({})), { id: 'keys', label: 'Empfänger', value: '3, alle laut', tone: '', href: '#/empfaenger' });
+  assert.equal(row({ keysFailed: true }).value, '3, alle laut (nicht aktualisiert)');
+  assert.equal(row({ keysFailed: true }).tone, 'unknown');
+  // Beschädigt bleibt beschädigt (rot), noch nie geladen bleibt „nicht abrufbar“.
+  assert.equal(row({ keysFailed: true, keysCorrupt: true, keysSummary: null }).value, 'Liste beschädigt');
+  assert.equal(row({ keysFailed: true, keysError: true, keysSummary: null }).value, 'nicht abrufbar');
+});
+
+test('Box-Details: verworfene Auslösungen nur, wenn es welche gab - grau, kein Hinweis', () => {
+  const row = (status) => L.boxRows(status, { offline: false, watchdog: null }).find((r) => r.id === 'suppressed');
+  assert.equal(row({ ...base }), undefined);                       // ältere Firmware: kein Feld
+  assert.equal(row({ ...base, suppressed_count: '0' }), undefined);
+  const r = row({ ...base, suppressed_count: '3' });
+  assert.equal(r.label, 'Verworfene Auslösungen (Sperrzeit)');
+  assert.equal(r.value, '3');
+  assert.equal(r.tone, 'unknown');
+  assert.equal(r.group, 'Alarmkette');
+  const h = L.collectHints({ status: { ...base, suppressed_count: '12' }, offline: false, stale: false, watchdog: null,
+    keysSummary: null, keysCorrupt: '', demoOn: false, deviceHint: '', mismatchMs: 0, readOnly: false });
+  assert.deepEqual(plain(h), []);
+});

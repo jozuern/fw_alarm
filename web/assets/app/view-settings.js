@@ -50,24 +50,9 @@
     return useMemo(() => JSON.parse(sig), [sig]);
   }
 
-  // Sofort-Anzeige während der Speicherung (wie ui.Switch/Segmented): der
-  // gewählte Wert gilt, solange der Server-Wert derselbe ist wie beim
-  // Umschalten; {ok:false} oder ein Fehler verwirft ihn sofort.
-  function usePending(value) {
-    const [ov, setOv] = useState(null);
-    const alive = useRef(true);
-    useEffect(() => () => { alive.current = false; }, []);
-    const shown = ov && ov.base === value ? ov.value : value;
-    function run(next, result) {
-      if (!result || typeof result.then !== 'function') return result;
-      const mine = { value: next, base: value };
-      setOv(mine);
-      const drop = () => { if (alive.current) setOv((cur) => (cur === mine ? null : cur)); };
-      result.then((res) => { if (!res || res.ok === false) drop(); }, drop);
-      return result;
-    }
-    return [shown, run];
-  }
+  // Sofort-Anzeige während der Speicherung: dieselbe Regel wie ui.Switch/
+  // Segmented (ui.useOptimistic).
+  const usePending = (value) => ui.useOptimistic(value);
 
   // Eine Bestätigung, die zu DIESER Stelle gehört: Sie schließt sich, wenn
   // sich der Stand ändert, auf den sich ihre Frage bezieht (dep - z.B. eine
@@ -92,13 +77,6 @@
     const m = /\(([^)]*)\)\s*$/.exec(String(t));
     return m ? m[1] : '';
   };
-  // Dauer wie notify_duration_label() in common.php („12 Std“).
-  function durationLabel(seconds) {
-    const s = Number(seconds) || 0;
-    if (s > 0 && s % 3600 === 0) return `${s / 3600}${NBSP}Std`;
-    if (s > 0 && s % 60 === 0) return `${s / 60}${NBSP}Min`;
-    return `${s}${NBSP}s`;
-  }
 
   // Segment bei höchstens 4 Möglichkeiten, sonst Auswahlliste (Spec §6.5).
   // Ausnahme Stellvertreter: Namen aus der Empfängerliste passen in kein
@@ -128,14 +106,7 @@
     const m = s.settings && s.settings.mute_max_seconds;
     if (m) return shortText(choiceText(m, m.value));
     const v = s.keys && Number.isFinite(Number(s.keys.mute_max_seconds)) ? Number(s.keys.mute_max_seconds) : s.muteMax;
-    return v > 0 ? durationLabel(v) : 'nie';
-  }
-
-  function logout() {
-    const form = root.document.getElementById('logout-form');
-    if (!form) return;
-    store.forgetDevice();   // gemerkte Namen gehen mit der Abmeldung
-    form.submit();
+    return v > 0 ? L.durationLabel(v) : 'nie';
   }
 
   // ==== Hinweis im Browser bei Störung (Spec §8.6) ===========================
@@ -275,12 +246,21 @@
     </${ui.Group}>`;
   }
 
+  // Abmelden: während eines Versands abgelehnt (ui.logout) - der Grund steht an der Zeile.
   function AccountGroup() {
     const user = store.useStore((s) => s.user);
     const readOnly = store.useStore((s) => s.readOnly);
+    const [msg, setMsg] = useState(null);
+    const show = useShow(setMsg);
+    const out = () => {
+      setMsg(null);
+      show(ui.logout());
+    };
     return html`<${ui.Group} header="Konto" class="set-g-account">
       <${ui.Row} id="set-account" label="Angemeldet als" value=${`${user || '–'} · ${readOnly ? 'nur lesen' : 'Admin'}`}/>
-      <${ui.Row} id="set-logout" class="set-action" label="Abmelden" chevron=${false} onClick=${logout}/>
+      <${ui.Row} id="set-logout" class="set-action" label="Abmelden" chevron=${false} onClick=${out}>
+        <${ui.Msg} msg=${msg} class="set-msg"/>
+      </${ui.Row}>
     </${ui.Group}>`;
   }
 
@@ -335,6 +315,14 @@
     </li>`;
   }
 
+  // Abruf gescheitert, der alte Stand steht noch: das sagen (grau), sonst
+  // sähe er frisch aus. slice: 'notify' | 'settings'.
+  function StaleNote({ slice }) {
+    const failed = store.useStore((s) => !!s[`${slice}Failed`] && s[slice] !== null);
+    if (!failed) return null;
+    return html`<p class="stale-note" role="status"><${ui.Icon} name="clock"/><span>Nicht aktualisiert – angezeigt ist der letzte bekannte Stand.</span></p>`;
+  }
+
   function Loading({ error }) {
     return html`<p class=${cx('set-loading', error && 'is-error')} role=${error ? 'alert' : 'status'}>${error || 'Wird geladen…'}</p>`;
   }
@@ -370,6 +358,7 @@
     const info = n.types.filter((t) => !t.important);
     return html`<${ui.Page} title="Meldungen an mich" back=${BACK_MAIN} class="set set-notify-page page-narrow">
       <p class="set-intro">Statusmeldungen, die der Server an deinen Status-Empfänger schickt. Die Alarmierung selbst ist davon unabhängig.</p>
+      <${StaleNote} slice="notify"/>
       ${n.configured ? null : html`<${Unconfigured}/>`}
       ${secure.length ? html`<${ui.Group} header="Sicherheit" class="set-g-security"
         footer="Abschalten nur mit Rückfrage – fiele dann etwas aus, käme keine Meldung.">${rows(secure)}</${ui.Group}>` : null}
@@ -473,6 +462,7 @@
     }
     return html`<${ui.Page} title=${t.label} back=${BACK_NOTIFY} class="set set-type page-narrow">
       <p class="set-type-hint">${t.hint}</p>
+      <${StaleNote} slice="notify"/>
       ${n.configured ? null : html`<${Unconfigured}/>`}
       <${ui.Group} class="set-g-type-switch" footer=${t.important ? 'Sicherheitsrelevant – Abschalten nur mit Rückfrage.' : undefined}>
         <${NotifyTypeRow} t=${t} link=${false}/>
@@ -496,6 +486,7 @@
     const isQuiet = (o) => /^quiet_/.test(o.key);
     const rows = (list) => list.map((o) => html`<${OptionRow} key=${o.key} type="global" opt=${o} idPrefix="gopt"/>`);
     return html`<${ui.Page} title="Ruhezeit & Allgemein" back=${back} class="set set-general-page page-narrow">
+      <${StaleNote} slice="notify"/>
       ${n.configured ? null : html`<${Unconfigured}/>`}
       ${n.quiet_now ? html`<p class="set-quiet-now"><${ui.Icon} name="moon"/><span>Gerade ist Ruhezeit – Meldungen kommen nur leise an.</span></p>` : null}
       <${ui.Group} header="Ruhezeit" class="set-g-quiet"
@@ -650,6 +641,7 @@
     return html`<${ui.Page} title="Automatisch wieder laut nach" back=${BACK_MAIN} class="set set-mute-page page-narrow">
       <p class="set-intro">Sicherheitsnetz: Wer stumm geschaltet ist, wird nach dieser Zeit automatisch wieder laut – falls das
         Zurückschalten (z.${NBSP}B. per Kurzbefehl) einmal hakt. „Dauerhaft stumm“ ist davon ausgenommen.</p>
+      <${StaleNote} slice="settings"/>
       ${m ? html`<${MuteChoices} key=${rev} m=${m} onSave=${save}/>` : html`<${Loading} error=${error}/>`}
       <${ui.Msg} msg=${msg} class="set-mute-msg"/>
     </${ui.Page}>`;

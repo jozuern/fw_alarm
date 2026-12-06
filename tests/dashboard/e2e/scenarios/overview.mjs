@@ -319,6 +319,12 @@ export default async function ({ browser, base, backend, assert, shot }) {
     await sleep(800);
     assert(barkLog(backend).length === mark, 'versteckt: nichts gesendet');
     assert(await page.eval(`!document.querySelector('.confirm')`), 'zurück im Vordergrund: Bestätigung bleibt zu');
+    // An der Aktion steht, dass NICHTS gesendet wurde (nicht still verschwunden) -
+    // ÜBER dem Ergebnis, das unverändert bleibt (hier: der gemerkte Stand).
+    await page.waitFor(`(document.querySelector('.ov-confirm-note')?.textContent || '').includes('Bestätigung abgelaufen – NICHTS gesendet')`, 3000);
+    assert(await page.eval(cardHas('Auf diesem Gerät gemerkt')), 'versteckt: Ergebnis-Karte bleibt, wie sie war');
+    assert(await page.eval(`!(document.querySelector('.result-card')?.textContent || '').includes('NICHTS gesendet')`), 'versteckt: Ergebnis-Karte nicht überschrieben');
+    assert(await page.eval(`!!(document.querySelector('.ov-confirm-note').compareDocumentPosition(document.querySelector('.result-card')) & Node.DOCUMENT_POSITION_FOLLOWING)`), 'Hinweis steht über dem Ergebnis');
 
     // ---- Moduswechsel von einem anderen Gerät, während die Frage offen ist ---
     const other = await apiSession(base, 'admin', 'test');

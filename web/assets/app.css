@@ -1154,7 +1154,7 @@ button.row-main:active {
 }
 
 /* ---- 13. Sheet, Dialog, Panel ------------------------------------------- */
-/* Schmal: von unten mit Griff. Breit (oder Variante „dialog“): zentriert. */
+/* Schmal: von unten mit Griff. Breit: zentriert. */
 .sheet-layer {
   position: fixed;
   inset: 0;
@@ -1242,20 +1242,6 @@ button.row-main:active {
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-}
-
-.sheet-layer-dialog {
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-}
-
-.sheet-dialog {
-  width: min(480px, 100%);
-  max-height: min(85vh, 760px);
-  padding: 16px 20px 20px;
-  border-radius: 14px;
-  animation: dialog-in 0.2s var(--ease);
 }
 
 @media (min-width: 900px) {
@@ -1707,6 +1693,18 @@ a.band-inner:focus-visible {
 .boundary {
   margin: 0 4px 16px;
   color: var(--text-2);
+}
+
+/* Hinweis „Bestätigung abgelaufen – NICHTS gesendet“ über dem Ergebnis. */
+.ov-confirm-note {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ov-confirm-note .msg {
+  flex: 1;
 }
 
 .fallback-links {
@@ -2947,7 +2945,10 @@ a.band-inner:focus-visible {
   line-height: 1.45;
 }
 
-.set-box-stale {
+/* Grauer Hinweis „letzter bekannter Stand“ (Box-Details) bzw. „nicht
+   aktualisiert“ (Meldungen, Einstellungen). */
+.set-box-stale,
+.stale-note {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -2957,7 +2958,8 @@ a.band-inner:focus-visible {
   line-height: 1.4;
 }
 
-.set-box-stale .icon {
+.set-box-stale .icon,
+.stale-note .icon {
   width: 18px;
   height: 18px;
   margin-top: 1px;

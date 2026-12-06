@@ -161,18 +161,24 @@
   // Wert nur, wenn onChange ein Promise liefert (eine Speicherung läuft) - eine
   // Bestätigung (Rückgabe null) ändert die Anzeige erst nach dem Speichern.
   // Der gemerkte Wert gilt, solange der Server-Wert derselbe ist wie beim
-  // Umschalten; {ok:false} oder ein Fehler verwirft ihn sofort.
+  // Umschalten; {ok:false} oder ein Fehler verwirft ihn sofort. Meldet der
+  // Server einen anderen Wert, ist der gemerkte erledigt und geht - sonst
+  // käme er wieder hervor, sobald der Server-Wert (z.B. aus einer anderen
+  // Sitzung) auf den alten Stand zurückspringt.
   function useOptimistic(value) {
     const [ov, setOv] = useState(null);
     const alive = useRef(true);
     useEffect(() => () => { alive.current = false; }, []);
+    useEffect(() => { if (ov && !Object.is(ov.base, value)) setOv(null); }, [value, ov]);
     const shown = ov && Object.is(ov.base, value) ? ov.value : value;
+    // Liefert result unverändert zurück (zum Weiterreichen an ein Bedienelement).
     function run(next, result) {
-      if (!result || typeof result.then !== 'function') return;
+      if (!result || typeof result.then !== 'function') return result;
       const mine = { value: next, base: value };
       setOv(mine);
       const drop = () => { if (alive.current) setOv((cur) => (cur === mine ? null : cur)); };
       result.then((res) => { if (!res || res.ok === false) drop(); }, drop);
+      return result;
     }
     return [shown, run];
   }
@@ -268,10 +274,10 @@
     </div>`;
   }
 
-  // ---- Sheet / Dialog / Panel ----------------------------------------------
+  // ---- Sheet / Panel ----------------------------------------------------------
   // variant 'sheet': schmal (< 900 px) von unten mit Griff, breit zentrierter
-  // Dialog. 'dialog': immer zentriert. 'panel': steht im Seitenfluss (PC,
-  // Person rechts neben der Liste) - ohne Abdunkeln und ohne Fokus-Falle.
+  // Dialog. 'panel': steht im Seitenfluss (PC, Person rechts neben der
+  // Liste) - ohne Abdunkeln und ohne Fokus-Falle.
   // Modale Varianten: Fokus-Falle (Tab bleibt drin), Escape und Tipp daneben
   // schließen, beim Schließen kehrt der Fokus zum Auslöser zurück.
   // Übereinander (Bestätigung über einem Person-Sheet) gilt nur das oberste.
@@ -379,9 +385,8 @@
 
   function Sheet(props) {
     if (!props.open) return null;
-    const variant = props.variant === 'dialog' || props.variant === 'panel' ? props.variant : 'sheet';
-    if (variant === 'panel') return h(PanelView, props);
-    return h(ModalSheet, Object.assign({}, props, { variant }));
+    if (props.variant === 'panel') return h(PanelView, props);
+    return h(ModalSheet, Object.assign({}, props, { variant: 'sheet' }));
   }
 
   // ---- Halten zum Senden ---------------------------------------------------
@@ -418,7 +423,6 @@
       s.done = true;
       stopTimers();
       paint(1);
-      if (ref.current) ref.current.classList.add('is-done');
       try {
         if (cb.current) cb.current();
       } catch (err) {
@@ -432,7 +436,6 @@
       s.t0 = Date.now();
       clearTimeout(nudgeTimer.current);
       setNudge(false);
-      if (ref.current) ref.current.classList.add('is-holding');
       const frame = () => {
         if (!s.active) return;
         const p = Math.min(1, (Date.now() - s.t0) / durationMs);
@@ -451,7 +454,6 @@
       s.active = false;
       stopTimers();
       paint(0);
-      if (ref.current) ref.current.classList.remove('is-holding');
       if (showNudge) {
         setNudge(true);
         announce(`${HOLD_HINT}, bis der Balken voll ist.`);
@@ -519,23 +521,58 @@
   // Der Store besitzt Frist, Modus-Prüfung und Aktion; hier nur Anzeige und
   // confirmNow()/closeConfirm() mit der id dieser Bestätigung (ein veraltetes
   // Sheet kann so nie eine neuere auslösen). Fokus startet auf „Abbrechen“.
+  // Eigene Fehlergrenze je Bestätigung: Stürzt eine ab, zeigt die nächste
+  // wieder normal an (die Grenze hängt an der id).
+  const CONFIRM_BROKEN = 'Die Bestätigung konnte nicht angezeigt werden – es wurde NICHTS gesendet.';
   function ConfirmHost() {
     const c = store.useStore((s) => s.confirm);
     if (!c) return null;
-    return html`<${ConfirmSheet} key=${c.id} c=${c}/>`;
+    return html`<${Boundary} key=${c.id} fallback=${ConfirmFallback}><${ConfirmSheet} c=${c}/></${Boundary}>`;
   }
 
+  // Ersatz für eine abgestürzte Bestätigung: in derselben Ebene wie das
+  // Sheet (fest, über allem) - sonst stünde er unten nach der Tab-Leiste.
+  // „Schließen“ verwirft die offene Bestätigung (nichts wird ausgelöst).
+  function ConfirmFallback() {
+    const [gone, setGone] = useState(false);
+    if (gone) return null;
+    const close = () => {
+      store.closeConfirm();
+      setGone(true);
+    };
+    return html`<div class="sheet-layer sheet-layer-sheet is-confirm">
+      <div class="sheet-backdrop" aria-hidden="true"></div>
+      <div class="sheet sheet-sheet" role="alertdialog" aria-modal="true" aria-label="Fehler">
+        <div class="sheet-body"><section class="boundary-card" role="alert">
+          <p class="boundary">${CONFIRM_BROKEN}</p>
+          <div class="fallback-links">
+            <button type="button" class="btn btn-block confirm-fallback-close" onClick=${close}>Schließen</button>
+            <a class="btn btn-tinted btn-block" href="index.php">Neu laden</a>
+          </div>
+        </section></div>
+      </div>
+    </div>`;
+  }
+
+  // Die Restzeit ist Teil der Beschreibung (Screenreader lesen sie beim
+  // Öffnen mit); 5 s vor Ablauf kommt eine Ansage.
+  const CONFIRM_SOON_S = 5;
   function ConfirmSheet({ c }) {
     const titleId = useId('confirm-title');
     const textId = useId('confirm-text');
+    const countId = useId('confirm-count');
     const opened = useRef(Date.now());
     const left = store.useStore((s) => Math.max(0, Math.ceil((c.deadline - Math.max(s.nowMs, opened.current)) / 1000)));
+    useEffect(() => {
+      if (left === CONFIRM_SOON_S) announce(`Noch ${CONFIRM_SOON_S} Sekunden – danach schließt sich die Frage, ohne etwas auszulösen.`);
+    }, [left]);
     const close = () => store.closeConfirm(c.id);
     const fire = () => {
       store.confirmNow(c.id).catch(report);
     };
+    const described = [c.text ? textId : '', countId].filter(Boolean).join(' ');
     return html`<${Sheet} open=${true} variant="sheet" bare=${true} class="is-confirm" role="alertdialog"
-        labelledBy=${titleId} describedBy=${c.text ? textId : undefined} onClose=${close}>
+        labelledBy=${titleId} describedBy=${described} onClose=${close}>
       <div class="confirm">
         <div class="confirm-box">
           <h2 class="confirm-title" id=${titleId}>${c.title || 'Bitte bestätigen'}</h2>
@@ -543,7 +580,7 @@
           ${c.hold
             ? html`<${HoldButton} label=${c.confirmLabel} onComplete=${fire}/>`
             : html`<button type="button" class="btn btn-danger btn-block" onClick=${fire}>${c.confirmLabel}</button>`}
-          <p class="confirm-count" aria-hidden="true">Schließt sich in ${left} s</p>
+          <p class="confirm-count" id=${countId}>Schließt sich in ${left} s</p>
         </div>
         <button type="button" class="btn btn-cancel btn-block" data-autofocus onClick=${close}>Abbrechen</button>
       </div>
@@ -598,7 +635,8 @@
   // Ansicht eine Grenze (main.js), auf der Übersicht zusätzlich um jeden Teil
   // - so bleibt „Auslösen“ stehen, wenn z.B. die Prüfliste abstürzt. Jede
   // Ersatzanzeige bietet einen Ausweg: „Neu laden“ (zur Übersicht).
-  // Gleiches Ziel wie die Ersatzanzeige in lib/shell.php und main.js.
+  // Gleiches Ziel wie die Ersatzanzeige in internal/web/templates/app.html
+  // und main.js.
   // inline: kleiner Kasten in der Seite statt einer ganzen Seite.
   function FallbackLinks() {
     return html`<div class="fallback-links">
@@ -628,10 +666,27 @@
       report(err);
       this.setState({ err });
     }
+    // fallback: eigene Ersatz-Komponente (z.B. ConfirmFallback), sonst ui.Fallback.
     render() {
       if (!this.state.err) return this.props.children;
+      if (this.props.fallback) return h(this.props.fallback, {});
       return h(Fallback, { title: this.props.title, text: this.props.text, inline: !!this.props.inline });
     }
+  }
+
+  // ---- Abmelden ------------------------------------------------------------
+  // Von Hand abmelden: Was dieses Gerät sich gemerkt hat, geht mit
+  // (store.forgetDevice). Läuft gerade ein Versand, NICHT - sein Ergebnis (wer
+  // NICHT erreicht wurde) muss lesbar bleiben, und die Seite verließe ihn.
+  // Liefert eine Rückmeldung {ok, kind, text} oder null (abgemeldet).
+  const LOGOUT_BUSY = 'Abmelden geht erst, wenn der laufende Versand fertig ist – sein Ergebnis (wer NICHT erreicht wurde) muss lesbar bleiben.';
+  function logout() {
+    if (store.getState().alarmInFlight) return { ok: false, kind: 'error', text: LOGOUT_BUSY };
+    const form = root.document.getElementById('logout-form');
+    if (!form) return { ok: false, kind: 'error', text: 'Abmelden gerade nicht möglich – bitte die Seite neu laden.' };
+    store.forgetDevice();   // gemerkte Namen gehen mit der Abmeldung
+    form.submit();
+    return null;
   }
 
   // ---- Kleine Helfer für Ansichten -----------------------------------------
@@ -657,7 +712,7 @@
   FW.ui = {
     cx, useId, toneClass, ICONS,
     Icon, Page, IconButton, Group, Item, Row, Pill, Badge,
-    Switch, Segmented, Slider, Sheet, HoldButton, ConfirmHost, Msg, Boundary, Fallback,
-    announce, lingerMs, useDerived, statusAge, statusAgeText
+    Switch, Segmented, Slider, Sheet, HoldButton, ConfirmHost, ConfirmFallback, Msg, Boundary, Fallback,
+    announce, lingerMs, useDerived, statusAge, statusAgeText, logout, useOptimistic
   };
 })(typeof window !== 'undefined' ? window : globalThis);

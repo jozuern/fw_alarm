@@ -137,11 +137,13 @@
       }
       if (res.status === 403) {
         // Ältere Server-Stände schicken bei CSRF-Fehlern nur {ok:false}
-        // (ohne code/message) und bei Lesezugriff nur eine message.
-        if (code === 'readonly' || (!code && message)) {
+        // (ohne code/message) und bei Lesezugriff nur eine message. Eine
+        // 403-Seite, die kein JSON ist (z.B. von Cloudflare davor), ist KEIN
+        // CSRF-Fehler - sie bleibt ein HTTP-Fehler mit ihrem Text.
+        if (code === 'readonly' || (json && !code && message)) {
           throw new ApiError('readonly', message, 403, json);
         }
-        if (code === 'csrf' || !code) {
+        if (code === 'csrf' || (json && !code)) {
           throw new ApiError('csrf', message, 403, json);
         }
       }
@@ -215,16 +217,19 @@
       case 'timeout':
         return 'Keine Antwort vom Server (Zeitüberschreitung) – ob die Aktion ausgeführt wurde, ist unklar. Bitte Anzeige/Verlauf prüfen.';
       case 'network':
-        return 'Server nicht erreichbar – Verbindung prüfen.';
+        // Die Anfrage kann den Server erreicht haben, bevor die Verbindung
+        // abriss - wie bei der Zeitüberschreitung ist das Ergebnis unklar.
+        return 'Verbindung zum Server abgebrochen – ob die Aktion ausgeführt wurde, ist unklar. Bitte Anzeige/Verlauf prüfen.';
       default:
         return `Fehler${err.status ? ` (HTTP ${err.status})` : ''}${err.message ? `: ${err.message}` : '.'}`;
     }
   }
 
   // Art der Rückmeldung: 'ok' = geklappt, 'error' = nicht ausgeführt,
-  // 'warn' = unklar (Zeitüberschreitung - kann ausgeführt worden sein).
+  // 'warn' = unklar (Zeitüberschreitung, abgerissene Verbindung - kann
+  // ausgeführt worden sein).
   const kindOf = (data) => (data && data.ok ? 'ok' : 'error');
-  const errorKind = (err) => (err instanceof ApiError && err.kind === 'timeout' ? 'warn' : 'error');
+  const errorKind = (err) => (err instanceof ApiError && (err.kind === 'timeout' || err.kind === 'network') ? 'warn' : 'error');
 
   // ==== Polling mit "läuft noch"-Schutz =====================================
   // Antwortet das NAS mal langsamer als das Intervall, sollen sich die

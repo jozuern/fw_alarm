@@ -164,6 +164,7 @@
     const keys = store.useStore((s) => s.keys);
     const readOnly = store.useStore((s) => s.readOnly);
     const inFlight = store.useStore((s) => s.alarmInFlight);
+    const authLost = store.useStore((s) => s.authLost);
     const relogin = store.useStore(reloginOf);
     const retry = ui.useDerived((d) => (d.retry ? d.retry.label : ''));
     const titleId = ui.useId('result-title');
@@ -212,7 +213,7 @@
             ${tel ? html`<a class="call-btn" href=${`tel:${tel}`} title=${phone} aria-label=${`${e.name} anrufen (${phone})`}><${ui.Icon} name="phone"/><span>Anrufen</span></a>` : null}
           </li>`;
         })}</ul>` : null}
-      ${retry && !readOnly ? html`<button type="button" class="btn btn-danger btn-block result-retry" disabled=${inFlight}
+      ${retry && !readOnly ? html`<button type="button" class="btn btn-danger btn-block result-retry" disabled=${inFlight || authLost}
         onClick=${() => { store.confirmResend(); }}>${retry}</button>` : null}
       ${r && r.phase === 'done' && r.reached.length ? html`<p class="result-reached"><span class="result-check" aria-hidden="true">✓ </span>${
         r.resend ? 'Jetzt erreicht' : 'Erreicht'}: ${r.reached.join(', ')}</p>` : null}
@@ -230,12 +231,16 @@
   // Alarm, Entwarnung und die Nachsendung sperrt NUR ein laufender Versand
   // (alarmInFlight) - ein langsamer Test-Push darf den Alarm nicht sperren.
   // TEST und der Demo-Alarm über die Box teilen sich die Befehlsschlange und
-  // hängen deshalb auch am Zähler laufender Aktionen.
+  // hängen deshalb auch am Zähler laufender Aktionen. Abgemeldet (die Seite
+  // bleibt für ein Alarm-Ergebnis stehen) ist alles gesperrt - der Server
+  // nähme ohnehin nichts an; „Neu anmelden“ steht in der Status-Karte.
   function AdminActions() {
     const demoOn = store.useStore((s) => !!(s.demo && s.demo.enabled));
     const demoName = store.useStore((s) => (s.demo && s.demo.label) || 'Test-Empfänger');
-    const inFlight = store.useStore((s) => s.alarmInFlight);
-    const busy = store.useStore((s) => s.busyCount > 0);
+    const authLost = store.useStore((s) => s.authLost);
+    const inFlight = store.useStore((s) => s.alarmInFlight) || authLost;
+    const busy = store.useStore((s) => s.busyCount > 0) || authLost;
+    const confirmNote = store.useStore((s) => s.confirmNote);
     const [msg, setMsg] = useState(null);
     const alive = useAlive();
     const headId = ui.useId('actions-head');
@@ -264,9 +269,19 @@
         onClick=${boxAlarm}><${ui.Icon} name="demo"/><span>Demo-Alarm über die Box</span></button>` : null}
       <${Part}><${CommandLine} canCancel=${true} onResult=${show}/></${Part}>
       <${ui.Msg} msg=${msg}/>
+      ${confirmNote ? html`<${ConfirmNote} note=${confirmNote}/>` : null}
       <${Part} text="Das Ergebnis konnte nicht angezeigt werden – bitte im Verlauf prüfen, wer erreicht wurde."><${ResultCard}/></${Part}>
       <p class="group-foot">Alarm und Entwarnung gehen direkt vom Server an die Empfänger – auch wenn die Box offline ist. Test läuft über die Box (leise Meldung an den Status-Empfänger).</p>
     </section>`;
+  }
+
+  // Halten-Bestätigung ohne Bestätigung zugegangen: steht ÜBER dem
+  // Ergebnis, ersetzt es nicht (store.expireConfirm). Bleibt bis zur nächsten
+  // Aktion bzw. „Ausblenden“.
+  function ConfirmNote({ note }) {
+    const msg = useMemo(() => ({ ok: false, kind: 'error', text: note.text }), [note.id]);
+    return html`<div class="ov-confirm-note"><${ui.Msg} msg=${msg}/>
+      <button type="button" class="link-btn ov-confirm-note-hide" onClick=${() => store.clearConfirmNote()}>Ausblenden</button></div>`;
   }
 
   // Lese-Rolle: keine Gruppe „Auslösen“ (Spec §6.2) - nur der Satz, wen man
@@ -287,12 +302,14 @@
   // ---- Rechte Spalte (PC) -------------------------------------------------------
   const DOT = { alarm: 'crit', warn: 'warn', ok: 'ok' };
 
+  // Scheitert der Abruf, bleibt der letzte Stand - mit dem Zusatz, von wann er ist.
   function Recent() {
     const recent = store.useStore((s) => s.recent);
     const entries = recent.entries;
     const now = recent.serverTime || Math.floor(Date.now() / 1000);
     return html`<${ui.Group} header="Letzte Ereignisse" class="ov-recent">
-      ${entries === null ? html`<${ui.Item} class="ov-empty">Wird geladen…</${ui.Item}>` : null}
+      ${entries === null ? html`<${ui.Item} class="ov-empty">${recent.failed ? 'Nicht abrufbar – neuer Versuch läuft automatisch.' : 'Wird geladen…'}</${ui.Item}>` : null}
+      ${entries && recent.failed ? html`<${ui.Item} class="ov-empty ov-recent-stale">Nicht aktualisiert – Stand von ${recent.serverTime ? L.fmtClock(recent.serverTime) : 'unbekannt'}</${ui.Item}>` : null}
       ${entries && !entries.length ? html`<${ui.Item} class="ov-empty">${L.LOG_EMPTY.all}</${ui.Item}>` : null}
       ${(entries || []).slice(0, 5).map((e, i) => {
         const d = L.describeLogEntry(e);
