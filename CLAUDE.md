@@ -19,15 +19,15 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
   Auslagerungsdatei), erreichbar nur über den Cloudflare Tunnel als
   `https://alarm.tunero.dev/`. Seit dem 03.12.2026 ist es EIN Go-Programm,
   `fw-alarm`: der Dienst `fw-alarm.service` (`fw-alarm serve`, Benutzer
-  `fwalarm`) hört auf `127.0.0.1:8080` (Umzug auf einen Unix-Socket ist
-  geplant, Schritt und Rückweg in `server/README.md`), Zustand
+  `fwalarm`) hört seit dem 06.12.2026 nur auf dem Unix-Socket
+  `/run/fw-alarm/http.sock` (`cloudflared` → `unix:/run/fw-alarm/http.sock`;
+  Rückweg auf `127.0.0.1:8080` in `server/README.md`), Zustand
   `/var/lib/fw-alarm`, Konfiguration `/etc/fw-alarm/config.toml` (nur auf
   der VM); den Wächter erledigt das Programm selbst. Bis 11/2026 lief das
   Dashboard als PHP auf dem NAS, bis 03.12.2026 als PHP auf der VM; der
-  PHP-Code steht nur noch in der Git-Geschichte, Reste auf der VM (Nginx und
-  PHP-FPM maskiert, alter Datenordner) beschreibt `server/README.md`
-  („Reste der PHP-Fassung“). Einrichtung, Einspielen, Prüfungen, Betrieb:
-  `server/README.md`.
+  PHP-Code steht nur noch in der Git-Geschichte, Nginx und PHP sind seit dem
+  06.12.2026 von der VM entfernt (die PHP-Sicherungen liegen nur noch auf dem
+  PC). Einrichtung, Einspielen, Prüfungen, Betrieb: `server/README.md`.
 - **NAS (zu Hause)**: hält keine Daten des Dashboards mehr. Es ist (a) die
   **Brücke** (`nas_bridge/`): reicht die Aufrufe der Box (bis sie neu
   geflasht ist) und alte Kurzbefehl-Links serverseitig an die VM weiter, und
@@ -57,11 +57,19 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
   `config.toml` als ein Archiv auf den PC (`~/fw-alarm-backups`,
   `fw-alarm-go-<Zeit>.tgz`, die letzten 30); `deploy.sh` ruft es VOR jeder
   Änderung auf dem Server auf und spielt auch dann ein, wenn die Sicherung
-  scheitert (Warnung, Rückgabe 3). Die Archive enthalten Geheimnisse: nie im
+  scheitert (Warnung, Rückgabe 3). Weichen die Units auf der VM vom
+  eingespielten Stand ab oder ließen sie sich nicht prüfen: Warnung,
+  Rückgabe 4. Ist der neue Stand nicht gesund und meldet `check-state` von
+  `fw-alarm.prev` ein neueres Schema, bleibt der neue Stand – Rückgabe 5,
+  Weg zurück in `server/README.md` („Zurück über einen Wechsel des
+  Dateiformats“); jeder andere Fehler von `check-state` hält den Rückweg
+  nicht auf. Die Archive enthalten Geheimnisse: nie im
   Repo (das Skript bricht dann ab; `.gitignore` sperrt `*.tgz`,
   `config.toml` und die Zustandsdateien), in keinem Cloud-Ordner. Ein Archiv
   gilt erst nach der Prüfung als Sicherung (lesbar, `state.json` und
-  `config.toml` enthalten, mit gebautem `bin/fw-alarm` auch `check-state`) –
+  `config.toml` enthalten, mit gebautem `bin/fw-alarm` auch `check-state` –
+  meldet dieses nur ein neueres Schema, zählt mit Hinweis das `check-state`
+  auf der VM) –
   eine gescheiterte löscht keine älteren. Zurückspielen: `server/README.md`.
   Die PHP-Sicherungen (`fw-alarm-<Zeit>.tgz`, zuletzt die vom Umschalten am
   03.12.2026) bleiben daneben liegen.
@@ -86,8 +94,11 @@ Go-Code.
 - Aufbau: Modul `fwalarm` (`go.mod`, Go-Version festgeschrieben);
   `cmd/fw-alarm/` verteilt nur auf die Unterbefehle (einzige Stelle mit
   `os.Exit`), alles andere liegt in `internal/`: `clock`, `bg` (Arbeit
-  nebenher, fängt Laufzeitfehler ab), `textde`, `config`, `model` (Dokumente
-  und reine Regeln), `store` (Ablage), `bark`, `core`, `notify`, `logview`,
+  nebenher, fängt Laufzeitfehler ab), `textde`, `fsutil` (Dateien dauerhaft
+  schreiben: fsync, Umbenennen, fsync des Ordners), `config`, `model`
+  (Dokumente und reine Regeln), `store` (Ablage), `bark`, `core`, `notify`,
+  `alarmto` (an wen ein Alarm jetzt ginge: Liste, Not-Kopie, Not-Liste –
+  genutzt von `dashapi`, `watch` und `app`), `logview`,
   `mutes`, `web` (Adressen, Formulare, Kopfzeilen, Proxy, Bremsen,
   Sitzungen, Anmeldung, Seiten), `box` (`api/{status,poll,ack,keys}.php`),
   `mutelink` (Kurzbefehl-Link `api/mute.php`), `dashapi`
@@ -100,7 +111,8 @@ Go-Code.
   die Arten der Meldungen an den Admin samt Möglichkeiten in
   `internal/notify/types.go` (`TestTablesMatchGolden` vergleicht sie mit
   `internal/notify/testdata/tables.golden.json` – neu schreiben mit
-  `FW_WRITE_GOLDEN=1`; jede Meldung an den Admin geht durch `notify.Send`),
+  `FW_WRITE_GOLDEN=1`; jede Meldung an den Admin geht durch `notify.Send`,
+  Ausnahme `report-failure`),
   das Zurückschalten überfälliger Stummschaltungen samt Meldungen danach in
   `mutes.Expire` (Meldungen, die erst nach dem Sichern hinausdürfen, hängen
   über `Store.UpdateThen` am Sichern – auch an einem, das erst nach der Frist
@@ -118,7 +130,9 @@ Go-Code.
   „ausgeliefert“ innerhalb der Frist der Box gesichert ist, sonst 200
   `type=NONE` mit `keys_version` – höchstens einmal, auch wenn das Sichern
   erst nach der Frist landet; ein Poll ohne Neues sichert nichts;
-  `api/ack.php` antwortet immer `OK`; ein `late_ack` sichert nichts Festes,
+  `api/ack.php` antwortet immer `OK`; ein `late_ack` sichert nichts Festes
+  (ebenso die Quittung eines fremden Boards bei gesetztem `box_device_id`,
+  `model.ForeignAck`),
   `State.Ack` liefert den Eintrag mit, er geht nur über den flüchtigen
   Verlauf; Journal-Zeilen zu gescheitertem Sichern höchstens einmal pro
   Minute und Art über `Core.WarnRarely`), die Verlaufs-Ereignisse
@@ -126,7 +140,12 @@ Go-Code.
   (ein neues Ereignis braucht dort eine Zeile, in `internal/model` seinen
   Namen samt Eintrag in `AllEvents` und in `logic.js` einen Text), an wen
   Alarm und Entwarnung jetzt gingen (Liste, Not-Kopie, Not-Liste) in
-  `dashapi.RecipientsNow`, der Demo-Modus, den Status und Prüfung von
+  `alarmto.Now`, die Schwelle „Box offline“ (während einer Zustellung der
+  Box, `alarm_pending=1`, mindestens 600 s) EINMAL in `model.OfflineAfter`
+  (Dashboard und Prüf-Lauf); die Antwort von `status` rechnet `dashapi`
+  vollständig selbst (keine Teile, die andere Pakete beim Start einhängen;
+  der Teil `watchdog` trägt für beide Rollen `check_interval_s`,
+  `outside_silent_after_s` nur für den Admin); der Demo-Modus, den Status und Prüfung von
   `expect_demo` sehen, in `dashapi.modeOf` (im Notbetrieb aus der Not-Kopie –
   so sagt der Bildschirm, wen der Alarm erreicht; `web.Form` legt Feldnamen
   ab wie früher PHP: `only.ids` = `only_ids`, das letzte Auftreten zählt);
@@ -139,11 +158,14 @@ Go-Code.
   `server/README.md`): Der Zustand liegt als unveränderlicher Schnappschuss
   im Speicher, Anfragen lesen nie von der Platte; geändert wird nur über
   `Store.Update` (ein Schreiber, kein Bark-Versand und keine Datei darin).
-  Fest (erst sichern, dann gelten; zurückgelesen vor dem Umbenennen):
-  `state.json` mit Vorfassung `state.prev.json`; Fristen je Anfrage samt
+  Fest (erst sichern, dann gelten; zurückgelesen vor dem Umbenennen;
+  scheitert danach nur das fsync des Ordners, gilt die Änderung, gilt als
+  nicht dauerhaft gesichert und `Resave` holt es nach – `state-bump` meldet
+  dann einen Fehler): `state.json` mit Vorfassung `state.prev.json`; Fristen je Anfrage samt
   Warten 1,5 s Box, 2 s Kurzbefehl-Link, 5 s Oberfläche. Flüchtig (gilt
   sofort, nebenher gesichert): `runtime.json`, `sessions.json`; Verlauf
-  `history.jsonl` (jede Zeile mit `uid`, reist in der `outbox` der Änderung).
+  `history.jsonl` (jede Zeile mit `uid`, reist in der `outbox` der Änderung;
+  gelesen Zeile für Zeile, im Speicher nur die jüngsten Zeilen).
   Not-Kopie `recipients.rescue.json` (Keys, Namen, Stumm-Zustand,
   Demo-Empfänger, Meldungs-Einstellungen, Höchstdauer der Stummschaltung):
   nach jeder Änderung daran und bei jedem Start außerhalb des Notbetriebs neu
@@ -152,7 +174,14 @@ Go-Code.
   Befehlsnummer +1000, offener Befehl abgebrochen, `state_rewound`);
   nichts da und keine Spur → Neuanfang; sonst **Notbetrieb** (Alarm an die
   Not-Kopie, sonst an `bark_keys_alarm`; Änderungen abgelehnt; heraus nur
-  über eine zurückgespielte Sicherung). Ein Start nach `state-bump` beendet
+  über eine zurückgespielte Sicherung – oder, war es nur ein Lesefehler,
+  über Reparieren und Neustart; der Grund steht in
+  `StartInfo.EmergencyCause`, im Hinweis von `health` und in der Meldung).
+  Ein Lesefehler (Rechte, Platte) auf `state.json` heißt Notbetrieb – nie
+  beiseitelegen, nie Rückfall; `runtime.json`/`sessions.json` mit
+  Lesefehler: leer anfangen, die Datei wird als
+  `<name>.unreadable-<Zeit>.json` beiseitegelegt (geht das nicht, bleibt
+  sie liegen; kaputte werden `*.corrupt-<Zeit>.json`). Ein Start nach `state-bump` beendet
   alle Sitzungen (ebenso ein Start mit einem Rücksprung-Vermerk älterer
   Herkunft, etwa `import` von der Übernahme aus PHP – er wird als
   „zurückgesetzter Stand“ gemeldet); je Konto höchstens 32
@@ -163,8 +192,12 @@ Go-Code.
   einen Zustand mit Version oder Befehlsnummer über 2^31−1 sichert die
   Ablage nicht. Eine Änderung, die eine Regel des Zustands verletzt (Fehler
   im Programm), steht im Journal und wird mit `code: invalid` abgelehnt. Ein
-  Programm pro Datenordner (`server.lock`); wer dort schreibt (`serve`,
-  `state-bump`), muss Besitzer des Ordners sein – als root abgelehnt.
+  Programm pro Datenordner (`server.lock`; lässt sie sich nicht anlegen,
+  startet der Server trotzdem – ein Neustart-Kreis nähme den Alarm von Hand
+  mit – mit Hinweis und, ist der Ordner dabei beschreibbar
+  (`StartInfo.LockDirWritable`), einer Meldung); wer dort schreibt
+  (`serve`, `state-bump`), muss Besitzer des Ordners sein – als root
+  abgelehnt, ausdrücklich, auch wenn der Ordner root gehört.
 - HTTP-Regeln aus der Sicherheits-Durchsicht (Aufgabe 33, `internal/web`):
   Cookies bei HTTPS (direkt TLS oder `X-Forwarded-Proto: https` vom
   vertrauten Proxy – dieselbe Regel wie `Secure`) heißen
@@ -196,17 +229,24 @@ Go-Code.
   Kennwörter sind dieselben wie beim früheren PHP-Wächter und bleiben
   stabil – die tägliche Prüfung, `server/README.md` („Betrieb“) und
   `tests/backend/go-watch.test.mjs` suchen danach; die drei Ausfall-Abläufe
-  getrennt in `selfcheck.go`/`offline.go`/`outside.go`; jede Minute nur „Box
-  offline/wieder da“; nach gescheitertem Versand frühestens 15 min später;
+  getrennt in `selfcheck.go`/`offline.go`/`outside.go`; jede Minute „Box
+  offline/wieder da“ und die Meldungen über Störungen des Servers selbst;
+  `cron_age_s` (für den Außen-Wächter) = Alter des letzten vollen Laufs;
+  nach einer Auszeit des Servers (Auszeit-Regel, `silence_from`) zählt ein
+  Lauf von davor erst ab dem Wiederanlauf – ein bloßer Neustart setzt die
+  Zählung nicht zurück; nach gescheitertem Versand frühestens 15 min später;
   Lebenszeichen jede Minute in `runtime.json`, nach einer Auszeit > 90 s
   zählt die Stille von Box und Außen-Wächter ab dem Wiederanlauf. Störungen
-  des Servers selbst (Notbetrieb, Rücksprung, verworfene Laufzeitdaten,
-  Konfiguration fehlerhaft, Versand unterbrochen) in `ownfaults.go`, alle
-  unter der Art `nas_web`; einmalige in `watch.pending` vorgemerkt, bis Bark
-  annimmt. Im Notbetrieb gelten die Meldungs-Einstellungen der Not-Kopie,
+  des Servers selbst (Notbetrieb samt Grund, Rücksprung, verworfene oder
+  unlesbare Laufzeitdaten, Neuanfang mit leerem Datenordner, `server.lock`
+  fehlt bei beschreibbarem Ordner, Konfiguration fehlerhaft, Versand
+  unterbrochen) in `ownfaults.go`, alle unter der Art `nas_web`; einmalige
+  in `watch.pending` vorgemerkt, bis Bark annimmt – auch solange `nas_web`
+  abgeschaltet ist oder der Status-Key fehlt (höchstens 20). Im Notbetrieb gelten die Meldungs-Einstellungen der Not-Kopie,
   Erinnerungen und Wochenbericht entfallen.
 - Konfiguration: `config.toml`, Vorlage `server/config.example.toml` (sie
-  ist genau die Ausgabe von `config.Write` – Erklärungen nur dort ändern,
+  ist genau die Ausgabe von `config.Write`, das nur sie und die
+  Test-Konfigurationen erzeugt, nie `config.toml` im Betrieb – Erklärungen nur dort ändern,
   dann `FW_WRITE_EXAMPLE=1 go test ./internal/config -run
   TestExampleIsWriteOutput`). Die Schlüssel sind die der früheren
   `config.php` ohne `data_dir`/`health_check_url`, dazu `state_dir`,
@@ -250,7 +290,7 @@ Go-Code.
   `fw-alarm check-state [--config <datei>] [--list]` (Rückgabe 0 nur bei
   lesbarer `state.json` – die Vorfassung zählt nicht; `--list` je Empfänger
   id, Name, Key maskiert, laut/stumm/dauerhaft, nie Key oder Token; Namen
-  wie alle Ausgaben ins Terminal über `textde.OneLine` bzw. `textde.Lines`:
+  wie alle Ausgaben ins Terminal über `textde.OneLine`:
   C0, DEL, C1, alle `unicode.Bidi_Control`-Zeichen und U+2028/U+2029 werden
   Leerzeichen),
   `fw-alarm state-bump [--config <datei>]` (nach dem Zurückspielen einer
@@ -265,7 +305,8 @@ Go-Code.
   `GET /index.php` antwortet; Zugriffsprotokoll ohne Query auf stdout; ein beim
   Neustart unterbrochener Versand wird `send_interrupted` plus Meldung – erst
   gesichert, dann gesendet, nie nachgesendet), `fw-alarm report-failure` (für
-  `ExecStopPost`: nach einem Absturz EINE Bark-Meldung an `bark_key_status`,
+  `ExecStopPost`: nach einem Absturz EINE Bark-Meldung an `bark_key_status`
+  direkt über den Bark-Client (eigener Prozess, nicht über `notify.Send`),
   höchstens eine je 30 min, Merker `crash-reported` neben dem Steuer-Socket,
   sonst im Datenordner, wenn er dem Aufrufer gehört – ohne schreibbaren
   Merker keine Meldung; nur eine gewöhnliche Datei, nie über einen Verweis
@@ -273,12 +314,13 @@ Go-Code.
   Hand) nichts gemeldet – beides Rückgabe 1) und die
   Befehle an den laufenden Server über den Steuer-Socket `control_socket`:
   `health` (`running=1`, `version=`, `state=`, `save_ok=`, `config_ok=`, wen
-  ein Alarm jetzt erreichte aus `dashapi.RecipientsNow` – `alarm_mode=`,
+  ein Alarm jetzt erreichte aus `alarmto.Now` – `alarm_mode=`,
   `alarm_source=`, `alarm_targets=`, je Empfänger `alarm_target=<Name> <Key
   maskiert>` samt Vermerk der Probe-Sperre –, `send_guard=` gemessen beim
   Aufruf, `hint=`; Rückgabe 0 nur gesund, eine Probe-Sperre ändert sie
   nicht), `check`, `flush`, `reload`, `stop` (kehrt zurück, wenn der Server
-  fort ist) – alle mit `[--config <datei>] [--last-good <datei>]`.
+  fort ist; unter systemd startet `Restart=always` ihn neu – ganz anhalten:
+  `systemctl stop fw-alarm`) – alle mit `[--config <datei>] [--last-good <datei>]`.
 - Server-Dateien unter `server/` (alle LF, finden ihren Ordner selbst, nie
   `/tmp` auf der VM; Runbook in einfachen Worten: `server/README.md`; Tests
   mit Attrappen: `tests/server/go-*.test.mjs`): `systemd/fw-alarm.service`
@@ -287,13 +329,13 @@ Go-Code.
   gescheiterte Meldung nicht als Fehlschlag des Dienstes zählt; dazu
   `ProtectProc=invisible`, `ProcSubset=pid`, `PrivateIPC=yes`,
   `RemoveIPC=yes` – Go liest unter `/proc` nur `/proc/self`),
-  `systemd/fw-alarm-ballast.service` (Oracles 20-%-Regel, eingeschaltet nur,
-  wenn `/etc/fw-alarm/ballast` existiert), `setup.sh` (Units und
+  `systemd/fw-alarm-ballast.service` (Oracles 20-%-Regel, läuft nur, wenn
+  `/etc/fw-alarm/ballast` existiert – `ConditionPathExists`), `setup.sh` (Units und
   `/etc/fw-alarm`, schaltet nichts ein; ohne Argumente), `deploy.sh
   [--install-only] <rev>` (liest die VM-Adresse aus `server/deploy.local`),
   `backup.sh`, `check.sh local|public`, `config.example.toml`,
-  `cloudflared/config.yml.example` (Ziel: Unix-Socket; bis zum Umzug TCP,
-  Rückweg darin beschrieben).
+  `cloudflared/config.yml.example` (Ziel: Unix-Socket, Rückweg auf TCP
+  darin beschrieben).
 - Prüfen auf dem PC: `bash tools/check-go.sh` (gofmt für `cmd`, `internal`,
   `web`, `go mod tidy -diff`, `go vet` für PC und `linux/arm64`,
   staticcheck, govulncheck, `go test` ohne Race-Detektor) und
@@ -309,8 +351,14 @@ Go-Code.
   `go vet`, staticcheck, govulncheck, `go test -race` (läuft auf dem PC
   mangels C-Compiler nicht) und Bau für `linux/arm64` und `windows/amd64`;
   Job „server-tests“ – `bash tools/test-go.sh` (alle Server-Tests unter
-  `tests/backend/`); Job „node“ – die Node-Tests unter `tests/dashboard/`,
-  `tests/server/` und `tests/watcher/`. Nur Leserechte, keine Geheimnisse,
+  `tests/backend/`); Job „node“ – baut `bin/fw-alarm` und lässt die
+  Node-Tests unter `tests/dashboard/`, `tests/server/`, `tests/watcher/` und
+  `tests/bridge/` (PHP mit cURL) laufen; Job „e2e“ – alle Szenarien unter
+  `tests/dashboard/e2e/scenarios/` in Chrome ohne Fenster; Job „firmware“ –
+  `pio run` mit `config.example.h` als `config.h` (Core 2.0.17) und
+  `arduino-cli compile` mit dem ESP32-Core 3.3.13. Auf `main` bekommt jeder
+  Push seinen eigenen Lauf (Gruppe = Commit), anderswo ersetzt ein neuer
+  Push den laufenden Lauf desselben Zweigs. Nur Leserechte, keine Geheimnisse,
   kein Einspielen; die Aktionen sind an feste Stände gebunden.
 - Zeilenenden (`.gitattributes`): Go-Dateien, `tools/*.sh`, `.github/`,
   alles unter `server/` und alle eingebetteten Text-Dateien unter `web/`
@@ -329,7 +377,8 @@ pio device monitor      # serielle Ausgabe, 115200 Baud
 `platformio.ini` setzt `src_dir = boss925_alarm_bark`, damit der Ordnername exakt
 zur `.ino` passt – dadurch lässt sich dasselbe Projekt **ohne Änderung auch in der
 Arduino IDE** öffnen (Board: „ESP32 Dev Module"). Für die Firmware gibt es
-keine Tests und kein Lint (die Tests der Server-Seite stehen unter „Architektur“).
+keine Tests und kein Lint (die Tests der Server-Seite stehen unter „Architektur“);
+GitHub baut sie bei jedem Push mit Core 2.0.17 und 3.3.13 (Job „firmware“).
 Die Plattform ist gepinnt (`espressif32@7.0.1` = Arduino-ESP32-Core 2.0.17,
 damit getestet); Änderungen trotzdem so schreiben, dass sie auch mit Core 3.x
 bauen (Versions-Weichen über `ESP_ARDUINO_VERSION_MAJOR`).
@@ -375,15 +424,20 @@ Laden ab), spricht nur HTTP und sagt über `backend.state`/`backend.storage`,
 welchen gespeicherten Zustand sie braucht (den Datenordner direkt,
 `backend.files`, nur in `go-*.test.mjs`): nur Beobachtbares prüfen, nie
 interne Namen. Eine neue oder geänderte Server-Regel bekommt dort ihren
-Test – für die alte UND die neue Firmware (`box().oldStatus()`).
+Test – für die alte UND die neue Firmware (`box().oldStatus()`). Jedes
+`fw-alarm` des Prüfstands läuft mit `FW_ALARM_REQUIRE_BARK_HOST` =
+Bark-Attrappe (außer bei `bark_host = ""`); die Attrappe prüft die Form
+jeder Anfrage und lässt `backend.stop()` bei einer falschen scheitern.
 
 Und `cloud_watcher/`: der **Außen-Wächter** – ein Bash-Skript, das ein
 ANDERER Rechner als der Server alle 5 min ausführt. Seit dem Umzug ist das
-das NAS (DSM-Aufgabe als root; bis 11/2026 war es umgekehrt: eine Cloud-VM
+das NAS (nur als DSM-Aufgabe als root; Einrichtung mit Prüfsummen an den
+root-eigenen Kopien von Skript UND Konfiguration: `cloud_watcher/README.md`;
+bis 11/2026 war es umgekehrt: eine Cloud-VM
 mit systemd-Timer überwachte das NAS – daher Ordnername, `NAS_ALIVE_URL` und
 die Formulierungen „VM“/„NAS“ im Rest dieses Absatzes, der die Regeln
 beschreibt). Wie das überwachte Ziel in den Meldungen heißt, steht in
-`TARGET_NAME` (hier `Alarm-Server`). **Als root läuft das Skript nur, wenn
+`TARGET_NAME` (Standard und hier `Alarm-Server`). **Als root läuft das Skript nur, wenn
 Skript, Konfiguration, ihre Ordner und der Zustandsordner root gehören und
 für niemanden sonst schreibbar sind** (es führt seine Konfiguration aus):
 auf dem NAS deshalb in `/volume1/@fw_alarm_watch`, NIE in den Freigaben
@@ -420,12 +474,12 @@ Bark-Texte des Außen-Wächters ASCII; Meldungen gelten nur bei angenommener
 Zustellung als erledigt. Die Oracle-VM (heute der Server des Dashboards)
 bleibt bewusst im Always-Free-Kontingent (kein Pay-as-you-go). Oracle stoppt
 VMs, deren CPU-, Netz- UND Speicherauslastung 7 Tage unter 20 % bleibt –
-deshalb hat sie nur 1 GB Speicher (mit `fw-alarm` ca. 37 % belegt, mit PHP waren es ca. 40 %, mit 2 GB 21 %;
+deshalb hat sie nur 1 GB Speicher (mit `fw-alarm` ohne Nginx/PHP ca. 39 % belegt, mit 2 GB waren es 21 %;
 fällt sie darunter, hält der Ballast-Dienst sie darüber, `server/README.md`);
-einen Ausfall meldet der Außen-Wächter. Skript, Units und Vorlage unter
-`cloud_watcher/` sowie alles unter `server/` und `nas_bridge/` sind LF
-(`.gitattributes`). Tests des Skripts:
-`node --test "tests/watcher/*.test.mjs"` (curl/flock/id/stat als Attrappen).
+einen Ausfall meldet der Außen-Wächter. Alles unter `cloud_watcher/`,
+`server/` und `nas_bridge/` ist LF (`.gitattributes`). Tests des Skripts:
+`node --test "tests/watcher/*.test.mjs"` (curl/flock/sleep/id/stat als
+Attrappen).
 
 **Die Brücke (`nas_bridge/`)** auf dem NAS reicht genau
 `api/{status,poll,ack,keys,mute}.php` per PHP-cURL (PHP des NAS) an die VM weiter (festes
@@ -454,10 +508,12 @@ Wiederbewaffnungs-/Klemm-Logik, Gate, Erkennung per Pegel-Abfrage **plus**
 Interrupt-Latch → `startAlarm()`) → `processPendingAlarm()` (Nachsende-Runden)
 → periodische RTC-Sicherung → [Startphase `STARTUP_DETECT_MS` nach `setup()`:
 bis hierher, sonst nichts] → Start-Meldung (einmalig, nicht während
-`alarmPending`) → `handleHeartbeat()` → `handleRemoteMonitor()` (NAS
-ACK/Poll/Status, kurze Timeouts + Backoff) → `processOwnerNotices()`. Die
-Erkennung läuft so immer VOR Nebenlogik, auch im ersten Durchlauf nach einem
-Neustart. Alarm geht als `level=critical` an alle Keys,
+`alarmPending`) → `handleHeartbeat()` → `relayCheckpoint()` →
+`handleRemoteMonitor()` (ACK/Poll/Status, kurze Timeouts + Backoff,
+dazwischen `relayCheckpoint()` = Erkennung + fällige Nachsende-Runde) →
+`relayCheckpoint()` → `processOwnerNotices()` → `handleHeapSelfHeal()`. Die
+Erkennung läuft so immer VOR Nebenlogik und zwischen den blockierenden
+Schritten, auch im ersten Durchlauf nach einem Neustart. Alarm geht als `level=critical` an alle Keys,
 Status/Heartbeat/Test als `level=passive` nur an `BARK_KEY_STATUS`.
 
 Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
@@ -472,26 +528,37 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   nur maskiert, `maskKey()` – auch im seriellen Log). Lehnt Bark ALLE ab
   (Störung, Firewall), bleiben die Keys offen und werden in jeder Runde erneut
   versucht – sonst ginge ein echter Alarm nach der ersten Runde nie wieder
-  raus. Die übrigen Keys laufen weiter. Zwei Transportfehler in Folge brechen eine Runde ab (die
+  raus. Hat Bark in dieser Runde niemanden angenommen, aber früher in diesem
+  Alarm schon (`deliveryDone > 0`), bleibt ein mit 400/401/403/404
+  abgelehnter Key offen und wird weiter versucht; der Owner bekommt pro Key
+  und Alarm EINE Warnung „Alarm-Empfaenger evtl. abgelehnt“
+  (`NOTICE_KEY_SUSPECT`, `noteSuspectKey()`). Die übrigen Keys laufen
+  weiter; der Startindex rotiert pro Runde und pro Alarm. Zwei Transportfehler in Folge brechen eine Runde ab (die
   nächste beginnt beim nächsten Key); 5xx/andere 4xx bleiben pro Key isoliert.
   Jede HTTPS-Anfrage hat ein Handshake-Limit (`setHandshakeTimeout()`, Bark 8 s,
   NAS = `REMOTE_HTTP_TIMEOUT_MS`, mind. 4 s) – der Core-Standard (120 s) läge
   über dem Watchdog.
 - **Nachsende-Puffer**: `startAlarm()` merkt den Alarm (`alarmPending`, `keyDone[]`,
   Zeitstempel der Erkennung im Text); `processPendingAlarm()` versucht alle
-  `ALARM_RETRY_MS` erneut die noch offenen Keys, bis alle versorgt sind oder
+  `ALARM_RETRY_MS` (ab Rundenbeginn; nach einem gescheiterten WLAN-Aufbau
+  oder einer Runde ohne jede HTTP-Antwort `ALARM_RETRY_NET_MS` = 15 s nach
+  dem ENDE des Versuchs, nach einem WLAN-Reconnect sofort,
+  `alarmRoundDueNow()`) erneut die noch offenen Keys, bis alle versorgt sind oder
   `ALARM_RETRY_GIVEUP_MS` erreicht ist (auch mitten in einer Runde geprüft;
   dann Status-Warnung an den Owner und Status-Feld `alarm_gaveup=1` bis zum
   nächsten Alarm). Nachgesendete Alarme bekommen den Zusatz „(verspaetet
   zugestellt)". Ein eingerasteter Impuls trägt den Zeitpunkt seines Beginns
-  (`isrLatchedAt`), nicht den der späteren Verarbeitung. „erreicht/gesamt“
+  (`isrLatchedAt`, eine über eine Probenlücke erkannte Schließung den aus
+  `isrClosedSince()`), nicht den der späteren Verarbeitung. „erreicht/gesamt“
   (`key_progress`) kommt aus beim Alarm festgehaltenen Zahlen
   (`deliveryDone`/`deliveryTotal`); ein Alarm ohne Empfänger gilt NICHT als
   zugestellt (Owner-Warnung, auch schon beim Boot).
 - **Alarmzustand übersteht Neustarts**: `RtcAlarmState` (`RTC_NOINIT_ATTR`,
   Magic + Größe + FNV-Prüfsumme) hält Wiederbewaffnung, Cooldown, offene
   Zustellung (Masken, Lautstärke, Zeitstempel, vergangene Zeiten), Klemm-Status,
-  `alarm_seq` und Quelle; `saveRtcState()` bei jeder Änderung und periodisch.
+  `alarm_seq`, Quelle, die offenen Warnungen 0–3 samt Text, verworfene
+  Auslösungen und den Grund eines Selbstheilungs-Neustarts (Magic `FWA3`);
+  `saveRtcState()` bei jeder Änderung und periodisch.
   `restoreRtcState()` übernimmt ihn nur nach einem NICHT-Power-on-Reset mit
   gültiger Prüfsumme (sonst verwerfen) und setzt die Zustellung als Nachsendung
   fort; passt die Empfängerliste nicht mehr (Listen-Prüfsumme), geht ein
@@ -508,18 +575,32 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
 - **Interrupt-Latch** (`relayEdge`, `IRAM_ATTR`): misst die Impulsdauer per
   Pin-Interrupt und rastet Impulse ≥ `DEBOUNCE_MS` ein (`isrLatched`), damit kein
   Alarm verloren geht, während `loop()` in einer blockierenden HTTPS-Sendung steckt.
+  Der Interrupt führt auch die Wiederbewaffnung mit (`isrOpenAt`,
+  `isrWaitRelease`, `isrRearmed`, abgeglichen über `isrSetWaiting()`):
+  Schließt der Kontakt, nachdem alle Eingänge ≥ `REARM_OPEN_MS` offen waren,
+  ist die Box wieder scharf – auch wenn `loop()` blockiert war;
+  `handleRelayInput()` übernimmt das VOR der Sperr-Prüfung und bewertet erst
+  danach den eingerasteten Impuls. Nur eine Schließung, die im scharfen
+  Zustand begann, rastet ein; die Pegel-Abfrage (`openSince`) ist
+  Rückfallebene und beginnt nach jeder Probenlücke neu. Vom Cooldown
+  verworfene Impulse zählt `suppressedCount` (RTC, Status-Feld
+  `suppressed_count`).
 - **Entprellung** `DEBOUNCE_MS` gilt in beiden Pfaden (Pegel-Abfrage und ISR),
   auch über blockierende Aufrufe hinweg: Die Pegel-Abfrage verwirft
   `activeSince` nach einer Probenlücke > `LEVEL_SAMPLE_GAP_MS`; über eine
-  Lücke hinweg zählt nur, was der Interrupt sieht (`isrClosedLongEnough()`:
+  Lücke hinweg zählt nur, was der Interrupt sieht (`isrClosedSince()`:
   Kontakt seit ≥ `DEBOUNCE_MS` ununterbrochen geschlossen und jetzt noch aktiv).
   `ACTIVE_LOW false` schaltet `INPUT_PULLDOWN` statt `INPUT_PULLUP`.
   Heartbeat/WLAN laufen auch während Cooldown/Wiederbewaffnung weiter.
 - **Warnungen an den Owner** (`queueNotice()`/`processOwnerNotices()`): gelten
   erst bei angenommener Zustellung als erledigt, Wiederholung nach
-  `STATUS_RETRY_MS`, nie während `alarmPending` (Ausnahme: abgelehnter Key –
-  ein Versuch direkt nach der Runde), höchstens eine pro `loop()`, nach einem
-  Fehlschlag Pause für alle. Zeitstempel = Ereignis. Auch bei 400/403/404 auf
+  `STATUS_RETRY_MS`, nie während `alarmPending` (Ausnahme: abgelehnter und
+  evtl. abgelehnter Key – je ein Versuch direkt nach der Runde), höchstens
+  eine pro `loop()`, nach einem Fehlschlag Pause für alle. Zeitstempel =
+  Ereignis. Die Warnungen 0–3 (Alarm ohne Empfänger, Key abgelehnt, Key
+  evtl. abgelehnt, Zustellung aufgegeben) gehen als `timeSensitive` raus und
+  überstehen mit ihrem Text einen Neustart (RTC); „Server lehnt Token ab“
+  läuft ebenfalls über `queueNotice()` (`NOTICE_TOKEN`). Auch bei 400/403/404 auf
   den Status-Key wird eine Warnung NICHT verworfen (kann eine Bark-Störung
   sein), nur später wiederholt. Die Start-Meldung kommt erst nach der
   Startphase und nie vor einer offenen Zustellung.
@@ -534,11 +615,26 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   dürfen die Bark-Alarmierung nicht verhindern. Der Status-Push hat einen
   eigenen Backoff (`lastStatusError`), Poll/ACK/Key-Sync teilen sich
   `lastRemoteError`; eine ACK wird nach `REMOTE_ACK_MAX_TRIES` Fehlversuchen
-  verworfen (`lastRemoteCommandId` bleibt – kein Replay).
+  verworfen (`lastRemoteCommandId` bleibt – kein Replay). HTTP 403 gilt nur
+  mit dem Rumpf genau `FORBIDDEN` als „Token abgelehnt“; Antworten liest
+  `readBodyCapped()` selbst (Content-Length, bis Verbindungsende oder
+  chunked) mit Gesamt-Frist `REMOTE_HTTP_TIMEOUT_MS` und höchstens 2 kB –
+  nicht über `getString()`/`writeToStream()` des Cores, deren Leseschleife
+  keine Gesamt-Frist hat; Befehls-id und `keys_version` gelten nur von 1 bis
+  2^30 (`lineNumber()`). WLAN ohne Modem-Sleep (`WiFi.setSleep(false)`).
+- **Speicher-Selbstheilung**: Ist `ESP.getMaxAllocHeap()`
+  `HEAP_SELFHEAL_AFTER_MS` (10 min) lang unter `HEAP_SELFHEAL_MIN_BLOCK`
+  (30000 = Warnschwelle des Dashboards, 0 = aus), startet die Box neu – nur
+  in Ruhe (kein Alarm/Cooldown/Warten auf Öffnen, Kontakt offen, kein Latch,
+  keine offene Warnung/ACK; unmittelbar vor `ESP.restart()` erneut geprüft),
+  frühestens 1 h nach dem Start; die Start-Meldung nennt den Grund.
+  `setup()` richtet Eingänge und Interrupt vor der 300-ms-Wartezeit der
+  seriellen Konsole ein.
 - **Manueller REAL ALARM läuft DIREKT vom Server zu Bark** (`runBroadcast` in
   `internal/dashapi/broadcast.go` über `bark.Client.PostMany`,
   `level=critical`, an alle Keys PARALLEL, pro Key isoliert mit Retry,
-  HTTP 4xx ohne Retry; ein laufender Versand läuft zu Ende, auch wenn der Browser
+  HTTP 4xx ohne Retry (außer 408/429, die wie 5xx wiederholt werden); ein
+  laufender Versand läuft zu Ende, auch wenn der Browser
   abbricht, und beim Beenden des Servers erst nach höchstens 40 s; Titel/Text
   gehen unverändert raus wie in `config.toml` eingetragen — `bark.ASCII`
   sichert nur die Statusmeldungen mit Nutzereingaben ab). Der Alarmpfad
@@ -549,7 +645,8 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   erkennt man am Text „DEMO-MODUS“). `runBroadcast` nimmt EINE
   Momentaufnahme von Liste und Demo-Zustand, prüft damit `expect_demo` und
   sendet mit genau ihr; die Antwort trägt `started_at`. Fehlerursachen
-  (DNS/TLS/Timeout) stehen als `err` im Ergebnis und im Journal. Bewusste
+  (DNS/TLS/Timeout, Probe-Sperre) stehen als `err` im Ergebnis (das
+  Dashboard zeigt sie je Empfänger) und im Journal. Bewusste
   Entscheidung: Die manuelle Alarmierung braucht man gerade dann, wenn die
   ESP32-Kette klemmt — sie darf deshalb nicht am Poll des ESP32 hängen.
   `ALARM`-Commands legt das Dashboard nur noch als **Demo-Werkzeug** an
@@ -585,11 +682,15 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   setzt aber KEINEN Cooldown und keine Wiederbewaffnung (sonst würde ein echter
   Relaisalarm danach `COOLDOWN_MS` lang verworfen); ein Relaisalarm während der
   Demo-Zustellung hat Vorrang und ersetzt sie. Läuft schon eine Zustellung,
-  antwortet die Box `skipped_busy`. Der Status-Push meldet `alarm_source`
+  antwortet die Box `skipped_busy`. Die Box führt `ALARM` nur aus, wenn die
+  `keys_version` derselben Poll-Antwort (≥ 1) ihrer eigenen gleicht und sie
+  genau EINEN Empfänger hat – sonst ACK `skipped_unsafe_list`; immer mit
+  `ALARM_VOLUME` (das Probealarm-Fenster gilt nur für Relaisalarme). Der Status-Push meldet `alarm_source`
   (`relay`|`remote`) und den Zähler `alarm_seq`.
   **TEST** läuft dagegen absichtlich über den ESP32 (Poll → `sendStatus()` an
   `BARK_KEY_STATUS`) — er testet die halbe Kette mit — und darf die
-  Alarm-Zustandsmaschine nicht verändern. **ENTWARNUNG** (`false_alarm`,
+  Alarm-Zustandsmaschine nicht verändern; während `alarmPending` antwortet
+  die Box `skipped_busy`. **ENTWARNUNG** (`false_alarm`,
   Felder aus `bark.FalseAlarmFields`): ebenfalls **Critical Alert**
   (ASCII-Texte) an die effektive Empfängerliste, direkt vom Server — muss
   durchdringen, sonst fährt jemand umsonst los. Unterschied zum Alarm
@@ -637,7 +738,7 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   (`config.toml`) sind nur noch Start-/Fallback-Listen: die Firmware nutzt
   ihre nur bis zum ersten Sync (Version 0), der Server seine, solange die
   EFFEKTIVE Liste leer ist (auch bei Version > 0, z.B. alle Keys ungültig;
-  entdoppelt) und im Notbetrieb ohne Not-Kopie (`dashapi.RecipientsNow`).
+  entdoppelt) und im Notbetrieb ohne Not-Kopie (`alarmto.Now`).
   Liste und Demo-Zustand stehen im selben Schnappschuss – `api/keys.php`
   sieht nie eine halbe Änderung.
   `keys_list` liefert `muted` effektiv (überfällig = laut) plus
@@ -760,7 +861,8 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   „Meldungen an mich“; `notify_list`/`notify_set`/`notify_test` in
   `internal/dashapi/notify.go`, alle nur Admin; gespeichert in `state.json`).
   EINE Quelle für Arten und Möglichkeiten: `notify.Types` und
-  `notify.GlobalSpecs` in `internal/notify/types.go`. Jeder Wert ist eine
+  die globalen Einstellungen (`globalSpecsFor`, nach außen über
+  `notify.Settings`) in `internal/notify/types.go`. Jeder Wert ist eine
   Auswahl aus festen `choices`; `notify.Settings` liefert immer einen
   vollständigen, geprüften Stand (Unbekanntes fällt auf den Standard),
   `notify_set` lehnt unbekannte Werte ab und speichert NUR ausdrücklich
@@ -772,8 +874,9 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   Dringlichkeit auf leise, außer bei Arten mit `ignore_quiet`), Ton,
   Lautstärke kritischer Meldungen und ein Stellvertreter (`extra_id` aus der
   Empfängerliste, best effort). ALLE Admin-Meldungen des Servers laufen über
-  `notify.Send` (Rückgabe `sent`/`failed`/`off`, Texte per `bark.ASCII`);
-  `notify.SendTo` bleibt nur für die Info an einen BETROFFENEN Empfänger
+  `notify.Send` (Rückgabe `sent`/`failed`/`off`, Texte per `bark.ASCII`;
+  Ausnahme: `report-failure`, eigener Prozess);
+  `notify.SendToAll` bleibt nur für die Info an BETROFFENE Empfänger
   (automatische Laut-Rückschaltung). Standard: die alten Arten sind an und
   leise; NEUE Arten (`login_success`, `mute_changed`, `mute_expired`,
   `box_restart`, `box_health`, `weekly_report`) sind AUS. Im Prüf-Lauf gilt
@@ -814,13 +917,17 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   entfällt der Satz „Relaisalarm wuerde NICHT ausgeloest“, denn die Box
   alarmiert weiter direkt über Bark. „Dashboard DEFEKT“ hat einen festen
   Text (`defektBody`, Ursache aus dem Speicher-Selbsttest). (6) Die
-  Lese-Rolle erfährt nichts über diese Einstellungen: kein `notify_changed`
+  Lese-Rolle erfährt nichts über diese Einstellungen (auch nicht
+  `outside_silent_after_s` – ihr Urteil über den Außen-Wächter rechnet mit
+  dem Standard und kann von dem des Admins abweichen): kein `notify_changed`
   in `log_view`, kein `offline_alert`/`web_alert`/`outside_alert` im Status
   (dort liest `notify.ImportantFlags` nur diese Schalter, nicht die ganze
   Tabelle). (7) `heartbeat_ok=0` zählt
-  nur als Fehler, wenn `last_heartbeat` nicht `nie` ist — Schwellen für
+  nur als Fehler, wenn `last_heartbeat` nicht `nie` ist (nur genau „0“;
+  Speicherwerte 0 = unbekannt) — Schwellen für
   `box_health` stehen doppelt (`internal/watch/health.go` und
-  `web/assets/app/logic.js`), beide Stellen anpassen.
+  `web/assets/app/logic.js`), beide Stellen anpassen;
+  `tests/dashboard/health-thresholds.test.mjs` vergleicht sie.
   Der Kurzbefehl-Link leitet Browser nach dem Umschalten per 303 auf
   `mute.php?done=…` um (ohne Token, schaltet nichts), damit Neu-Laden nicht
   erneut schaltet. NICHT einstellbar ist, was die Firmware selbst sendet
@@ -908,7 +1015,9 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   Pause nach einem Fehlversuch plus Sperrfenster pro Absender (IPv4 einzeln,
   IPv6 als /64, `web.ThrottleKey`) nach zu vielen Fehlversuchen als
   Brute-Force-Bremse — der Versuch wird VOR der Passwortprüfung gezählt
-  (`web.ThrottleHit`), Login-POSTs von fremden Seiten (maßgeblich ist allein
+  (`web.ThrottleHit`); nur eine Anmeldung als Admin setzt den Zähler des
+  Absenders zurück, eine mit dem Lese-Konto nimmt nur ihren eigenen Versuch
+  zurück (im selben Sperrfenster), Login-POSTs von fremden Seiten (maßgeblich ist allein
   `Sec-Fetch-Site`: erlaubt sind `same-origin`, `none` und ein fehlender
   Header; `cross-site` UND `same-site` werden abgelehnt – unter
   `alarm.tunero.dev` wäre `same-site` jede andere Seite auf tunero.dev —
@@ -999,7 +1108,8 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   Laufzeit nicht länger ist als der Abstand zum vorigen Push (alles in
   `model.EvaluatePush`). Optional `box_device_id` in `config.toml`
   (= `REMOTE_DEVICE_ID` der echten Box): Dann zählen nur deren Pushs für
-  Status/Wächter/Demo-Sicherung, nur sie bekommt Befehle; andere Boards mit
+  Status/Wächter/Demo-Sicherung, nur sie bekommt Befehle (die Quittung eines
+  anderen Boards gilt wie eine verspätete: `late_ack`, nichts quittiert); andere Boards mit
   dem Token werden angenommen, aber nur unter `devices` in `runtime.json`
   geführt (`model.DeviceHint` im Status: fremdes Board bzw. ohne die
   Einstellung „mehrere Boards melden sich“, sobald sich in den letzten 7
@@ -1014,7 +1124,9 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   zusätzlich `reset_reason` (Token, im Frontend übersetzt und bei
   Watchdog/Panic/Brownout orange markiert), `free_heap` (Warnfarbe < 50 kB),
   `keys_muted`, `core` (Core-Version), `alarm_seq`, `alarm_source`,
-  `max_alloc_heap` und `alarm_gaveup`; `fw_build` = `FW_BUILD_MARKER` plus
+  `max_alloc_heap`, `alarm_gaveup` und `suppressed_count` (verworfene
+  Auslösungen, im Dashboard nur bei > 0 als graue Zeile „Verworfene
+  Auslösungen (Sperrzeit)“, nie als Hinweis); `fw_build` = `FW_BUILD_MARKER` plus
   Kompilier-Zeitpunkt. Wie das Frontend diese Werte zeigt, steht unten im
   Punkt „Frontend des Dashboards“. Die CSP kommt ohne `unsafe-inline` aus
   (keine `style=`-Attribute in den Vorlagen und keine Inline-Skripte
@@ -1026,7 +1138,8 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   `bark_key_status`, erinnert an einen zu lange aktiven Demo-Modus
   (`demo_reminder_after_seconds`, danach max. 1×/Tag) und schreibt bei jedem
   vollen Lauf `last_run_at` in `runtime.json` — das Dashboard warnt daraus,
-  wenn der Prüf-Lauf hängt. Er prüft per Speicher-Selbsttest
+  wenn der Prüf-Lauf länger als 2 × `check_interval_s` + 300 s nicht lief
+  (ohne das Feld 900 s; bei 0 = selbsttätige Läufe aus sagt es das). Er prüft per Speicher-Selbsttest
   (`store.SelfTest`: `selftest.tmp` schreiben, zurücklesen, löschen, dazu das
   Ergebnis des letzten Sicherns), ob der Server noch sichern kann. Ab 2
   Fehlschlägen in Folge Bark „Dashboard DEFEKT“, Erinnerung alle 24 h,
@@ -1050,7 +1163,8 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   `web/` und sind ins Programm eingebettet:
   `web/assets/vendor/htm-preact-3.1.1.umd.js`
   (Preact + Hooks + htm, feste Version, LICENSE-Dateien daneben, in
-  `.gitattributes` `-text`, läuft nie außerhalb des Browsers);
+  `.gitattributes` `-text`, läuft nie außerhalb des Browsers; ihr SHA-256
+  steht in `tests/dashboard/vendor.test.mjs`);
   `web/assets/app/{logic,api,store,ui,view-overview,view-recipients,view-log,view-settings,main}.js`
   als klassische Skripte mit gemeinsamem Namensraum `window.FW` – bewusst
   KEINE ES-Module (Importe trügen kein `?v=`, Import-Maps wären
@@ -1111,18 +1225,27 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   `expect_demo` aus EINER Momentaufnahme, Frist 10–25 s je nach Länge der
   Frage (gegen die Uhrzeit gerechnet; nach Ablauf löst Bestätigen nichts
   aus), geschlossen bei verstecktem Tab und bei Moduswechsel, Schließen und
-  Auslösen nur für genau ihre id. Alles, was einen Alarm sendet (Alarm an
+  Auslösen nur für genau ihre id. Schließt sich eine Halten-Bestätigung ohne
+  Bestätigung (Frist, versteckter Tab), steht bei „Auslösen“ über dem
+  Ergebnis der Hinweis „Bestätigung abgelaufen – NICHTS gesendet.“
+  (`state.confirmNote`; das bisherige Ergebnis bleibt unverändert, gelöscht
+  wird er mit der nächsten Aktion); die Restzeit gehört zur Beschreibung für
+  Screenreader, 5 s vor Ablauf kommt eine Ansage. Alles, was einen Alarm sendet (Alarm an
   alle, Entwarnung, Demo-Alarm über die Box, Nachsendung), braucht „Gedrückt
   halten zum Senden“ (1,5 s, `ui.HoldButton`); andere Aktionen mit Folgen ein
   Sheet mit rotem Bestätigen-Knopf, Fokus startet auf „Abbrechen“. Nach einer
   unklaren Antwort gibt es KEINE Nachsendung (auch nicht über den Hinweis
   nach einem Moduswechsel). Die nicht Erreichten merkt sich der Store in
   `localStorage` (`fwAlarm.lastUnreached`, max. 12 h – iOS verwirft
-  `sessionStorage` mit der Home-Bildschirm-App); angezeigt wird
-  `unreached.entries` (zusammengeführt), nie nur das frische `failed`.
+  `sessionStorage` mit der Home-Bildschirm-App; Alter nach der Uhr des
+  Geräts, Feld `saved`; mehr als 5 min in der Zukunft = verworfen); angezeigt wird
+  `unreached.entries` (zusammengeführt), nie nur das frische `failed`. Die
+  Nachsendung geht nur an ids, die in der geladenen Liste noch stehen; nach
+  einer Antwort ohne Versand und abgemeldet wird sie nicht angeboten.
   Abmelden von Hand löscht beides vom Gerät (`store.forgetDevice()`: die
   Namen und den Merker „Versand ohne Ergebnis“ – sonst läse sie der Nächste
-  an diesem Browser); läuft die Sitzung nur ab (401), bleiben sie bewusst
+  an diesem Browser); während ein Versand läuft, lehnt `ui.logout()` das
+  Abmelden mit Begründung ab; läuft die Sitzung nur ab (401), bleiben sie bewusst
   stehen. Design und Browser-Hinweis bleiben immer.
   Scheitert ein Speichern, erhöht der Store `state.rev[slice]` – Bedienelemente
   mit eigenem Zustand sind darauf geschlüsselt und springen zurück.
@@ -1154,7 +1277,13 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   …: Box OFFLINE“) über dem Demo-Band; auf der Übersicht ersetzt es die
   Problemzeile der Status-Karte. Dann sind auch alle Prüfzeilen grau; ein
   gescheiterter Abruf von „Letzter Alarm“ macht die Zeile grau mit
-  „(nicht aktualisiert)“, ein gescheiterter Verlauf-Abruf zeigt über den
+  „(nicht aktualisiert)“, ebenso ein gescheiterter Abruf der Empfängerliste
+  (`keysFailed`: Prüfzeile grau, graue Pillen, die Alarm-Frage nennt die
+  Liste „evtl. veraltet“), „Letzte Ereignisse“ und Meldungen/Einstellungen
+  („Nicht aktualisiert – angezeigt ist der letzte bekannte Stand“); eine
+  abgerissene Verbindung nach einem POST gilt wie die Zeitüberschreitung
+  als unklar, eine 403 ohne JSON (z.B. von Cloudflare) ist ein HTTP-Fehler,
+  kein CSRF-Fehler; ein gescheiterter Verlauf-Abruf zeigt über den
   gemerkten Einträgen „Verlauf konnte nicht aktualisiert werden – Stand von
   HH:MM“. Der Wechsel in den Verlauf lädt sofort (auch am PC). `pageshow`/
   `focus` bei sichtbarer Seite starten angehaltene Abfragen wieder (der
@@ -1166,8 +1295,10 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   ein Baustein (Preact, Store, UI, Übersicht), zeigt `main.js` statt der App
   eine Meldung mit demselben Link (ohne Preact gebaut). Fehlergrenzen
   (`ui.Boundary`/`ui.Fallback`, immer mit „Neu laden“): um die ganze App,
-  um jede Ansicht und auf der Übersicht um jeden Teil – stürzt z.B. die
-  Prüfliste ab, bleibt „Auslösen“ bedienbar.
+  um jede Ansicht, um jedes Band, Tab-Leiste und Seitenleiste und auf der
+  Übersicht um jeden Teil – stürzt z.B. die Prüfliste ab, bleibt „Auslösen“
+  bedienbar; eine abgestürzte Bestätigung ersetzt `ui.ConfirmFallback` in
+  der Sheet-Ebene (Schließen, Neu laden – löst nichts aus).
   „Automatisch wieder laut nach“ fragt beim
   Verkürzen nach, wenn dadurch Stumme sofort laut würden
   (`logic.muteShortenImpact()`, Regel wie `model.MuteIsStale`).
@@ -1187,7 +1318,9 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   läuft/ausgelöst, NAS nicht erreichbar ab dem 3. Fehlschlag in Folge,
   Zustellung unvollständig, einmal „wieder in Ordnung“). HTTP 401 →
   „Abgemeldet“ und Neuladen zur Anmeldung – außer während ein Alarm-Versand
-  läuft (dann bleibt das Ergebnis lesbar). CSRF-Token aus jeder
+  läuft (dann bleibt das Ergebnis lesbar; nur der Sekundentakt läuft weiter,
+  `pageshow`/`focus` starten ihn wieder, alle Auslöse-Knöpfe sind gesperrt).
+  CSRF-Token aus jeder
   Status-Antwort (auch ins Abmelde-Formular); nach einem CSRF-Fehler kein
   automatischer Neuversuch. Design (Dunkel/Hell/System) und Browser-Hinweis
   pro Gerät in `localStorage`, jeder Zugriff in try/catch.
