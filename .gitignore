@@ -5,9 +5,22 @@
 #  enthalten die Geheimnisse. Die Vorlagen bleiben per !-Ausnahme drin.
 boss925_alarm_bark/config.h*
 config.h*
+# config.php der abgelösten PHP-Fassung (alte Kopien auf dem PC)
 config.php*
 !boss925_alarm_bark/config.example.h
-!nas_dashboard/config.example.php
+
+# Alarm-Server (Go): Konfiguration, Zustand und Sicherungen enthalten
+# Passwort-Hashes, Bark-Keys und Kurzbefehl-Tokens. Sie leben nur auf der
+# VM bzw. als Sicherung außerhalb des Repos (~/fw-alarm-backups); die
+# Vorlage server/config.example.toml bleibt drin.
+config.toml
+config.last-good.toml
+state*.json
+runtime.json
+sessions.json
+recipients.rescue.json
+history.jsonl*
+*.tgz
 
 # PlatformIO Build-Artefakte
 .pio/
@@ -20,21 +33,14 @@ build/
 *.elf
 *.hex
 
-# Synology-Dashboard: lokale Geheimnisse und Laufzeitdaten
-# (Laufzeitdateien heißen *.php mit Guard-Zeile, damit Nginx sie nie ausliefert)
-nas_dashboard/data/*.json
-nas_dashboard/data/*.tmp
-nas_dashboard/data/*.lock
-nas_dashboard/data/*.log
-nas_dashboard/data/*.php
-
 # NAS-Brücke: Die echte Konfiguration liegt nur auf dem NAS; bridge_hold.php
 # ist der Wartungs-Schalter (allein sein Vorhandensein hält die Brücke an)
 # und darf deshalb nie mit ausgerollt werden.
 nas_bridge/bridge_config.php
 nas_bridge/bridge_hold.php
 
-# Server: Adresse der VM für server/deploy.sh (steht bewusst nicht im Repo)
+# Server: Adresse der VM für server/deploy.sh und server/backup.sh (steht
+# bewusst nicht im Repo)
 server/deploy.local
 
 # Außen-Wächter: die echte Konfiguration (Token + Bark-Key) lebt nur auf der VM

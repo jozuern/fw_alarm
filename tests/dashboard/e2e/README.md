@@ -5,23 +5,19 @@ einem Headless-Chrome durch (Screenshots, Eingaben, Anfragen). Ihr Dashboard
 und die Bark-Attrappe startet `run.mjs` selbst über denselben Prüfstand wie die
 Server-Tests (`tests/backend/harness.mjs`): eigener freier Port, leerer
 Datenordner im Temp-Ordner, am Ende wird alles entfernt. Eine Sandbox von Hand
-gibt es nicht mehr. Welche Fassung des Servers läuft (PHP oder Go),
-bestimmt die Umgebungsvariable `FW_BACKEND`, wie bei den Server-Tests; alle
-Szenarien laufen unverändert gegen beide.
+gibt es nicht mehr. Der Server ist das Programm `fw-alarm` aus `FW_GO_BIN`.
 
 ```bash
-node tests/dashboard/e2e/run.mjs smoke                  # ein Szenario (PHP)
-node tests/dashboard/e2e/run.mjs overview --out shots   # Screenshots dorthin (sonst: Temp-Ordner fw-e2e-shots)
-# gegen Go: erst bin/fw-alarm bauen (bash tools/test-go.sh baut es wie das Produkt)
-FW_BACKEND=go FW_GO_BIN="$(pwd -W)/bin/fw-alarm.exe" node tests/dashboard/e2e/run.mjs overview --out shots-go
+# erst bin/fw-alarm bauen (bash tools/test-go.sh baut es wie das Produkt)
+FW_GO_BIN="$(pwd -W)/bin/fw-alarm.exe" node tests/dashboard/e2e/run.mjs smoke                  # ein Szenario
+FW_GO_BIN="$(pwd -W)/bin/fw-alarm.exe" node tests/dashboard/e2e/run.mjs overview --out shots   # Screenshots dorthin (sonst: Temp-Ordner fw-e2e-shots)
 ```
 
-Die Screenshots heißen `<szenario>-<name>.png` – für den Vergleich PHP gegen
-Go jede Fassung mit eigenem `--out`. `FW_GO_BIN` braucht einen absoluten Pfad
-(unter Git Bash in der Form `C:/...`, daher `pwd -W`).
+Die Screenshots heißen `<szenario>-<name>.png`. `FW_GO_BIN` braucht einen
+absoluten Pfad (unter Git Bash in der Form `C:/...`, daher `pwd -W`).
 
 Szenarien: `smoke shell overview recipients log settings switch`. Voraussetzung:
-Node 24, Chrome und für PHP `php` (8.3), für Go das gebaute `bin/fw-alarm`.
+Node 24, Chrome und das gebaute `bin/fw-alarm`.
 Chrome läuft ohne Fenster (headless).
 Anmeldung, Sitzungen und die Dashboard-Aktionen ohne Oberfläche prüfen die
 Server-Tests in `tests/backend/` (siehe README dort). Die Unit-Tests laufen
@@ -40,7 +36,7 @@ dasselbe Dashboard samt Attrappe, gibt die Adresse aus und läuft bis Strg+C.
 simulierten Box, Lauf des Wächters, Bark-Anfragen, Server anhalten/starten) als
 dünne Hüllen um den Prüfstand. Zustand herstellen oder lesen geht nur über die
 Absichts-Helfer `backend.state.*` und `backend.storage.*` (jeder Aufruf mit
-`await`), nie über Dateien im Datenordner. Unter Go hält ein Helfer, der den
+`await`), nie über Dateien im Datenordner. Ein Helfer, der den
 Zustand ändert (z.B. `setStatusAge`), den Server an und startet ihn neu – eine
 offene Seite zeigt währenddessen „Keine Verbindung“ (richtig so) und ist nach
 ihrer nächsten Status-Abfrage wieder auf dem neuen Stand.
@@ -51,4 +47,4 @@ aktuellen Adresse ändert (z.B. nach dem Login von `index.php` auf
 `about:blank` laden. Jeder Lauf beginnt mit leeren Daten: was ein Szenario
 braucht (z.B. einen langen Verlauf), legt es selbst an. Unter Git Bash
 schreibt `MSYS_NO_PATHCONV=1` Argumente um, die mit `/` beginnen, nicht um;
-Chrome und PHP bekommen Pfade als `C:/...`.
+Chrome und `fw-alarm` bekommen Pfade als `C:/...`.

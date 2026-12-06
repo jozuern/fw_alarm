@@ -16,7 +16,7 @@
 # sudo fw-alarm reload). Texte stehen in "…"; ein " oder \ darin wird als \"
 # bzw. \\ geschrieben.
 
-# ==== Probe-Sperre (nur beim Umschalten; sonst beide leer) =================
+# ==== Probe-Sperre (nur für eine Probe; sonst beide leer) ==================
 # Solange send_guard_keys nicht leer ist und send_guard_until in der Zukunft
 # liegt, sendet der Server an KEINEN anderen Key – weder Alarm noch
 # Entwarnung, Test-Push oder Meldungen, gleich was Empfängerliste und
@@ -54,7 +54,7 @@ machine_token_sha256 = "paste_sha256_hex_of_remote_machine_token_here"
 # Admin-Zugang. Passwort-Hash erzeugen (das Passwort wird zweimal verdeckt
 # eingetippt, nie als Argument – sonst landet es in der History):
 #   sudo fw-alarm hash-password
-# Vorhandene bcrypt-Hashes aus config.php ($2y$…) gelten weiter. Brauchbar
+# Ältere bcrypt-Hashes ($2y$…, aus der PHP-Fassung) gelten weiter. Brauchbar
 # ist ein Hash bis bcrypt-Kosten 13 bzw. Argon2id mit höchstens 64 MiB, 4
 # Durchläufen und 4 Fäden – einen teureren meldet check-config.
 dashboard_user = "admin"

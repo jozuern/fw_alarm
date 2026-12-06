@@ -43,7 +43,8 @@ wartet. Ist der Server nicht erreichbar, antwortet die Brücke mit 502 bzw.
 504 (Zeitlimit) und **nie mit 403**: Ein 403 wertet die Box als „Token
 abgelehnt“ und warnt per Bark. Fängt Cloudflare eine Anfrage ab
 (Kopfzeile `cf-mitigated`) oder kommt sonst ein 403, das nicht von der App
-stammt (Sperrseite, Nginx), meldet die Brücke deshalb ebenfalls 502. Ein
+stammt (Sperrseite von Cloudflare oder eines anderen Servers dazwischen),
+meldet die Brücke deshalb ebenfalls 502. Ein
 403 gibt es nur, wenn die App selbst so antwortet (falsches Token – daran
 erkannt, dass die Antwort genau `FORBIDDEN` lautet).
 Ursachen stehen im PHP-Fehlerlog des NAS (Zeilen mit `fw-bridge:`).
@@ -114,7 +115,7 @@ getrennt:
 
 Nie das Token selbst. Nicht gemerkt werden Aufrufe, die ohnehin nichts
 geschaltet hätten: Link-Vorschauen (HEAD, Messenger, Vorab-Abrufe des
-Browsers – gleiche Regeln wie in `nas_dashboard/api/mute.php`) und Aufrufe
+Browsers – gleiche Regeln wie im Server, `internal/mutelink`) und Aufrufe
 ohne Token/Key.
 
 **Nachholen** nach der Wartung, auf dem Server: Für jede Zeile den
@@ -128,6 +129,10 @@ das Token ihn nie verlässt:
 ```bash
 curl -s http://127.0.0.1:8080/api/mute.php --data-urlencode t=<Token> --data-urlencode state=<on|off>
 ```
+
+(Lauscht `fw-alarm` schon auf dem Unix-Socket statt auf Port 8080,
+`server/README.md`: `curl -s --unix-socket /run/fw-alarm/http.sock
+http://localhost/api/mute.php …` mit denselben Feldern, als root.)
 
 Danach die Datei `held_log` löschen.
 
@@ -144,8 +149,8 @@ und die Ersatzseiten.
 ## Nach dem Flashen der Box
 
 Sobald die Box `https://alarm.tunero.dev/api` direkt anspricht (im
-Zugriffsprotokoll des Servers stehen `status.php`/`poll.php` 24 h lang ohne
-`bridge=1`):
+Zugriffsprotokoll des Servers, `journalctl -u fw-alarm`, stehen
+`status.php`/`poll.php` 24 h lang nur noch mit `bridge=0`):
 
 - vom NAS löschen: `api/status.php`, `api/poll.php`, `api/ack.php`,
   `api/keys.php` (die Reste des alten Dashboards sind schon seit 11/2026

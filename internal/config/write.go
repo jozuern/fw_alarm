@@ -35,9 +35,10 @@ type block struct {
 }
 
 // Aufbau der Datei – jeder Schlüssel genau einmal, in der Reihenfolge der
-// Felder von Config. Die Erklärungen stammen aus config.example.php.
+// Felder von Config. Die Erklärungen stammen ursprünglich aus der Vorlage
+// der PHP-Fassung.
 var layout = []block{
-	{`==== Probe-Sperre (nur beim Umschalten; sonst beide leer) =================
+	{`==== Probe-Sperre (nur für eine Probe; sonst beide leer) ==================
 Solange send_guard_keys nicht leer ist und send_guard_until in der Zukunft
 liegt, sendet der Server an KEINEN anderen Key – weder Alarm noch
 Entwarnung, Test-Push oder Meldungen, gleich was Empfängerliste und
@@ -71,7 +72,7 @@ Shell-History) – Zeile 1 = Token für config.h, Zeile 2 = Hash:
 Admin-Zugang. Passwort-Hash erzeugen (das Passwort wird zweimal verdeckt
 eingetippt, nie als Argument – sonst landet es in der History):
   sudo fw-alarm hash-password
-Vorhandene bcrypt-Hashes aus config.php ($2y$…) gelten weiter. Brauchbar
+Ältere bcrypt-Hashes ($2y$…, aus der PHP-Fassung) gelten weiter. Brauchbar
 ist ein Hash bis bcrypt-Kosten 13 bzw. Argon2id mit höchstens 64 MiB, 4
 Durchläufen und 4 Fäden – einen teureren meldet check-config.`,
 		[]string{"dashboard_user", "dashboard_password_hash"}},

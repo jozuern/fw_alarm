@@ -1,9 +1,12 @@
 # Cloudflare Tunnel "fw-alarm" (lokal verwaltet) – Fassung für den
-# Unix-Socket der Go-Fassung (Aufräumen, Entwurf §12.6). Bis dahin gilt
-# server/cloudflared/config.yml.example (http://127.0.0.1:8080).
+# Unix-Socket von fw-alarm (das Ziel, Entwurf §12.6; Schritt und Prüfung:
+# server/README.md, „Unix-Socket statt Port 8080“). Solange fw-alarm noch
+# auf TCP lauscht (listen = "127.0.0.1:8080"), steht unten statt der
+# unix:-Zeile: service: http://127.0.0.1:8080
 #
 # Vorlage für /etc/cloudflared/config.yml auf der VM – <UUID> durch die
-# Tunnel-ID ersetzen (steht in der bisherigen config.yml). Die Zugangsdatei
+# Tunnel-ID ersetzen (steht in der bisherigen config.yml bzw. kommt von
+# "cloudflared tunnel create fw-alarm"). Die Zugangsdatei
 # <UUID>.json gehört NICHT ins Repo (root, 0600).
 #
 # Voraussetzungen, sonst antwortet der Tunnel mit 502:
@@ -15,9 +18,10 @@
 #   - cloudflared darf den Socket öffnen: Der Socket gehört fwalarm (0600)
 #     in /run/fw-alarm (0750). Läuft cloudflared als root (so richtet es
 #     "cloudflared service install" ein), geht das; sonst braucht es eine
-#     eigene Gruppe für den Socket – nie fwalarm (die Probe auf der VM
-#     klärt, als wer cloudflared läuft).
-# Zurück: die vorige config.yml und das vorige listen, beide neu starten.
+#     eigene Gruppe für den Socket – nie fwalarm (als wer cloudflared
+#     läuft, zeigt: ps -o user= -C cloudflared).
+# Zurück zu TCP: die vorige config.yml (service: http://127.0.0.1:8080) und
+# listen = "127.0.0.1:8080", dann fw-alarm und cloudflared neu starten.
 tunnel: <UUID>
 credentials-file: /etc/cloudflared/<UUID>.json
 

@@ -1,9 +1,9 @@
 # Außen-Wächter
 
-Der Wächter auf dem Server des Dashboards (`nas_dashboard/cron/check_offline.php`)
-meldet, wenn die Box schweigt. Fällt aber der **Server selbst** aus – gestoppt,
-Tunnel oder Internet gestört, Zertifikat, Webserver –, fällt er mit aus und
-meldet nichts. Dann geht auch der manuelle REAL ALARM über das Dashboard nicht.
+Der Wächter im Server des Dashboards (der Prüf-Lauf von `fw-alarm`,
+`server/README.md`) meldet, wenn die Box schweigt. Fällt aber der **Server
+selbst** aus – gestoppt, Tunnel oder Internet gestört, Zertifikat,
+Absturz –, fällt er mit aus und meldet nichts. Dann geht auch der manuelle REAL ALARM über das Dashboard nicht.
 
 Der Außen-Wächter schließt diese Lücke von **außen**: Ein *anderer* Rechner
 ruft alle 5 Minuten `api/alive.php` über die öffentliche Adresse des
@@ -19,8 +19,8 @@ Dashboards auf und meldet per Bark an den Status-Key.
 | Meldung (mit `TARGET_NAME="Alarm-Server"`) | Wann | Danach |
 |---|---|---|
 | `Alarm-Server NICHT ERREICHBAR` | nach 3 Fehlschlägen in Folge (ca. 10–15 min) | Erinnerung `… weiterhin nicht erreichbar` alle 24 h, einmal `… wieder erreichbar` (mit Dauer und letztem Fehler) |
-| `Alarm-Server-Waechter laeuft nicht` | `check_offline.php` lief dort > 45 min nicht (dann würde ein Ausfall der Box nicht gemeldet) | Erinnerung alle 24 h, einmal `…-Waechter laeuft wieder` |
-| `Alarm-Server-Waechter meldet nichts` | in `config.php` fehlt `bark_key_status` – dann meldet der Wächter dort bewusst gar nichts | wie oben |
+| `Alarm-Server-Waechter laeuft nicht` | der Prüf-Lauf des Servers lief dort > 45 min nicht (dann würde ein Ausfall der Box nicht gemeldet) | Erinnerung alle 24 h, einmal `…-Waechter laeuft wieder` |
+| `Alarm-Server-Waechter meldet nichts` | in `config.toml` des Servers fehlt `bark_key_status` – dann meldet der Wächter dort bewusst gar nichts | wie oben |
 | `Alarm-Server kann Bark nicht erreichen` | die letzte Meldung des Wächters dort an Bark ist gescheitert und seitdem ging keine durch (3 Läufe in Folge) – dann geht auch der manuelle REAL ALARM nicht raus | Erinnerung alle 24 h, einmal `… erreicht Bark wieder` |
 | `Aussen-Waechter kann wieder melden` | eine eigene Meldung kam nicht bei Bark an, hat sich aber erledigt, bevor ein neuer Versuch durchging | – |
 
@@ -69,10 +69,10 @@ Voraussetzungen auf dem NAS (bei DSM 7 vorhanden): `bash` ≥ 4.3, `curl` ≥ 7.
 `flock`.
 
 1. **Token:** Der Server kennt nur den Hash (`watcher_token_sha256` in
-   `config.php`). Neues Paar erzeugen – Zeile 1 = Klartext für den Wächter,
-   Zeile 2 = Hash für `config.php`:
+   `config.toml`, `sudo fw-alarm edit-config`). Neues Paar erzeugen – Zeile 1
+   = Klartext für den Wächter, Zeile 2 = Hash für `config.toml`:
    ```bash
-   php -r '$t=bin2hex(random_bytes(32)); echo $t, PHP_EOL, hash("sha256", $t), PHP_EOL;'
+   t=$(openssl rand -hex 32); echo "$t"; printf '%s' "$t" | sha256sum | cut -d' ' -f1
    ```
    Eigenes Token, **nicht** das Maschinen-Token der Box (derselbe Hash wie
    `machine_token_sha256` wird mit 404 abgelehnt).
@@ -166,11 +166,11 @@ sudo systemctl enable --now fw-alarm-watch.timer
 - **Kommt „Aussen-Waechter meldet sich nicht“:** NAS zu Hause prüfen – Strom
   und Internet da? Läuft die DSM-Aufgabe `fw-alarm-watch` (Aufgabenplaner,
   „Ergebnis anzeigen“)?
-- **Token wechseln:** neues Paar erzeugen, Hash in `config.php` des Servers,
+- **Token wechseln:** neues Paar erzeugen, Hash in `config.toml` des Servers,
   Klartext in die Konfiguration des Wächters – beides zusammen, sonst meldet
   er „HTTP 403“.
 - **Abschalten:** die DSM-Aufgabe deaktivieren und `watcher_token_sha256` in
-  `config.php` leeren (dann antwortet `alive.php` 404 und der Wächter auf dem
+  `config.toml` leeren (dann antwortet `alive.php` 404 und der Wächter auf dem
   Server prüft den Außen-Wächter nicht mehr).
 
 ## Tests

@@ -270,10 +270,11 @@ Poll-Protokoll Alarme auslösen oder die Empfängerliste ersetzen.
 #define FW_BUILD_MARKER        "boss925-monitor-2026-07-07"
 ```
 
-`REMOTE_MACHINE_TOKEN` ist ein anderes Geheimnis als deine Bark-Keys. Auf der
-Synology steht davon nur der SHA-256-Hash in `nas_dashboard/config.php`.
+`REMOTE_MACHINE_TOKEN` ist ein anderes Geheimnis als deine Bark-Keys. Auf dem
+Server steht davon nur der SHA-256-Hash in `config.toml`
+(`machine_token_sha256`, Vorlage `server/config.example.toml`).
 
-`REMOTE_DEVICE_ID` kannst du zusätzlich in `config.php` als `box_device_id`
+`REMOTE_DEVICE_ID` kannst du zusätzlich in `config.toml` als `box_device_id`
 eintragen (optional, gleicher Wert). Dann zählen für Online-Anzeige,
 Offline-Wächter und Demo-Sicherung nur die Status-Pushs **dieser** Box, und nur
 sie bekommt Befehle (TEST, DEMO-ALARM). Ein Bastel- oder Ersatz-ESP32 mit
@@ -417,8 +418,8 @@ komplett aus, kommt logischerweise **gar nichts** – und du müsstest das aktiv
 Fehlen bemerken. Profis lösen das mit einem **„Dead Man's Switch"-Monitor**: ein
 externer Dienst, der **dich** alarmiert, wenn der erwartete Ping **ausbleibt**.
 
-> ✅ **Schon eingebaut, wenn du das Dashboard nutzt:** Der Offline-Wächter
-> `cron/check_offline.php` (auf dem Server per systemd-Timer alle 15 Minuten) meldet dir
+> ✅ **Schon eingebaut, wenn du das Dashboard nutzt:** Der Offline-Wächter im
+> Server (`fw-alarm` prüft jede Minute) meldet dir
 > **einmal** leise per Bark, wenn die Box zu lange keinen Status mehr gepusht hat –
 > und **einmal**, wenn sie wieder da ist. Fällt der Server selbst aus, meldet
 > das der **Außen-Wächter** ([`cloud_watcher/`](cloud_watcher/README.md); er
@@ -471,25 +472,25 @@ bei ihrer eingestellten Stumm-Lautstärke (Standard 0 = lautlos).
 
 ---
 
-## 11. NAS-Dashboard: Fernüberwachung und manueller Test
+## 11. Dashboard: Fernüberwachung und manueller Test
 
-Im Ordner `nas_dashboard/` liegt ein kleines PHP-Dashboard. Es braucht keine
-Datenbank und kein Docker; Nginx + PHP 8.3 reichen. Es läuft auf Synology Web
-Station (Anleitung: `nas_dashboard/SETUP.md`) oder – so betreibt es dieses
-Projekt seit 11/2026 – auf einem kleinen Linux-Server hinter einem Cloudflare
-Tunnel (`server/README.md`). Im zweiten Fall bleibt das NAS als Brücke für die
-alte Adresse (`nas_bridge/README.md`) und als Außen-Wächter
-(`cloud_watcher/README.md`). Seit dem 03.12.2026 läuft auf dem Server statt
-PHP ein einzelnes Go-Programm (`cmd/`, `internal/`, Betrieb:
-`server/README.md`, Teil „Go-Fassung“) – gleiche Adressen, gleiche Oberfläche;
-der PHP-Code bleibt bis zum Aufräumen als Vorlage im Repo. Bei jedem Push prüft GitHub
-(`.github/workflows/ci.yml`) die Go-Fassung – gofmt, `go mod tidy -diff`,
+Das Dashboard ist ein einzelnes Go-Programm, `fw-alarm` (Quelltext unter
+`cmd/` und `internal/`, die Oberfläche unter `web/` ist ins Programm
+eingebettet). Es braucht keine Datenbank, kein Docker und keinen Webserver
+davor; es läuft auf einem kleinen Linux-Server hinter einem Cloudflare
+Tunnel (Einrichtung, Einspielen, Sicherung: `server/README.md`). Das NAS zu
+Hause bleibt als Brücke für die alte Adresse (`nas_bridge/README.md`) und
+als Außen-Wächter (`cloud_watcher/README.md`). (Bis 11/2026 lief das
+Dashboard als PHP auf dem NAS, bis 03.12.2026 als PHP auf dem Server; der
+PHP-Code steht nur noch in der Git-Geschichte.) Bei jedem Push prüft GitHub
+(`.github/workflows/ci.yml`) das Programm – gofmt, `go mod tidy -diff`,
 `go vet`, staticcheck, govulncheck, `go test -race` und den Bau für
-`linux/arm64` und `windows/amd64` – und lässt die Node-Tests unter
+`linux/arm64` und `windows/amd64` –, lässt die Server-Tests unter
+`tests/backend/` gegen das gebaute Programm und die Node-Tests unter
 `tests/dashboard/`, `tests/server/` und `tests/watcher/` laufen; auf dem PC
-prüft `bash tools/check-go.sh` nur die Go-Fassung (gofmt, `go mod tidy -diff`,
+prüft `bash tools/check-go.sh` das Programm (gofmt, `go mod tidy -diff`,
 `go vet` auch für `linux/arm64`, staticcheck, govulncheck, `go test` ohne
-Race-Detektor).
+Race-Detektor) und `bash tools/test-go.sh` die Server-Tests.
 
 Funktionen:
 
@@ -540,7 +541,7 @@ Funktionen:
   Der Alarm ist dabei zeichengenau identisch mit einem echten (gleicher
   Text/Ton/Level), nur die Empfängerliste ist kürzer. Ein Warn-Banner zeigt, ob
   der ESP32 die Demo-Liste schon übernommen hat – **vorher nicht testen**.
-- **Optionaler Lese-Benutzer** (`dashboard_readonly_user` in `config.php`): sieht
+- **Optionaler Lese-Benutzer** (`dashboard_readonly_user` in `config.toml`): sieht
   Status und Empfängerliste (Keys maskiert), kann aber weder `TEST` noch
   `REAL ALARM` auslösen und die Liste nicht ändern – die Sperre greift
   serverseitig, nicht nur im Browser.
@@ -551,7 +552,8 @@ Funktionen:
   weiterhin. Umschaltbar im Dashboard (dreiteiliger Schalter
   „Laut | Stumm | Dauerhaft stumm" am Eintrag; beenden = „Laut" wählen) oder per
   persönlichem Kurzbefehl-Link, siehe Abschnitt unten. Sicherheitsnetz: Nach
-  12 Stunden (`mute_max_seconds` in `config.php`) schaltet das NAS automatisch
+  12 Stunden (im Dashboard einstellbar, Standard `mute_max_seconds` in
+  `config.toml`) schaltet der Server automatisch
   zurück auf laut, und der Offline-Wächter erinnert dich max. 1×/Tag, solange
   jemand stumm ist.
 - **Dauerhaft stumm** (Stellung „Dauerhaft stumm" des Schalters am Eintrag, nur
@@ -569,10 +571,10 @@ Funktionen:
   1×/Woche daran, wer dauerhaft stumm geschaltet ist. Einschalten geht bewusst
   **nur** im Dashboard – der öffentliche Kurzbefehl-Link kann eine dauerhafte
   Stummschaltung nur beenden, nie beginnen.
-- **Offline-Wächter** (`cron/check_offline.php`; auf dem Server ein
-  systemd-Timer, auf einem Synology-NAS der DSM-Aufgabenplaner): meldet leise
-  per Bark, wenn die Box zu lange keinen Status mehr pusht (und wenn sie wieder
-  da ist). Details in `server/README.md` bzw. `nas_dashboard/SETUP.md`.
+- **Offline-Wächter** (im Server eingebaut, ein voller Prüf-Lauf alle
+  15 Minuten, „Box offline/wieder da“ jede Minute): meldet leise per Bark,
+  wenn die Box zu lange keinen Status mehr pusht (und wenn sie wieder da
+  ist). Details in `server/README.md`.
 - **Außen-Wächter** (optional, `cloud_watcher/`): ein anderer Rechner (heute
   das NAS zu Hause, als DSM-Aufgabe) prüft den Server alle 5 Minuten von außen
   und meldet, wenn er nicht erreichbar ist – das kann der Wächter auf dem
@@ -632,11 +634,10 @@ Die ESP32-API-Basis-URL für `config.h`:
 https://dein-name.synology.me/fw_alarm/api
 ```
 
-Läuft das Dashboard direkt auf einem Synology-NAS, muss am Router nur
-**TCP-Port 443** zur Synology weitergeleitet werden (Details in
-`nas_dashboard/SETUP.md`). Für das Dashboard auf dem Server ist keine
-Portweiterleitung nötig – dort ist `REMOTE_BASE_URL` die öffentliche Adresse
-des Dashboards plus `/api` (`server/README.md`).
+(Das ist die alte Adresse, die die Brücke auf dem NAS weiterreicht.) Für das
+Dashboard auf dem Server ist keine Portweiterleitung nötig – dort ist
+`REMOTE_BASE_URL` die öffentliche Adresse des Dashboards plus `/api`
+(`server/README.md`).
 
 ### Design
 
@@ -651,7 +652,7 @@ type=TEST
 
 Jeder Befehl bekommt auf dem NAS eine monotone ID. Der ESP32 schickt pro Poll eine
 Nonce, die das NAS spiegeln muss; alte Antworten mit falscher Nonce werden
-verworfen. Beim Poll wird ein `pending` Befehl unter Dateisperre sofort als
+verworfen. Beim Poll wird ein `pending` Befehl sofort und gesichert als
 `delivered` markiert; der ESP32 führt nur IDs aus, die größer als die zuletzt im
 laufenden Boot gesehene ID sind, und schickt danach eine ACK. Alte oder bereits
 ausgelieferte Kommandos werden nicht erneut gesendet. Diese Entscheidung schützt
@@ -670,12 +671,12 @@ würden dauernd fehlschlagen). So bleibt der manuelle TEST flott, ohne bei
 NAS-Ausfall die Relais-Erkennung oder den Bark-Alarmweg zu blockieren. Das
 Dashboard markiert die Box nach 180 Sekunden ohne Status-Push als offline.
 
-Die Laufzeitdateien (Status, Befehle, Log) speichert das NAS als `*.php` mit
-einer Guard-Zeile am Anfang: Nginx liefert sie dadurch nie als statische Datei
-aus, sondern übergibt sie an PHP, das sofort mit 404 abbricht. Das ist nötig,
-weil Synology Web Station Nginx nutzt und `.htaccess`-Regeln ignoriert.
+Zustand, Verlauf und Laufzeitdaten speichert der Server in einem eigenen
+Ordner außerhalb von allem, was er ausliefert (`/var/lib/fw-alarm`); er
+antwortet nur auf die Adressen seiner festen Tabelle, alles andere ist 404.
 
-TLS läuft über HTTPS/Let's Encrypt auf der Synology. Der ESP32 nutzt wie beim
+TLS beendet Cloudflare vor dem Server (bzw. bis zum Flashen das
+Let's-Encrypt-Zertifikat der Synology für die Brücke). Der ESP32 nutzt wie beim
 Bark-Pfad `setInsecure()`, weil das auf Mikrocontrollern robuster gegen
 Root-CA-/Uhrzeit-Probleme ist. Authentifiziert wird trotzdem: ESP32-Endpunkte
 prüfen ein langes Maschinen-Token (nur per POST), das Dashboard nutzt ein
@@ -692,10 +693,9 @@ separates Login mit Passwort-Hash und CSRF-Schutz.
 | **`config.h: No such file`** | Du hast noch keine `config.h`. Kopiere `config.example.h` → `config.h`. |
 | **WLAN verbindet nicht** | SSID/Passwort prüfen (Groß/Klein!). ESP32 kann **nur 2,4-GHz-WLAN**, **kein** reines 5-GHz. Ggf. im Router ein 2,4-GHz-Netz aktivieren. |
 | **Bark-POST liefert nicht HTTP 200** | Im Monitor erscheint z. B. `HTTP 400/404`. → Device-Key falsch/Tippfehler. `HTTP -1`/`-11` → kein Internet/Timeout. |
-| **Dashboard bleibt OFFLINE** | Prüfe `REMOTE_BASE_URL` und `REMOTE_MACHINE_TOKEN`. Ruft die Box noch die alte NAS-Adresse auf: zuerst die Brücke auf dem NAS prüfen (`nas_bridge/README.md`). Auf dem Server: `bash server/check.sh` und die Schreibrechte des Datenordners (`server/README.md`); beim Betrieb auf einem Synology-NAS: HTTPS-Zertifikat, Portweiterleitung TCP 443 und Schreibrechte für `data_dir` in `nas_dashboard/config.php`. Ist dort `box_device_id` gesetzt, muss es exakt `REMOTE_DEVICE_ID` aus `config.h` entsprechen – sonst gilt die Box als „fremdes Board". |
+| **Dashboard bleibt OFFLINE** | Prüfe `REMOTE_BASE_URL` und `REMOTE_MACHINE_TOKEN`. Ruft die Box noch die alte NAS-Adresse auf: zuerst die Brücke auf dem NAS prüfen (`nas_bridge/README.md`). Auf dem Server: `bash server/check.sh public https://alarm.tunero.dev` und `sudo -u fwalarm fw-alarm health` (`server/README.md`). Ist in `config.toml` `box_device_id` gesetzt, muss es exakt `REMOTE_DEVICE_ID` aus `config.h` entsprechen – sonst gilt die Box als „fremdes Board". |
 | **Dashboard-Befehl bleibt „delivered"** | Der ESP32 hat den Befehl vom NAS abgeholt, aber die ACK kam nicht zurück. Aus Sicherheitsgründen wird dieselbe ID nicht erneut ausgeliefert; bei Bedarf neuen Befehl senden. |
 | **Dashboard-Befehl wird „expired"** | Der ESP32 hat innerhalb der TTL (Standard 5 min) nicht gepollt – Box offline? Absichtliches Verhalten: Ein liegengebliebener Befehl darf nicht Stunden später noch ausgeführt werden. |
-| **REAL ALARM meldet „PHP-cURL fehlt“** | Auf dem Server: `sudo apt install php8.3-curl`, dann `sudo systemctl reload php8.3-fpm`. Auf einem Synology-NAS: DSM → Web Station → PHP-Profil bearbeiten → Erweiterung `curl` aktivieren. |
 | **Nachricht kommt, aber leise / kein Alarm bei Stumm** | „**Kritische Hinweise**" für Bark im iPhone **nicht** aktiviert (siehe Abschnitt 4). Das ist der häufigste Fehler! |
 | **Alarm löst „grundlos" aus** | Eingang schwingt/prellt. `DEBOUNCE_MS` erhöhen (z. B. 500). Verkabelung/Masseverbindung prüfen. |
 | **Ständige Neustarts** | Watchdog schlägt an, weil etwas blockiert (oft schlechtes WLAN). `WDT_TIMEOUT_S` testweise erhöhen und Monitor beobachten. |
@@ -728,8 +728,7 @@ separates Login mit Passwort-Hash und CSRF-Schutz.
 - ✅ NTP-Zeitstempel in Nachrichten + feste Heartbeat-Uhrzeit; Heartbeat wird
   bei Fehlversuch nach 5 min wiederholt statt erst am nächsten Tag.
 - ✅ Optionaler zweiter Eingangs-Pin (`RELAY_PIN2_ENABLED`).
-- ✅ Optionales Dashboard (auf dem Server als Go-Programm; die PHP-Fassung
-  lief alternativ auf einem Synology-NAS) mit Status-Push, Command-Polling, separatem
+- ✅ Optionales Dashboard (ein Go-Programm auf dem Server) mit Status-Push, Command-Polling, separatem
   Maschinen-Token, Dashboard-Login und höchstens-einmal-Auslieferung pro Command-ID;
   Befehle verfallen per TTL und sind abbrechbar.
 - ✅ Manueller `REAL ALARM` direkt vom Server an Bark – unabhängig vom ESP32, als
@@ -737,7 +736,7 @@ separates Login mit Passwort-Hash und CSRF-Schutz.
 - ✅ Empfängerverwaltung im Dashboard (versioniert, für beide Alarmwege, vom ESP32
   automatisch in den NVS-Flash übernommen) plus **Demo-Modus** und optionaler
   **Lese-Benutzer**.
-- ✅ **Offline-Wächter** (`cron/check_offline.php`): meldet leise per Bark,
+- ✅ **Offline-Wächter** (im Server eingebaut): meldet leise per Bark,
   wenn die Box zu lange schweigt bzw. wieder da ist (Dead-Man's-Switch auf dem
   Server).
 - ✅ **Außen-Wächter** (`cloud_watcher/`, läuft als DSM-Aufgabe auf dem NAS):
@@ -769,6 +768,6 @@ Risiko. Nochmals: **Zusatz, kein Ersatz** für die offizielle Melder-Alarmierung
 
 Das Repository enthält **keine Geheimnisse** – WLAN-Zugang, Bark-Keys, Tokens und
 Passwort-Hashes stehen ausschließlich in den lokalen, per `.gitignore`
-ausgeschlossenen Dateien `config.h` bzw. `config.php` und – beim Außen-Wächter –
+ausgeschlossenen Dateien `config.h` bzw. `config.toml` (nur auf dem Server) und – beim Außen-Wächter –
 in dessen `fw-alarm-watch.conf` auf dem Rechner, der ihn ausführt. Lege dir diese
 aus den mitgelieferten `*.example*`-Vorlagen an.

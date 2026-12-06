@@ -4,8 +4,14 @@ Stand: 17.11.2026 – vom Nutzer freigegeben, nach einer unabhängigen
 Durchsicht überarbeitet (§16); die Durchsicht des Plans hat einzelne Punkte
 nachgeschärft (§17). Nachgezogen am 01.12.2026 auf den gebauten Stand
 (Aufgaben 1–32 des Plans): Wo der Bau anders entschied, steht es an Ort und
-Stelle mit dem Grund, §18 listet alles. Offen sind Sicherheits-Durchsicht,
-Probe auf der VM, Umschalten und Aufräumen (§12.4–6). Ersetzt den ersten Entwurf vom 16.11. (getreue
+Stelle mit dem Grund, §18 listet alles. **Status 06.12.2026:** Sicherheits-
+Durchsicht, Probe auf der VM und Umschalten (§12.4–5) sind erledigt –
+`fw-alarm` bedient das Dashboard seit dem 03.12.2026; im Repo ist die
+PHP-Fassung entfernt, `server/go/` heißt `server/`, `nas_dashboard/` heißt
+`web/` (Aufgabe 37). Offen vom Aufräumen (§12.6): der Umzug auf den
+Unix-Socket und das Entfernen von Nginx und PHP auf der VM (Runbook:
+`server/README.md`). Pfade und Namen unten sind die zur Zeit des Entwurfs.
+Ersetzt den ersten Entwurf vom 16.11. (getreue
 Übertragung der PHP-Fassung auf demselben Datenordner; er steht samt seinem
 Plan in der Git-Historie). Plan dazu:
 `docs/superpowers/plans/2026-11-17-go-server-neubau.md`. Betrifft nur die

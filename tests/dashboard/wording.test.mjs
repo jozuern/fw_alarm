@@ -56,12 +56,10 @@ test('kein sichtbarer Text nennt den alten Aufbau', () => {
 
 // Kein sichtbarer Text der Oberfläche nennt den Wächter-Timer oder
 // config.php (die Datei heißt config.toml). Ebenso die Go-Quellen, deren
-// Texte den Browser oder Bark erreichen. Ausgenommen sind die Erklärungen
-// der Konfigurationsvorlage (internal/config/write.go – sie landen als
-// Kommentar in config.toml: „Vorhandene bcrypt-Hashes aus config.php …“).
-const phpNamedOnPurpose = (f) => f === 'internal/config/write.go';
+// Texte den Browser oder Bark erreichen – auch die Erklärungen der
+// Konfigurationsvorlage (internal/config/write.go, Kommentare in config.toml).
 test('kein sichtbarer Text der Oberfläche und der Go-Fassung nennt Wächter-Timer oder config.php', () => {
-  const scanned = [...sources, ...goSources.filter((f) => !phpNamedOnPurpose(f))];
+  const scanned = [...sources, ...goSources];
   assert.ok(scanned.filter((f) => f.endsWith('.go')).length >= 50, `nur ${scanned.length} Dateien`);
   const hits = [];
   for (const rel of scanned) {
