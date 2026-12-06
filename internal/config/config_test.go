@@ -1089,9 +1089,10 @@ func TestSendGuardEndsThreeHoursAfterLoad(t *testing.T) {
 	}
 }
 
-// FW_ALARM_REQUIRE_BARK_HOST (die Probe-Unit setzt sie, Prüfung B-04): Ist
-// sie gesetzt, ist jede Fassung fehlerhaft, deren WIRKSAMES bark_host anders
-// lautet – auch eine ohne bark_host (dann gälte der Standard api.day.app),
+// FW_ALARM_REQUIRE_BARK_HOST (die Probe-Unit des Umschaltens setzte sie,
+// Prüfung B-04): Ist sie gesetzt, ist jede Fassung fehlerhaft, deren
+// WIRKSAMES bark_host anders lautet – auch eine ohne bark_host (dann gälte
+// der Standard api.day.app),
 // auch eine, in der die Zeile nur in einem mehrzeiligen Text steht.
 func TestRequireBarkHost(t *testing.T) {
 	const closed = `"http://127.0.0.1:9"`

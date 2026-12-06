@@ -188,7 +188,14 @@ Go-Code.
 - Prüf-Lauf im Server (`internal/watch`, früher `cron/check_offline.php`
   per Timer): voller Lauf 60 s nach dem Start, dann alle
   `check_interval_seconds` (900) und bei `fw-alarm check` – Abschnitte in
-  fester Reihenfolge (Außen-Wächter zuletzt), die drei Ausfall-Abläufe
+  fester Reihenfolge (Außen-Wächter zuletzt, `internal/watch/checks.go`).
+  Jeder Lauf ergibt EINE Zeile aus Kennwörtern (`WEB_OK`, `WEB_FAIL`,
+  `NOTIFIED_OFFLINE`, `STILL_OFFLINE`, `WATCHER_SILENT`, `SEND_FAILED`,
+  `OHNE_PUSH …` usw., gebildet in den Abschnitten unter `internal/watch/`):
+  Ausgabe von `fw-alarm check` und im Journal (`Prüf-Lauf zeile=…`). Die
+  Kennwörter sind dieselben wie beim früheren PHP-Wächter und bleiben
+  stabil – die tägliche Prüfung, `server/README.md` („Betrieb“) und
+  `tests/backend/go-watch.test.mjs` suchen danach; die drei Ausfall-Abläufe
   getrennt in `selfcheck.go`/`offline.go`/`outside.go`; jede Minute nur „Box
   offline/wieder da“; nach gescheitertem Versand frühestens 15 min später;
   Lebenszeichen jede Minute in `runtime.json`, nach einer Auszeit > 90 s
@@ -384,17 +391,18 @@ auf dem NAS deshalb in `/volume1/@fw_alarm_watch`, NIE in den Freigaben
 Es ruft alle 5 min `api/alive.php` über die ÖFFENTLICHE Adresse des Dashboards
 auf und meldet per Bark an den Status-Key, wenn es von außen nicht erreichbar
 ist (3 Fehlschläge in Folge) oder der Prüf-Lauf dort > 45 min nicht lief.
-Gegenrichtung: `api/alive.php` (`internal/alive`) merkt sich jeden Aufruf
-(flüchtig in `runtime.json`), der Prüf-Lauf des Servers meldet eine
-verstummte VM (Art `outside_watcher`, nur vorhanden, wenn
-`watcher_token_sha256` gesetzt ist; schweigt, solange der Speicher-Selbsttest
-scheitert – dann kann der Server nichts sichern, und die Schuld läge bei
-ihm). Die drei Ausfall-Abläufe im Prüf-Lauf (Server selbst, Box,
+Gegenrichtung: `api/alive.php` (`internal/alive`) merkt sich jeden gültigen
+Aufruf (im Speicher, flüchtig nach `runtime.json` gesichert), der Prüf-Lauf
+des Servers meldet eine verstummte VM (Art `outside_watcher`, nur vorhanden,
+wenn `watcher_token_sha256` gesetzt ist – `notify.OutsideWatcherConfigured`;
+anders als in PHP gibt es KEINE Stummschaltung bei kaputter Platte:
+`alive.php` merkt sich jeden Aufruf im Speicher, auch wenn das Sichern
+klemmt). Die drei Ausfall-Abläufe im Prüf-Lauf (Server selbst, Box,
 Außen-Wächter: `internal/watch/selfcheck.go`, `offline.go`, `outside.go`)
 folgen denselben Regeln, sind aber bewusst getrennt geblieben (eigene
-Zustandsschlüssel; „Box OFFLINE“ ist die wichtigste Meldung, der
-Selbsttest läuft trotzdem davor, weil der Box-Text von ihm abhängt) –
-Regeländerungen in allen drei Abschnitten nachziehen. Nach einer Auszeit
+Merker; „Box OFFLINE“ ist die wichtigste Meldung; der Speicher-Selbsttest
+läuft als erster Abschnitt, „Box OFFLINE“ gibt aber nie dem Server die
+Schuld) – Regeländerungen in allen drei Abschnitten nachziehen. Nach einer Auszeit
 des Servers zählt die Stille der VM erst ab dem Wiederanlauf. Regeln: eigenes Token (`watcher_token_sha256`,
 nur POST), NIE das Maschinen-Token der Box (die VM darf weder Status fälschen
 noch Befehle abholen); `alive.php` bleibt schlicht (Antwort aus dem
@@ -403,7 +411,8 @@ Speicher, wartet nie auf Platte oder Bark), sichert nebenher und meldet
 wenn `watcher_token_sha256` gleich `machine_token_sha256` ist. Die VM schickt
 `bark_failed_at` mit (ihre eigenen Bark-Meldungen scheitern → Dashboard
 warnt), `alive.php` liefert zusätzlich `cron_configured` (bark_key_status
-gesetzt) und `nas_send_failed` (letzte Admin-Meldung des NAS gescheitert) –
+gesetzt) und `nas_send_failed` (letzte Meldung des Prüf-Laufs gescheitert,
+seitdem keine angenommen) –
 das Skript muss mit älteren `alive.php`-Ständen ohne diese Zeilen
 weiterlaufen. Kann die VM ihren Zustand nicht speichern, ruft sie
 `alive.php` gar nicht erst auf (dann greift die Gegenüberwachung).

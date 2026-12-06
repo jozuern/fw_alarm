@@ -257,7 +257,15 @@ sudo -u fwalarm fw-alarm check           # einen Prüf-Lauf jetzt
 journalctl -u fw-alarm -n 50             # was zuletzt geschah
 journalctl -u cloudflared -n 50          # Tunnel
 sudo bash ~/fw-server/check.sh local     # alles prüfen (nur PASS = gut)
+# Prüf-Läufe seit gestern, bei denen etwas nicht klappte (leer = gut):
+journalctl -u fw-alarm --since yesterday -o cat | grep -E 'SEND_FAILED|WEB_FAIL'
 ```
+
+Jeder Prüf-Lauf schreibt EINE Zeile aus festen Kennwörtern ins Journal
+(`Prüf-Lauf zeile=…`, dieselbe Zeile gibt `fw-alarm check` aus): z. B.
+`WEB_OK`, `NOTIFIED_OFFLINE`, `SEND_FAILED` (eine Meldung kam nicht bei
+Bark an), `WEB_FAIL` (Speichern scheitert), `OHNE_PUSH …` (Meldung im
+Dashboard abgeschaltet).
 
 ### Was `fw-alarm health` sagt
 

@@ -24,7 +24,6 @@ import { join } from 'node:path';
 if (process.env.FW_BACKEND && process.env.FW_BACKEND !== 'go') {
   throw new Error(`FW_BACKEND="${process.env.FW_BACKEND}": es gibt nur noch den Go-Server (FW_BACKEND weglassen oder "go")`);
 }
-const BACKEND_KIND = 'go';
 
 export const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 export const now = () => Math.floor(Date.now() / 1000);
@@ -478,12 +477,10 @@ function contractHelpers(kind, part, impl, inputs) {
 //
 // Der Treiber wird erst hier geladen: harness-go.mjs importiert aus dieser
 // Datei, nie umgekehrt.
-const DRIVERS = {
-  go: async () => {
-    const mod = await import('./harness-go.mjs');
-    return { start: mod.startGo };
-  },
-};
+async function loadGoDriver() {
+  const mod = await import('./harness-go.mjs');
+  return { start: mod.startGo };
+}
 
 // Was der Treiber liefern muss (neben state und storage); fehlt etwas,
 // scheitert schon der Start.
@@ -499,11 +496,8 @@ function checkDriver(kind, driver) {
 }
 
 export async function startBackend(options = {}) {
-  const kind = BACKEND_KIND;
-  if (!DRIVERS[kind]) {
-    throw new Error(`Unbekanntes FW_BACKEND "${kind}" (vorhanden: ${Object.keys(DRIVERS).join(', ')})`);
-  }
-  const loaded = await DRIVERS[kind]();
+  const kind = 'go'; // nur für Fehlermeldungen
+  const loaded = await loadGoDriver();
   const root = mkdtempSync(join(tmpdir(), 'fw-backend-'));
   const bark = await startBarkMock();
   let driver;
