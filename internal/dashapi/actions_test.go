@@ -3,15 +3,12 @@ package dashapi
 import (
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 )
 
-// Die Tabelle aller Aktionen: Namen, Reihenfolge und die drei Regeln wie
-// DASHBOARD_ACTIONS in nas_dashboard/dashboard_api.php – einmal als Abschrift
-// hier, einmal aus dem PHP-Code selbst gelesen (der zweite Teil geht mit der
-// PHP-Fassung, Aufgabe 37).
+// Die Tabelle aller Aktionen: Namen, Reihenfolge und die drei Regeln, als
+// Abschrift hier festgehalten.
 func TestActionTable(t *testing.T) {
 	want := []rule{
 		{"status", false, false, false},
@@ -48,59 +45,6 @@ func TestActionTable(t *testing.T) {
 		got, ok := actions.lookup(w.name)
 		if !ok || got.Post != w.post || got.CSRF != w.csrf || got.Admin != w.admin {
 			t.Errorf("%s: im Register %+v %v", w.name, got, ok)
-		}
-	}
-
-	src := phpSource(t, "dashboard_api.php")
-	block, ok := phpBlock(src, "const DASHBOARD_ACTIONS = [\n", "\n];\n")
-	if !ok {
-		t.Fatal("DASHBOARD_ACTIONS nicht gefunden")
-	}
-	row := regexp.MustCompile(`^\s*'([a-z_]+)'\s*=> \['post' => (true|false), 'csrf' => (true|false), 'admin' => (true|false)\],$`)
-	var php []rule
-	for _, line := range strings.Split(block, "\n")[1:] {
-		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "//") {
-			continue
-		}
-		m := row.FindStringSubmatch(line)
-		if m == nil {
-			t.Fatalf("Zeile in DASHBOARD_ACTIONS nicht lesbar: %q", line)
-		}
-		php = append(php, rule{m[1], m[2] == "true", m[3] == "true", m[4] == "true"})
-	}
-	if len(php) != len(table) {
-		t.Fatalf("PHP: %d Aktionen, Go: %d", len(php), len(table))
-	}
-	for i := range php {
-		if php[i] != table[i] {
-			t.Errorf("Zeile %d: PHP %+v, Go %+v", i, php[i], table[i])
-		}
-	}
-}
-
-// phpBlock: der Text ab open bis vor das erste close danach; false, wenn
-// eines fehlt – dann scheitert der Test mit seiner Meldung, statt beim
-// Zerschneiden abzustürzen (etwa nach einer Umbenennung im PHP-Code).
-func phpBlock(src, open, close string) (string, bool) {
-	start := strings.Index(src, open)
-	if start < 0 {
-		return "", false
-	}
-	end := strings.Index(src[start:], close)
-	if end < 0 {
-		return "", false
-	}
-	return src[start : start+end], true
-}
-
-func TestPHPBlock(t *testing.T) {
-	src := "a\nconst X = [\n  1,\n];\nb"
-	if got, ok := phpBlock(src, "const X = [\n", "\n];\n"); !ok || got != "const X = [\n  1," {
-		t.Errorf("gefunden: %q %v", got, ok)
-	}
-	for _, m := range [][2]string{{"const Y = [\n", "\n];\n"}, {"const X = [\n", "\n);\n"}, {"b", "a"}} {
-		if got, ok := phpBlock(src, m[0], m[1]); ok || got != "" {
-			t.Errorf("%q … %q: %q %v", m[0], m[1], got, ok)
 		}
 	}
 }
@@ -146,7 +90,6 @@ const (
 	body400      = `{"ok":false,"message":"Unbekannte Aktion."}`
 	bodyCSRF     = `{"ok":false,"code":"csrf","message":"Sicherheits-Token veraltet \u2013 Seite neu laden. Aktion wurde NICHT ausgef\u00fchrt."}`
 	bodyReadonly = `{"ok":false,"code":"readonly","message":"Nur Lesezugriff: Dieser Benutzer darf nichts ausl\u00f6sen oder \u00e4ndern."}`
-	body501      = `{"ok":false,"message":"Noch nicht gebaut."}`
 )
 
 // Die Prüfung vor jedem Handler, Schritt für Schritt: jeder Aufruf verletzt
@@ -163,13 +106,6 @@ func TestAccessOrder(t *testing.T) {
 		}
 		x.W.WriteHeader(http.StatusTeapot)
 	})
-	// Seit Aufgabe 16 hat jede Lese-Aktion ihren Handler – für den Fall
-	// "Lese-Aktion noch ohne Handler" wird einer für die Dauer des Tests
-	// weggenommen.
-	withHandle(t, "settings_list", nil)
-	// Ebenso seit Aufgabe 20 jede ändernde Aktion: für "Aktion noch ohne
-	// Handler" wird alarm weggenommen.
-	withHandle(t, "alarm", nil)
 	tok := func(s string) [2]string { return [2]string{"X-CSRF-Token", s} }
 	add := url.Values{"action": {"keys_add"}}
 	cases := []struct {
@@ -192,8 +128,6 @@ func TestAccessOrder(t *testing.T) {
 		{"Token der anderen Sitzung", req("POST", "", add, admin, tok(readerSess.CSRF)), 403, bodyCSRF},
 		{"Lese-Rolle mit Token", req("POST", "", add, reader, tok(readerSess.CSRF)), 403, bodyReadonly},
 		{"Lese-Rolle, admin-Aktion per GET", req("GET", "action=notify_list", nil, reader), 403, bodyReadonly},
-		{"Admin, Aktion noch ohne Handler", req("POST", "", url.Values{"action": {"alarm"}}, admin, tok(adminSess.CSRF)), 501, body501},
-		{"Admin, Lese-Aktion noch ohne Handler", req("GET", "action=settings_list", nil, admin), 501, body501},
 	}
 	for _, tc := range cases {
 		rec := b.serve(tc.r)

@@ -74,8 +74,8 @@ var table = []rule{
 	{"false_alarm", true, true, true},
 }
 
-// registry hält zu jeder Zeile der Tabelle ihre Regeln und – sobald eine
-// Aufgabe sie gebaut hat – ihren Handler.
+// registry hält zu jeder Zeile der Tabelle ihre Regeln und ihren Handler
+// (Register, aus dem init der Datei, die die Aktion baut).
 type registry struct {
 	mu   sync.RWMutex
 	rows map[string]*Action
@@ -118,6 +118,17 @@ func (g *registry) register(name string, a Action) {
 	row.Handle = a.Handle
 }
 
+// mustBeComplete: Abbruch, wenn eine Aktion der Tabelle keinen Handler hat.
+func (g *registry) mustBeComplete() {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	for _, r := range table {
+		if g.rows[r.name].Handle == nil {
+			panic(fmt.Sprintf("dashapi: Aktion %q ohne Handler", r.name))
+		}
+	}
+}
+
 // lookup liefert eine Abschrift der Aktion name; false: nicht in der Tabelle.
 func (g *registry) lookup(name string) (Action, bool) {
 	g.mu.RLock()
@@ -139,7 +150,6 @@ var (
 		{Key: "message", Value: "Sicherheits-Token veraltet – Seite neu laden. Aktion wurde NICHT ausgeführt."}}
 	answerReadonly = web.Object{{Key: "ok", Value: false}, {Key: "code", Value: "readonly"},
 		{Key: "message", Value: "Nur Lesezugriff: Dieser Benutzer darf nichts auslösen oder ändern."}}
-	answerNotBuilt = web.Object{{Key: "ok", Value: false}, {Key: "message", Value: "Noch nicht gebaut."}}
 )
 
 // Handler ist dashboard_api.php. Vor jeder Aktion, in dieser Reihenfolge
@@ -154,8 +164,12 @@ var (
 //  5. CSRF: Token aus der Kopfzeile X-CSRF-Token – ist sie da, zählt nur sie,
 //     auch leer –, sonst aus dem Feld csrf; passt es nicht → 403 "csrf".
 //  6. Rolle: Admin-Aktion, aber Lese-Rolle → 403 "readonly".
-//  7. Noch nicht gebaut (Handle fehlt) → 501.
+//
+// Jede Aktion der Tabelle hat ihren Handler; fehlt einer, ist das ein Fehler
+// im Aufbau des Programms – Abbruch beim Bau des Handlers, nicht eine Panik
+// bei der ersten Anfrage.
 func Handler(c *core.Core) web.Handler {
+	actions.mustBeComplete()
 	return func(w http.ResponseWriter, r *http.Request) {
 		f, ok := web.ParseForm(w, r)
 		if !ok {
@@ -177,8 +191,6 @@ func Handler(c *core.Core) web.Handler {
 			web.JSON(w, http.StatusForbidden, answerCSRF)
 		case a.Admin && s.Role != "admin":
 			web.JSON(w, http.StatusForbidden, answerReadonly)
-		case a.Handle == nil:
-			web.JSON(w, http.StatusNotImplemented, answerNotBuilt)
 		default:
 			a.Handle(&Ctx{Core: c, W: w, R: r, Form: f, Sess: s})
 		}

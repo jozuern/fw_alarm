@@ -4,7 +4,6 @@
 package textde
 
 import (
-	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -52,19 +51,8 @@ func OutageDuration(minutes int) string {
 // Empfängerliste oder ein Feld der Box kann so weder Zeilen einschieben
 // noch eine Steuerfolge des Terminals auslösen noch Text verdreht anzeigen
 // (Prüfung B-12, Nachprüfung RR-4) – wichtig, wo root die Ausgabe liest
-// (check-state --list, health, import-php).
+// (check-state --list, health).
 func OneLine(s string) string { return strings.Map(terminalSafe, s) }
-
-// Lines ist OneLine für mehrzeilige Ausgaben: Zeilenumbrüche (\n) bleiben,
-// alles andere wie bei OneLine.
-func Lines(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\n' {
-			return r
-		}
-		return terminalSafe(r)
-	}, s)
-}
 
 func terminalSafe(r rune) rune {
 	switch {
@@ -72,18 +60,4 @@ func terminalSafe(r rune) rune {
 		return ' '
 	}
 	return r
-}
-
-// LineWriter schreibt alles, was durch ihn geht, nach Lines gefiltert in w
-// – für Ausgaben, in denen Texte aus Dateien stehen. Jeder Write muss ganze
-// Zeichen enthalten (fmt.Fprintf und slog schreiben je Aufruf einmal).
-func LineWriter(w io.Writer) io.Writer { return lineWriter{w} }
-
-type lineWriter struct{ w io.Writer }
-
-func (l lineWriter) Write(p []byte) (int, error) {
-	if _, err := io.WriteString(l.w, Lines(string(p))); err != nil {
-		return 0, err
-	}
-	return len(p), nil
 }

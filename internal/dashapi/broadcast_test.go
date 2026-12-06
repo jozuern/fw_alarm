@@ -697,14 +697,21 @@ func TestEmergencyDemoRescueShowsDemo(t *testing.T) {
 	})
 }
 
-// Jede Aktion der Tabelle hat ihren Handler – keine antwortet mehr "Noch
-// nicht gebaut".
+// Jede Aktion der Tabelle hat ihren Handler; fehlte einer, bräche schon der
+// Bau des Handlers ab.
 func TestNoUnbuiltActionLeft(t *testing.T) {
 	for _, r := range table {
 		if a, ok := actions.lookup(r.name); !ok || a.Handle == nil {
 			t.Errorf("Aktion %q ohne Handler", r.name)
 		}
 	}
+	withHandle(t, "alarm", nil)
+	defer func() {
+		if recover() == nil {
+			t.Error("Handler ohne Abbruch gebaut, obwohl alarm keinen Handler hat")
+		}
+	}()
+	Handler(nil)
 }
 
 // Felder, Antwort und Verlauf eines Alarms und einer Entwarnung: laut mit

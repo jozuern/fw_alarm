@@ -74,12 +74,6 @@ func VerifyPassword(hash, pw string) bool {
 // die Anmeldung (ein unbrauchbarer Hash wird nie geprüft, web/verify.go).
 func PasswordHashUsable(hash string) bool { return judgeHash(hash) == hashUsable }
 
-// PasswordHashTooExpensive: ein Hash in richtiger Form, aber über den
-// Obergrenzen – die Vorab-Prüfung der Übernahme nennt ihn (der Admin macht
-// dann mit fw-alarm hash-password einen neuen; die Übernahme ändert nie einen
-// Hash).
-func PasswordHashTooExpensive(hash string) bool { return judgeHash(hash) == hashTooExpensive }
-
 // hashVerdict: brauchbar, keine erkennbare Form (Klartext, anderes
 // Verfahren, kaputt) oder in der Form richtig, aber über den Obergrenzen.
 type hashVerdict int

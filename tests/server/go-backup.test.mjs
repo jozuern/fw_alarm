@@ -217,10 +217,24 @@ test('lehnt das lokale check-state die state.json ab, ist das keine Sicherung', 
 // Mit dem echten Programm (bin/fw-alarm aus tools/test-go.sh), wenn es gebaut ist.
 const realBin = ['fw-alarm', 'fw-alarm.exe'].map((n) => join(repoRoot, 'bin', n)).find((p) => existsSync(p));
 test('mit dem echten bin/fw-alarm: eine gültige state.json zählt, eine abgeschnittene nicht', { skip: realBin ? false : 'bin/fw-alarm nicht gebaut (bash tools/test-go.sh)' }, () => {
-  // Die Vergleichsdatei der Übernahme (erfundene Daten); ihr Platzhalter für
-  // einen neu vergebenen Stumm-Token wird ein gültiger Token.
-  const good = Buffer.from(readFileSync(join(repoRoot, 'internal/phpimport/testdata/expected/state.json'), 'utf8')
-    .replace('"mute_token": "NEU"', '"mute_token": "tokneu000002"'));
+  // Ein vollständiger Zustand mit erfundenen Daten.
+  const recipient = {
+    id: 1, key: 'annakey0001erfunden', label: 'Anna Probe', phone: '', added_at: 1787385600, muted: false,
+    muted_at: 0, mute_volume: 0, mute_permanent: false, mute_token: 'tokanna00001',
+  };
+  const command = {
+    id: 7, type: 'TEST', state: 'acked', created_at: 1795161000, created_by: 'admin', demo_changed_at: 0,
+    delivered_at: 1795161010, delivered_to: 'fw-box-1', acked_at: 1795161012, acked_by: 'fw-box-1',
+    ack_result: 'executed', ack_message: '', cancelled_at: 0, cancelled_by: '', cancel_reason: '', expired_at: 0,
+  };
+  const good = Buffer.from(JSON.stringify({
+    schema: 1, keys_version: 15, next_id: 2, recipients: [recipient],
+    demo: { enabled: false, key_id: 0, key: '', label: '', changed_at: 1794729600, by: 'admin' },
+    settings: { mute_max_seconds: 14400 },
+    notify: { global: {}, types: { box_offline: { enabled: '1', offline_after_s: '900' } } },
+    commands: { next_id: 8, current: command, recent_types: [{ id: 7, type: 'TEST' }] },
+    outbox: [],
+  }, null, 2) + '\n');
   for (const [state, want] of [[good, 0], [good.subarray(0, good.length - 20), 1]]) {
     const t = setup();
     writeFileSync(join(t.vm, 'var/lib/fw-alarm/state.json'), state);
