@@ -91,7 +91,7 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 	}
 	s := &Store{dir: dir, fsys: fsys, clk: clk, log: log,
 		slot: make(chan struct{}, 1), pruneKick: make(chan struct{}, 1), pkSlot: make(chan struct{}, 1), stop: make(chan struct{})}
-	for _, ok := range []*atomic.Bool{&s.saved.durable, &s.saved.volatile, &s.saved.sessions, &s.saved.rescue, &s.saved.history} {
+	for _, ok := range []*atomic.Bool{&s.saved.durable, &s.saved.volatile, &s.saved.sessions, &s.saved.rescue, &s.saved.history, &s.saved.passkeys} {
 		ok.Store(true)
 	}
 	s.initWriters()

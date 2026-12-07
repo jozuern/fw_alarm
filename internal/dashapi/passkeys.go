@@ -336,7 +336,9 @@ func handlePasskeyRegister(x *Ctx) {
 // handlePasskeyDelete (POST, id): löscht einen Passkey, den die Sitzung
 // sehen darf (sonst 404 not_found, wie eine unbekannte id) – erst sichern,
 // dann gelten. Sitzungen mit diesem Passkey gelten ab da nicht mehr
-// (web.Resume). Danach Verlauf passkey_removed und Meldung passkey_changed →
+// (web.Resume) und fallen gleich danach aus sessions.json
+// (web.EndPasskeySessions, nur diese – Passwort-Sitzungen und die anderer
+// Passkeys bleiben). Danach Verlauf passkey_removed und Meldung passkey_changed →
 // {ok, ended_own_session}: true, wenn es der Passkey dieser Sitzung war (die
 // Oberfläche ist dann abgemeldet).
 func handlePasskeyDelete(x *Ctx) {
@@ -357,7 +359,10 @@ func handlePasskeyDelete(x *Ctx) {
 		var err error
 		removed, err = d.Remove(id)
 		return err
-	}, func(*model.Passkeys) { passkeyChanged(c, false, removed, by) })
+	}, func(*model.Passkeys) {
+		web.EndPasskeySessions(c, removed.ID)
+		passkeyChanged(c, false, removed, by)
+	})
 	switch {
 	case err == nil:
 		web.JSON(x.W, http.StatusOK, web.Object{{Key: "ok", Value: true},

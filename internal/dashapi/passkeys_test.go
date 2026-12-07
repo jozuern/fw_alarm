@@ -677,6 +677,37 @@ func TestPasskeyDeleteOwn(t *testing.T) {
 	}
 }
 
+// Löschen nimmt die Sitzungen des Passkeys gleich aus sessions.json – nicht
+// erst, wenn sie sich wieder melden: Wäre passkeys.json nach einem
+// Neustart nicht lesbar, lebten sie sonst wieder auf. Passwort-Sitzungen
+// und Sitzungen anderer Passkeys bleiben.
+func TestPasskeyDeleteDropsSessions(t *testing.T) {
+	b := pkBench(t)
+	admin := b.admin()
+	gone := admin.pkAdd("iPhone", pkAdminPass)
+	kept := admin.pkAdd("iPad", pkAdminPass)
+	first, second, other := b.pkLogin(gone), b.pkLogin(gone), b.pkLogin(kept)
+	byPasskey := func() map[string]int {
+		out := map[string]int{}
+		for _, s := range b.c.Store.Sessions().Sessions {
+			out[s.PasskeyID]++
+		}
+		return out
+	}
+	if got := byPasskey(); got[gone.id] != 2 || got[kept.id] != 1 || got[""] != 1 {
+		t.Fatalf("vorher: %v", got)
+	}
+	if a := admin.pkDo("action", "passkey_delete", "id", gone.id); a.code != 200 {
+		t.Fatalf("%d %s", a.code, a.raw)
+	}
+	if got := byPasskey(); got[gone.id] != 0 || got[kept.id] != 1 || got[""] != 1 {
+		t.Errorf("nachher: %v", got)
+	}
+	if first.alive() || second.alive() || !other.alive() || !admin.alive() {
+		t.Error("falsche Sitzungen beendet")
+	}
+}
+
 // Passkeys aus (keine brauchbare public_base_url): Liste leer mit
 // enabled=false, alles andere 409 passkey_off – nichts gezählt.
 func TestPasskeyActionsOff(t *testing.T) {

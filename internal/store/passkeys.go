@@ -121,17 +121,23 @@ func (s *Store) savePasskeysThen(draft *model.Passkeys, done chan<- error, after
 // savePasskeys schreibt passkeys.json (writeDoc) und liefert das Dokument,
 // wie es der strenge Leser aus dem Geschriebenen liest – das gilt danach.
 // Scheitert nur das Sichern des Ordners (fsync), steht die neue Datei schon
-// da: Die Änderung gilt (Speicher und Platte gleich), das Journal warnt,
-// das nächste Sichern sichert den Ordner wieder.
+// da: Die Änderung gilt (Speicher und Platte gleich), das Journal warnt –
+// wie bei state.json meldet SaveHealth sie als nicht gesichert (Passkeys
+// false, der Selbsttest sagt "save"), und Resave über den Prüf-Lauf sichert
+// sie samt Ordner wieder; sonst käme ein gelöschter Passkey nach einem
+// Absturz vielleicht zurück. Ein gescheitertes Sichern meldet SaveHealth
+// ebenso (nichts gilt).
 func (s *Store) savePasskeys(p *model.Passkeys) (*model.Passkeys, error) {
 	data, doc, err := canonicalDoc(p, model.DecodePasskeys)
 	if err == nil {
 		err = s.writeDoc(filePasskeys, data, rereadPasskeys)
 	}
 	if errors.Is(err, fsutil.ErrDirNotSynced) {
-		s.log.Warn("passkeys.json gesichert, der Datenordner aber nicht (fsync) – die Änderung gilt", "err", err)
+		s.log.Warn("passkeys.json gesichert, der Datenordner aber nicht (fsync) – die Änderung gilt, das nächste Sichern holt es nach", "err", err)
+		s.saved.passkeys.Store(false)
 		return doc, nil
 	}
+	s.saved.passkeys.Store(err == nil)
 	if err != nil {
 		return nil, err
 	}

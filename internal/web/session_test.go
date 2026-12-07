@@ -917,3 +917,27 @@ func TestSweepSessionsPasskeys(t *testing.T) {
 		}
 	}
 }
+
+// EndPasskeySessions nimmt genau die Sitzungen des Passkeys aus
+// sessions.json – nie Passwort-Sitzungen (auch nicht mit id "") und nie die
+// eines anderen Passkeys.
+func TestEndPasskeySessions(t *testing.T) {
+	b := newAuthBench(t, nil, true)
+	b.putPasskey(adminPasskeyID, "admin", 'a')
+	b.putPasskey(readerPasskeyID, "readonly", 'b')
+	gone1, _ := b.beginPasskey(adminUser, "admin", adminPasskeyID)
+	gone2, _ := b.beginPasskey(adminUser, "admin", adminPasskeyID)
+	other, _ := b.beginPasskey(readerUser, "readonly", readerPasskeyID)
+	password, _ := b.begin(adminUser, "admin")
+	EndPasskeySessions(b.c, "")
+	if n := len(b.c.Store.Sessions().Sessions); n != 4 {
+		t.Fatalf("id \"\": %d Sitzungen, erwartet 4", n)
+	}
+	EndPasskeySessions(b.c, adminPasskeyID)
+	got := b.c.Store.Sessions().Sessions
+	for value, want := range map[string]bool{gone1: false, gone2: false, other: true, password: true} {
+		if _, there := got[keyOfValue(value)]; there != want {
+			t.Errorf("Sitzung %s…: da=%v, erwartet %v", value[:6], there, want)
+		}
+	}
+}

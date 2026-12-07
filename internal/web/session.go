@@ -224,6 +224,37 @@ func EndAll(c *core.Core) {
 	logger(c).Warn("Konfiguration fehlerhaft – alle Sitzungen beendet", "anzahl", n)
 }
 
+// EndPasskeySessions beendet die Sitzungen, die mit dem Passkey id
+// begannen – nach seinem Löschen (im after der Änderung, sobald es gilt).
+// sessionLive ließe sie ohnehin nicht mehr gelten; aus sessions.json müssen
+// sie trotzdem sofort: Wäre passkeys.json nach einem Neustart nicht lesbar
+// (Passkeys aus, Sitzungen mit passkey_id leben dann weiter), lebten sie
+// sonst wieder auf. Passwort-Sitzungen und die anderer Passkeys bleiben;
+// id "" beendet nichts. Ist nichts zu tun, wird nichts geschrieben. Nur im
+// Speicher – wartet nie auf die Platte.
+func EndPasskeySessions(c *core.Core, id string) {
+	if id == "" {
+		return
+	}
+	found := false
+	for _, s := range c.Store.Sessions().Sessions {
+		if s.PasskeyID == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return
+	}
+	c.Store.UpdateSessions(func(d *model.Sessions) {
+		for key, s := range d.Sessions {
+			if s.PasskeyID == id {
+				delete(d.Sessions, key)
+			}
+		}
+	})
+}
+
 // SweepSessions räumt auf (der Prüf-Lauf ruft das): Sitzungen, die nicht
 // mehr gelten – 12 h ohne Anfrage, Zugangsdaten ihres Kontos geändert oder
 // ihr Passkey fort –, sind fort; ein last_seen in der Zukunft (die Uhr
@@ -270,7 +301,9 @@ func SweepSessions(c *core.Core) {
 // Rolle (Passkey-Spec §10): Löschen beendet so jede Sitzung, die mit ihm
 // begann. Ist passkeys.json nicht lesbar, lebt sie weiter – nicht
 // ausgesperrt zu werden wiegt schwerer (§8.1); ein Passwortwechsel beendet
-// sie ohnehin (Stempel).
+// sie ohnehin (Stempel). Die Sitzungen eines gelöschten Passkeys nimmt
+// EndPasskeySessions schon beim Löschen aus sessions.json – sie leben auch
+// dann nicht wieder auf.
 func sessionLive(s model.Session, cfg *config.Config, pks *model.Passkeys, pksOK bool, now int64) bool {
 	if s.User == "" || s.CSRF == "" || s.AuthStamp == "" {
 		return false

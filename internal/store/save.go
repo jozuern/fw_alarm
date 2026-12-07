@@ -35,9 +35,11 @@ var errMismatch = errors.New("zurückgelesen anders als geschrieben")
 // saveHealth: Ergebnis des letzten Sicherns je Dokument (true = gelungen
 // oder noch keins gescheitert); history auch false, wenn der Verlauf beim
 // Start nicht lesbar war. SaveHealth meldet es; so zählt auch ein
-// gescheitertes Sichern beim Start (Neuanfang, Rückfall).
+// gescheitertes Sichern beim Start (Neuanfang, Rückfall). passkeys: das
+// letzte Sichern von passkeys.json (auch false, wenn nur das fsync des
+// Ordners scheiterte – die Änderung gilt dann, ist aber nicht dauerhaft).
 type saveHealth struct {
-	durable, volatile, sessions, rescue, history atomic.Bool
+	durable, volatile, sessions, rescue, history, passkeys atomic.Bool
 }
 
 // marshalDoc: die Form eines Dokuments auf der Platte – eingerückt (für

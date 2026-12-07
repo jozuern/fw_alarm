@@ -494,3 +494,80 @@ func TestBumpLeavesPasskeys(t *testing.T) {
 		t.Error("passkeys.json verändert")
 	}
 }
+
+// Umbenannt, aber der Ordner ließ sich nicht sichern (fsync): Die Änderung
+// an passkeys.json gilt (Speicher und Platte gleich) – wie bei state.json
+// meldet SaveHealth sie aber als nicht gesichert (SelfTest "save"), und
+// Resave sichert passkeys.json samt Ordner wieder; danach gesund. Ein
+// gescheitertes Sichern ebenso (nichts gilt, Resave versucht es wieder).
+func TestPasskeysDirSyncFailure(t *testing.T) {
+	f := storetest.New()
+	s, j := openLogged(t, f)
+	if err := s.Flush(bounded(t)); err != nil {
+		t.Fatal(err)
+	}
+	// Nur das Sichern von passkeys.json trifft der Fehler.
+	f.FailOp(dir, "SyncDir", errors.New("fsync gescheitert"))
+	if err := updatePasskeys(t, s, addPasskey(1)); err != nil {
+		t.Fatalf("UpdatePasskeys: %v", err)
+	}
+	f.FailOp(dir, "SyncDir", nil)
+	if h := s.SaveHealth(); !h.Durable || !h.Volatile || !h.Sessions || !h.History || !h.Rescue {
+		t.Fatalf("andere Dateien betroffen: %+v", h)
+	}
+	if p, _ := s.Passkeys(); !hasPasskey(p, 1) || !hasPasskey(passkeysIn(f), 1) {
+		t.Error("Änderung gilt nicht oder steht nicht in passkeys.json")
+	}
+	if s.SaveHealth().Passkeys {
+		t.Error("SaveHealth meldet das ungesicherte Umbenennen nicht")
+	}
+	if st := s.SelfTest(); st.OK || st.Step != "save" {
+		t.Errorf("Selbsttest: %+v, erwartet save", st)
+	}
+	if j.count("passkeys.json gesichert, der Datenordner aber nicht (fsync)") != 1 {
+		t.Error("keine Warnung im Journal")
+	}
+	f.Heal()
+	n := f.Calls()
+	s.Resave(bounded(t))
+	if !s.SaveHealth().Passkeys || !calledSince(f, n, "SyncDir", dir) || !calledSince(f, n, "WriteFileSync", at("passkeys.json.tmp")) {
+		t.Error("Resave sichert passkeys.json und den Ordner nicht wieder")
+	}
+	if p, _ := s.Passkeys(); !hasPasskey(p, 1) || !hasPasskey(passkeysIn(f), 1) {
+		t.Error("nach Resave fehlt der Passkey")
+	}
+
+	// Scheitert das Sichern ganz: nichts gilt, nicht gesichert gemeldet.
+	f.Fail(at("passkeys.json.tmp"), errors.New("Platte voll"))
+	if err := updatePasskeys(t, s, addPasskey(2)); !errors.Is(err, store.ErrStorage) {
+		t.Fatalf("UpdatePasskeys: %v", err)
+	}
+	if s.SaveHealth().Passkeys {
+		t.Error("gescheitertes Sichern nicht gemeldet")
+	}
+	f.Heal()
+	s.Resave(bounded(t))
+	if h := s.SaveHealth(); !h.Passkeys {
+		t.Errorf("nach Resave: %+v", h)
+	}
+	if p, _ := s.Passkeys(); hasPasskey(p, 2) || !hasPasskey(p, 1) {
+		t.Error("Resave hat die gescheiterte Änderung übernommen oder den Stand verloren")
+	}
+}
+
+// Bei abgeschalteten Passkeys (passkeys.json nicht lesbar) und im Notbetrieb
+// gibt es nichts nachzusichern: SaveHealth gesund, Resave fasst
+// passkeys.json nicht an.
+func TestPasskeysResaveLeavesOffAlone(t *testing.T) {
+	f := storetest.New()
+	f.Put(at("passkeys.json"), []byte("{kaputt"))
+	s, _ := openLogged(t, f)
+	if !s.SaveHealth().Passkeys {
+		t.Error("abgeschaltete Passkeys als nicht gesichert gemeldet")
+	}
+	n := f.Calls()
+	s.Resave(bounded(t))
+	if calledSince(f, n, "WriteFileSync", at("passkeys.json.tmp")) {
+		t.Error("Resave schreibt passkeys.json trotz abgeschalteter Passkeys")
+	}
+}

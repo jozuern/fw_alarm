@@ -121,6 +121,25 @@ describe('Passkeys im Datenordner (nur Go)', () => {
     });
   }
 
+  it('Löschen nimmt die Sitzungen des Passkeys aus sessions.json – mit unlesbarer passkeys.json nach dem Neustart leben sie nicht wieder auf', async () => {
+    const gone = await registered();
+    const kept = await registered('iPad');
+    const viaGone = await loggedIn(gone.auth);
+    const viaKept = await loggedIn(kept.auth);
+    assert.equal((await admin.post({ action: 'passkey_delete', id: gone.id })).ok, true);
+    const { 'sessions.json': stored } = await storedDocs('sessions.json');
+    assert.deepEqual(Object.values(stored.sessions).map((s) => s.passkey_id).sort(), ['', kept.id],
+      'die Passwort-Sitzung und die des anderen Passkeys bleiben');
+
+    await backend.stopServer();
+    backend.files.corrupt('passkeys.json');
+    await backend.startServer();
+    assert.equal((await backend.health()).passkeys, 'unreadable');
+    assert.equal(await statusOf(viaGone.cookie), 401, 'die Sitzung des gelöschten Passkeys bleibt fort');
+    assert.equal(await statusOf(viaKept.cookie), 200, 'die des anderen lebt (passkeys.json nicht lesbar)');
+    assert.equal(await statusOf(admin.cookie), 200, 'die Passwort-Sitzung lebt');
+  });
+
   it('Notbetrieb: Anmelden mit Passkey geht, Anlegen und Löschen antworten emergency, nichts geschrieben', async () => {
     const { auth, id } = await registered();
     await backend.stopServer();

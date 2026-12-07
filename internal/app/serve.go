@@ -471,7 +471,7 @@ func health(c *core.Core, prov *config.Provider, info store.StartInfo) control.H
 	return control.Health{
 		Version:     c.Version,
 		State:       state,
-		SaveOK:      saved.Durable && saved.Volatile && saved.Sessions && saved.History && saved.Rescue,
+		SaveOK:      saved.AllOK(),
 		ConfigOK:    prov.OK(),
 		Alarm:       alarm,
 		Hints:       append(hints, prov.Hints()...),
