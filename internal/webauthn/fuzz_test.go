@@ -448,11 +448,24 @@ func FuzzVerifyRegistration(f *testing.F) {
 			t.Fatalf("angenommenes attestationObject nicht lesbar: %v", err)
 		}
 		fv, _ := v.GetText("fmt")
-		if fv.Text != formatPacked {
-			return
-		}
 		st, _ := v.GetText("attStmt")
 		av, _ := v.GetText("authData")
+		// Das Ergebnis steht so in den Bytes von authData: Zähler, Flags,
+		// Credential-ID (rpIdHash 32, Flags 1, Zähler 4, AAGUID 16, Länge 2).
+		raw := av.Bytes
+		idAt := authDataMinLen + aaguidLen + 2
+		if len(raw) < idAt || reg.SignCount != binary.BigEndian.Uint32(raw[33:37]) ||
+			reg.BackupEligible != (raw[32]&flagBE != 0) || reg.BackupState != (raw[32]&flagBS != 0) ||
+			!bytes.Equal(reg.CredentialID, raw[idAt:min(len(raw), idAt+len(reg.CredentialID))]) ||
+			int(binary.BigEndian.Uint16(raw[idAt-2:idAt])) != len(reg.CredentialID) {
+			t.Fatalf("Ergebnis passt nicht zu authData: %+v", reg)
+		}
+		if fv.Text != formatPacked {
+			if fv.Text != formatNone || st.Kind != KindMap || len(st.Pairs) != 0 {
+				t.Fatalf("Format %q mit attStmt %+v angenommen", fv.Text, st)
+			}
+			return
+		}
 		sv, _ := st.GetText("sig")
 		h := sha256.Sum256(cdj)
 		if !k.Verify(append(bytes.Clone(av.Bytes), h[:]...), sv.Bytes) {
