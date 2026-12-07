@@ -179,7 +179,8 @@ go test ./internal/webauthn -run '^$' -fuzz=FuzzCBOR -fuzztime=10m -fuzzminimize
 
 Ohne `-fuzzminimizetime=200x` bleibt der Zähler beim Verkleinern einer
 neuen Eingabe stehen. Findet der Fuzzer etwas, legt Go die Eingabe unter
-`internal/webauthn/testdata/fuzz/<Ziel>/` ab – sie bleibt als Fall im Repo.
+`internal/webauthn/testdata/fuzz/<Ziel>/` ab – committen, dann läuft sie in
+jedem `go test` mit.
 
 ## Prüf-Daten echter Geräte (Mitschreiber)
 

@@ -2,8 +2,9 @@
 
 Stand: 06.12.2026. Plan dazu: `docs/superpowers/plans/2026-12-06-passkey-login.md`.
 **Status: gebaut** (07.12.2026, Aufgaben 1–20 des Plans auf `main`). Wo der
-Bau anders entschied als dieser Text, steht es in §18 (und, wo es eine
-Regel betrifft, schon an ihrer Stelle); maßgeblich ist der Code.
+Bau anders entschied als der ursprüngliche Text, steht es in §18; §5.2,
+§5.3, §5.5, §6, §8.3, §13, §15 und §16 sind an ihrer Stelle angepasst.
+Maßgeblich ist der Code.
 Ersetzt den geparkten PHP-Plan vom 16.11.2026 (`2026-11-16-passkey-login.md`,
 gelöscht; er steht in der Git-Geschichte). Dessen Regeln gelten weiter und
 sind hier übernommen (§2). Der Nutzer war für Rückfragen nicht da; er hatte
@@ -186,10 +187,16 @@ Reihenfolge im Server (`web.PasskeyLogin`):
 Einstellungen → Konto → Passkeys → „Passkey hinzufügen“ (beide Rollen).
 
 1. Blatt mit Name und aktuellem Passwort, „Weiter“ →
-   `passkey_register_options` (POST, CSRF). Der Server prüft das Passwort
-   des **angemeldeten** Kontos über denselben Weg wie die Anmeldung
-   (Bremse `login`, Platz in der Reihe, eine Prüfung, 1 s Pause bei
-   Fehlschlag, Sperre samt `OnLockout`). Falsch → 403 `code:"password"`.
+   `passkey_register_options` (POST, CSRF). Der Server prüft in dieser
+   Reihenfolge – was nichts kostet, vor dem Passwort, damit es keinen
+   Versuch verbraucht: Passkeys aus → 409 `passkey_off`, Notbetrieb →
+   `emergency`; Name ungültig → 400 `label`; Konto voll → 409
+   `passkey_limit`; dann das Passwort des **angemeldeten** Kontos über
+   denselben Weg wie die Anmeldung (`web.CheckAccountPassword`: Bremse
+   `login`, Platz in der Reihe, eine Prüfung, 1 s Pause bei Fehlschlag,
+   Sperre samt `OnLockout`; ein richtiges nimmt nur seinen eigenen Versuch
+   zurück). Falsch → 403 `code:"password"`. Hat das Konto noch keinen
+   Handle, legt dieser Schritt ihn an (erst sichern, dann gilt er).
    Richtig → `publicKey` mit `rp {id, name:"Alarm-Wächter"}`, `user {id:
    Handle des Kontos, name: Benutzername, displayName: "Alarm-Wächter
    (Admin)" bzw. "(Lese-Konto)"}`, `pubKeyCredParams [ES256, RS256]`,
@@ -204,8 +211,9 @@ Einstellungen → Konto → Passkeys → „Passkey hinzufügen“ (beide Rollen
    `attestation_object` → Prüfung §6.1, dann **erst sichern, dann gelten**
    (§8.2), Verlauf `passkey_added`, Meldung `passkey_changed`.
 
-Den Handle eines Kontos (32 Zufallsbytes) legt die erste Anlage an; er
-bleibt über Passwortwechsel hinweg. So ersetzt ein iPhone beim erneuten
+Den Handle eines Kontos (32 Zufallsbytes) legt der erste Schritt 1 an
+(`user.id` steht schon in den Optionen); er bleibt über Passwortwechsel
+hinweg. So ersetzt ein iPhone beim erneuten
 Anlegen seinen alten (ungültig gewordenen) Passkey für dieses Konto, statt
 einen zweiten danebenzulegen.
 
@@ -217,15 +225,18 @@ Passwort), `current` (diese Sitzung kam über ihn), dazu `enabled`
 (Passkeys möglich) und `limit`. Nie Credential-ID, Schlüssel oder Handle.
 
 - **Admin** sieht und löscht die Passkeys **beider** Konten. Das Lese-Konto
-  teilen sich die Kollegen; nur so kann der Admin das Gerät eines einzelnen
-  Kollegen aussperren, ohne das gemeinsame Passwort zu ändern.
+  teilen sich die Kollegen; so nimmt der Admin einem einzelnen Kollegen den
+  Passkey, ohne das gemeinsame Passwort zu ändern. Ganz ausgesperrt ist
+  dessen Gerät damit nicht: Eine Sitzung, die dort mit dem Passwort begann
+  (zum Anlegen war das Gerät angemeldet), lebt weiter – sie endet nur mit
+  einem neuen Passwort (§10, §13).
 - **Lese-Konto** sieht und löscht nur die Passkeys des Lese-Kontos; eine
   fremde id ist 404 `not_found` (gleiche Antwort wie eine unbekannte).
 
 `passkey_delete` (POST, CSRF, `id`) → erst sichern, dann gelten; Verlauf
 `passkey_removed`, Meldung `passkey_changed`; Antwort `{ok,
 ended_own_session}`. Sitzungen mit dieser `passkey_id` gelten ab sofort
-nicht mehr (§10).
+nicht mehr (§10) – nur sie, nicht die mit dem Passwort.
 
 ### 5.4 Höchstzahl
 
@@ -555,7 +566,7 @@ hängen: Wer sie ändert, entwertet alle Passkeys (andere RP-ID).
 | Gestohlene, angemeldete Sitzung legt sich einen Passkey an | verlangt das Passwort des Kontos |
 | Lese-Konto greift auf Admin-Passkeys zu | Liste und Löschen auf das eigene Konto beschränkt (404) |
 | Passkey eines Kontos für das andere | `userHandle` muss zum Konto des Eintrags passen; Rolle kommt aus dem Eintrag, nie aus der Anfrage |
-| Verlorenes Handy | Passkey löschen (beendet seine Sitzungen) oder Passwort ändern (entwertet alles des Kontos) |
+| Verlorenes Handy | Passwort ändern (Pflicht: beendet alle Sitzungen des Kontos und entwertet alle seine Passkeys); den Passkey zusätzlich löschen – allein beendet das nur die Sitzungen, die mit ihm begannen, nicht die mit dem Passwort |
 | Durchprobieren | Bremse `login` gemeinsam mit dem Passwort |
 | Speicher füllen über Optionen | Optionen sind zustandslos (§7) |
 | Kaputte Eingaben gegen den Leser | Grenzen je Feld, CBOR ohne unbestimmte Längen, Tiefe ≤ 4, ≤ 64 Elemente je Map/Liste, keine Tags/Gleitkommazahlen, Fuzz-Tests |
@@ -612,7 +623,7 @@ nennen weder Konten noch Passkeys.
 | Notbetrieb: Anmelden ja, schreiben nein | „Anmelden geht immer“ und „nichts Festes schreiben“ zugleich |
 | Verlauf über `Store.Log` nach dem Sichern | kein drittes outbox-Dokument; Verlust nur bei Absturz in derselben Sekunde |
 | Passkey-Anmeldung ohne Platz in den Passwort-Reihen | billige Prüfung; der Admin wartet nie hinter fremden Passwort-Versuchen |
-| Admin verwaltet beide Konten, Lese-Konto nur seins | gemeinsames Lese-Passwort: einzelne Kollegen-Geräte aussperren ohne Passwortwechsel |
+| Admin verwaltet beide Konten, Lese-Konto nur seins | gemeinsames Lese-Passwort: einem einzelnen Kollegen den Passkey nehmen ohne Passwortwechsel (eine Passwort-Sitzung seines Geräts endet erst mit einem neuen Passwort) |
 | 20 Passkeys je Konto | ≤ 10 Kollegen mit je bis zu zwei Geräten am Lese-Konto |
 | Kein neuer Konfigurations-Schlüssel, RP aus `public_base_url` | eine Quelle; `http` nur für `localhost` |
 | Meldungsart `passkey_changed` ab Werk an (leise) | selten und sicherheitsrelevant |

@@ -17,9 +17,11 @@ import (
 // Passkeys verwalten (Passkey-Spec §5.2–§5.5, §11): Liste, Optionen der
 // Anlage (mit dem Passwort des eigenen Kontos), Anlage und Löschen. Beide
 // Rollen dürfen das; Rolle und Konto kommen IMMER aus der Sitzung, nie aus
-// der Anfrage. Der Admin sieht und löscht die Passkeys beider Konten (nur so
-// sperrt er das Gerät eines einzelnen Kollegen aus, ohne das gemeinsame
-// Passwort zu ändern), das Lese-Konto nur seine eigenen – eine fremde id ist
+// der Anfrage. Der Admin sieht und löscht die Passkeys beider Konten (so
+// nimmt er einem einzelnen Kollegen den Passkey, ohne das gemeinsame
+// Passwort zu ändern – eine Sitzung, die dessen Gerät mit dem Passwort
+// begann, endet erst mit einem neuen Passwort), das Lese-Konto nur seine
+// eigenen – eine fremde id ist
 // wie eine unbekannte 404 not_found. Jede Änderung: erst sichern, dann
 // gelten (Store.UpdatePasskeys); Verlauf und Meldung an den Admin erst
 // danach (after → Store.Log, Core.Bg).

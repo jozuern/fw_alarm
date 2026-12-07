@@ -384,12 +384,22 @@ Admin und Lese-Konto können sich statt mit dem Passwort auch mit einem
 Passwort geht trotzdem **immer** – ein Passkey kommt nur dazu. Anlegen,
 ansehen und löschen im Dashboard unter Einstellungen → Konto → Passkeys
 (zum Anlegen fragt es das Passwort des Kontos). Du als Admin siehst dort
-auch die Passkeys des Lese-Kontos und kannst das Gerät eines einzelnen
-Kollegen aussperren, ohne das gemeinsame Passwort zu ändern.
+auch die Passkeys des Lese-Kontos und kannst den Passkey eines einzelnen
+Kollegen löschen, ohne das gemeinsame Passwort zu ändern.
 
-- **Handy verloren:** dessen Passkey im Dashboard löschen (das beendet
-  auch die Sitzungen, die mit ihm begannen) – oder das Passwort des Kontos
-  ändern (oben), das entwertet alle seine Passkeys und Sitzungen.
+**Was Löschen bewirkt – und was nicht:** Mit einem gelöschten Passkey
+kann sich niemand mehr anmelden, und Sitzungen, die **mit diesem Passkey
+begonnen** haben, enden sofort. Eine Sitzung, die auf dem Gerät mit dem
+**Passwort** begann, bleibt aber bestehen – und so eine gibt es fast
+immer, denn zum Anlegen eines Passkeys war das Gerät schon angemeldet. Sie
+endet erst mit einem neuen Passwort (oder nach 12 h ohne jede Anfrage; ein
+offenes Dashboard fragt alle paar Sekunden, sie läuft dann nie ab).
+
+- **Handy verloren:** **Pflicht** ist ein neues Passwort für das Konto
+  (oben, „Neues Passwort“) – nur das beendet sicher alle Sitzungen auf dem
+  Gerät und entwertet zugleich alle Passkeys des Kontos. Den Passkey des
+  Handys zusätzlich im Dashboard löschen (dann steht er nicht mehr rot in
+  der Liste). Nur den Passkey zu löschen, reicht NICHT.
 - **An die Adresse gebunden:** Passkeys gelten nur für
   `https://alarm.tunero.dev/` (`public_base_url` in `config.toml`). Ändert
   sich die Adresse, gilt keiner mehr – dann alle neu anlegen.

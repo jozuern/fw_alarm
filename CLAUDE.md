@@ -278,7 +278,8 @@ Go-Code.
   wartet nie). Ein Passkey gilt nur, solange sein `auth_stamp` =
   `cfg.AuthStamp(role)` ist (Passwortwechsel entwertet alle des Kontos; sie
   bleiben rot sichtbar); eine Sitzung mit `passkey_id` lebt nur, solange es
-  ihn mit derselben Rolle gibt (Löschen beendet seine Sitzungen; bei
+  ihn mit derselben Rolle gibt (Löschen beendet NUR die Sitzungen, die mit
+  ihm begannen – eine Passwort-Sitzung desselben Geräts lebt weiter; bei
   unlesbarer `passkeys.json` leben sie weiter). Verwalten
   (`internal/dashapi/passkeys.go`, beide Rollen, Konto IMMER aus der
   Sitzung; Admin sieht und löscht die Passkeys BEIDER Konten, das
@@ -431,7 +432,7 @@ Go-Code.
   mit Hauptwörtern). Kommentare deutsch mit Umlauten, Bezeichner englisch.
   Fuzz-Ziele in `internal/webauthn` (`FuzzCBOR`, `FuzzCOSEKey`,
   `FuzzAuthData`, `FuzzClientData`, `FuzzVerifyAssertion`; ihre Startmengen
-  laufen in jedem `go test`) länger: `go test ./internal/webauthn
+  laufen in jedem `go test`) länger: `go test ./internal/webauthn -run '^$'
   -fuzz=FuzzCBOR -fuzztime=10m -fuzzminimizetime=200x` (ohne die letzte
   Angabe bleibt der Zähler beim Verkleinern stehen). `TestRecordedFixtures`
   prüft echte Browser-Daten unter `internal/webauthn/testdata/` (Chrome:
@@ -1138,9 +1139,10 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   Zugangsdaten gebunden (`auth_stamp` = `Config.AuthStamp`, HMAC über
   Rolle+Benutzer mit dem Passwort-Hash aus `config.toml`): Passwort ändern
   meldet ALLE Sitzungen dieses Kontos ab und entwertet seine Passkeys – der
-  sichere Weg, ein verlorenes, angemeldetes Handy auszusperren, denn eine
-  pollende Sitzung läuft sonst nie ab; ohne Passwortwechsel beendet das
-  Löschen seines Passkeys die Sitzungen, die mit ihm begannen), ein
+  einzige sichere Weg, ein verlorenes, angemeldetes Handy auszusperren, denn
+  eine pollende Sitzung läuft sonst nie ab; das Löschen seines Passkeys
+  beendet nur die Sitzungen, die mit ihm begannen, nicht die mit dem
+  Passwort, die es zum Anlegen fast immer gab), ein
   laufender REAL ALARM blockiert keine anderen Anfragen
   derselben Sitzung, ändernde Aktionen nur per POST, Sicherheits-Header/CSP
   zentral in `web.SecurityHeaders` (dazu `Cache-Control: no-store` für JEDE

@@ -63,6 +63,11 @@ function checkPrefix(prefix, out) {
   if (typeof prefix !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(prefix) || prefix.length > 40) {
     throw new UsageError('--name: nur a-z, 0-9 und einzelne Bindestriche, höchstens 40 Zeichen (etwa windows-hello)');
   }
+  // Den Algorithmus setzt der Mitschreiber selbst in den Namen; stünde schon
+  // einer im Präfix, prüfte TestRecordedFixtures (algOfName) womöglich den falschen.
+  if (prefix.split('-').some((part) => ['es256', 'rs256', 'eddsa'].includes(part))) {
+    throw new UsageError('--name ohne es256, rs256 oder eddsa – den Algorithmus setzt der Mitschreiber selbst in den Namen');
+  }
   if (prefix.startsWith('selftest') && resolve(out) === TESTDATA) {
     throw new UsageError('--name selftest… gehört dem Selbsttest, nicht testdata/');
   }
@@ -435,6 +440,14 @@ async function selfTest() {
     const stored = rec.backend.files.path('passkeys.json');
     const fromBackup = fromPasskeys(stored, 'Selbsttest RS256', 'selftest-backup', dir);
     check(fromBackup.endsWith('selftest-backup-rs256-registration-1.json'), 'from-passkeys schreibt');
+    for (const bad of ['windows-hello-rs256', 'es256', 'pc-eddsa-1']) {
+      try {
+        fromPasskeys(stored, 'Selbsttest RS256', bad, dir);
+        check(false, `--name ${bad} angenommen`);
+      } catch (error) {
+        check(error instanceof UsageError && /ohne es256/.test(error.message), `--name ${bad}: ${error.message}`);
+      }
+    }
     try {
       fromPasskeys(stored, 'fehlt', 'selftest-backup', dir);
       check(false, 'from-passkeys ohne Treffer');

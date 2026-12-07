@@ -872,7 +872,7 @@
       <${ui.Msg} msg=${msg} class="pk-msg"/>
       ${add}
       ${list && p.enabled === true ? html`<p class="set-foot pk-foot">Ändert sich das Passwort eines Kontos, werden seine Passkeys ungültig –
-        dann auf dem Gerät neu anlegen und den ungültigen löschen.${readOnly ? '' : ' Du siehst auch die Passkeys des Lese-Kontos: Löschen sperrt das Gerät eines einzelnen Kollegen aus, ohne das gemeinsame Passwort zu ändern.'}</p>` : null}
+        dann auf dem Gerät neu anlegen und den ungültigen löschen.${readOnly ? '' : ' Du siehst auch die Passkeys des Lese-Kontos: Löschen nimmt einem einzelnen Kollegen den Passkey, ohne das gemeinsame Passwort zu ändern – ist sein Gerät noch mit dem Passwort angemeldet, beendet das erst ein neues Passwort.'}</p>` : null}
       <${ui.Sheet} open=${adding} variant="sheet" class="pk-add-sheet" title="Passkey hinzufügen" onClose=${() => setAdding(false)}>
         <${AddPasskey} onDone=${done}/>
       </${ui.Sheet}>
