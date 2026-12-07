@@ -17,6 +17,7 @@ var cloneCases = []cloneCase{
 	{"State", func() any { return &State{} }, func(d any) any { return d.(*State).Clone() }},
 	{"Runtime", func() any { return &Runtime{} }, func(d any) any { return d.(*Runtime).Clone() }},
 	{"Sessions", func() any { return &Sessions{} }, func(d any) any { return d.(*Sessions).Clone() }},
+	{"Passkeys", func() any { return &Passkeys{} }, func(d any) any { return d.(*Passkeys).Clone() }},
 }
 
 // Keine Liste, keine Tabelle und kein Zeigerziel ist von Original UND
@@ -105,6 +106,11 @@ func TestMarshalNeverNull(t *testing.T) {
 	noNull("Sessions", b)
 	if _, err := DecodeSessions(b); err != nil {
 		t.Errorf("Sitzungen nicht zurückzulesen: %v\n%s", err, b)
+	}
+	b = mustJSON(t, &Passkeys{Schema: PasskeysSchema})
+	noNull("Passkeys", b)
+	if _, err := DecodePasskeys(b); err != nil {
+		t.Errorf("Passkeys nicht zurückzulesen: %v\n%s", err, b)
 	}
 	b = mustJSON(t, Rescue{Schema: RescueSchema})
 	noNull("Rescue", b)

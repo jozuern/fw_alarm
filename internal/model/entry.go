@@ -64,6 +64,13 @@ const (
 
 	EvStateRewound    = "state_rewound"
 	EvSendInterrupted = "send_interrupted"
+
+	// Passkeys (Spec §11). Noch NICHT in AllEvents: Sie kommen dorthin
+	// zusammen mit ihrer Zeile in internal/logview/events.go und dem Text in
+	// web/assets/app/logic.js (Aufgabe 14) – ein Ereignis braucht alle drei
+	// Stellen auf einmal.
+	EvPasskeyAdded   = "passkey_added"
+	EvPasskeyRemoved = "passkey_removed"
 )
 
 // AllEvents nennt jedes Ereignis genau einmal, in der Reihenfolge von PHP
