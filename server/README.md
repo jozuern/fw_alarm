@@ -58,7 +58,7 @@ Konsole unter Compute → Instances lässt sie sich wieder starten.
 | `/usr/local/lib/fw-alarm/deployed-rev` | eingespielter Stand und Zeitpunkt | root |
 | `/etc/fw-alarm/config.toml` | Konfiguration mit Geheimnissen (Passwort-Hashes, Token-Hashes, Bark-Keys) | root:fwalarm 0640 |
 | `/etc/fw-alarm/ballast` | nur da, wenn der Speicher-Ballast laufen soll (Oracles 20-%-Regel) | root |
-| `/var/lib/fw-alarm/` | `state.json` (Empfänger, Demo, Einstellungen, Befehle) und `state.prev.json` (Vorfassung), `runtime.json`, `sessions.json`, `history.jsonl` (Verlauf), `recipients.rescue.json` (Not-Kopie der Liste), `config.last-good.toml` | fwalarm 0700 |
+| `/var/lib/fw-alarm/` | `state.json` (Empfänger, Demo, Einstellungen, Befehle) und `state.prev.json` (Vorfassung), `runtime.json`, `sessions.json`, `passkeys.json` (Passkeys beider Konten – nur öffentliche Schlüssel, Namen, Zeiten; fehlt, solange niemand einen angelegt hat), `history.jsonl` (Verlauf), `recipients.rescue.json` (Not-Kopie der Liste), `config.last-good.toml` | fwalarm 0700 |
 | `/run/fw-alarm/control.sock` | Steuer-Zugang (`health`, `check`, `flush`, `reload`, `stop`) | fwalarm 0600 |
 | `/run/fw-alarm/http.sock` | hier lauscht `fw-alarm` (`listen`), nur `cloudflared` (root) spricht ihn an; Port 8080 ist frei | fwalarm 0600 |
 | `/etc/cloudflared/` | `config.yml` und die Zugangsdatei des Tunnels (`<UUID>.json`, root 0600); `config.yml.tcp` = die Fassung für TCP (Rückweg) | root |
@@ -263,6 +263,16 @@ dann `sudo bash ~/fw-server/setup.sh && sudo systemctl restart fw-alarm`).
 Zurück auf einen älteren Stand: `bash server/deploy.sh <älterer-commit>`.
 Ein laufender „Alarm an alle“ darf beim Neustart ausreden (bis 40 s).
 
+**Zurück auf ein Programm von vor den Passkeys** (vor 12/2026 – von selbst,
+weil der neue Stand ungesund war, oder von Hand): Das geht ohne
+Handarbeit, denn `state.json` ist unverändert. Aber: **Alle melden sich
+einmal neu an**, auch du, mit dem Passwort. Der neue Stand hat
+`sessions.json` gleich beim Start in sein neues Format gebracht; das alte
+Programm legt sie deshalb beiseite (`sessions.corrupt-<Zeit>.json`) und
+meldet „Dashboard: Laufzeitdaten verworfen“ – hier erwartet. Passkeys bietet
+das alte Programm einfach nicht an; `passkeys.json` bleibt unberührt liegen,
+und mit dem neuen Stand sind die Passkeys wieder da.
+
 ```bash
 bash server/backup.sh         # Sicherung nach ~/fw-alarm-backups/fw-alarm-go-<Zeit>.tgz
 ```
@@ -329,6 +339,8 @@ Rückgabe 0 nur, wenn der Server gesund ist. Die Zeilen:
 | `alarm_source=list` | … aus welcher Liste (`rescue` = Not-Kopie, `config` = Not-Liste aus `config.toml`) … |
 | `alarm_targets=<n>`, je `alarm_target=<Name> <Key gekürzt>` | … und an wen genau. Steht dahinter `(Probe-Sperre: wuerde NICHT gesendet)`, hielte die Probe-Sperre ihn zurück |
 | `send_guard=aus` | `aktiv bis HH:MM (n Keys)`: die Probe-Sperre gilt noch – nur diese Keys bekämen etwas |
+| `passkeys=<n>` | so viele Passkeys sind angelegt (beide Konten). `unreadable`: `passkeys.json` ist nicht lesbar – Anmelden mit Passkey ist aus, alles andere läuft (unten, „Passkeys“). Der Server bleibt dabei gesund |
+| `passkey_rp=alarm.tunero.dev` | für diese Adresse gelten die Passkeys. `aus`: `public_base_url` in `config.toml` taugt nicht dafür (muss `https://alarm.tunero.dev/` sein) – Anmelden mit Passkey ist aus |
 | `hint=…` | Hinweise (Rücksprung beim Start, Not-Liste kürzer als die Liste …) – lesen, nicht zwingend ein Fehler |
 
 ### Konfiguration ändern
@@ -353,6 +365,10 @@ fw-alarm hash-password           # Passwort zweimal eingeben; ausgegeben wird nu
 sudo fw-alarm edit-config        # den Hash bei dashboard_password_hash (bzw. dashboard_readonly_password_hash) eintragen
 ```
 
+Ein neues Passwort entwertet auch alle Passkeys dieses Kontos (sie stehen
+dann rot als „ungültig“ im Dashboard): auf jedem Gerät neu anlegen und den
+alten löschen.
+
 **Speicher-Ballast** (Oracles 20-%-Regel): Liegt der belegte Anteil des
 Speichers (`free -m`: (gesamt − verfügbar) / gesamt) über Tage unter 25 %,
 `sudo touch /etc/fw-alarm/ballast && sudo systemctl enable --now
@@ -360,6 +376,55 @@ fw-alarm-ballast` (hält 64 MB belegt, geht bei Knappheit als Erstes). Aus:
 `sudo systemctl disable --now fw-alarm-ballast && sudo rm
 /etc/fw-alarm/ballast`. Ohne die Datei startet die Unit auch eingeschaltet
 nicht (`ConditionPathExists`).
+
+### Passkeys
+
+Admin und Lese-Konto können sich statt mit dem Passwort auch mit einem
+**Passkey** anmelden: am iPhone mit Face ID, am PC mit Windows Hello. Das
+Passwort geht trotzdem **immer** – ein Passkey kommt nur dazu. Anlegen,
+ansehen und löschen im Dashboard unter Einstellungen → Konto → Passkeys
+(zum Anlegen fragt es das Passwort des Kontos). Du als Admin siehst dort
+auch die Passkeys des Lese-Kontos und kannst das Gerät eines einzelnen
+Kollegen aussperren, ohne das gemeinsame Passwort zu ändern.
+
+- **Handy verloren:** dessen Passkey im Dashboard löschen (das beendet
+  auch die Sitzungen, die mit ihm begannen) – oder das Passwort des Kontos
+  ändern (oben), das entwertet alle seine Passkeys und Sitzungen.
+- **An die Adresse gebunden:** Passkeys gelten nur für
+  `https://alarm.tunero.dev/` (`public_base_url` in `config.toml`). Ändert
+  sich die Adresse, gilt keiner mehr – dann alle neu anlegen.
+- **`health` zeigt `passkeys=unreadable`** (dazu `hint=passkeys.json nicht
+  lesbar …`): Der Server läuft normal weiter und bleibt gesund, Alarme und
+  das Anmelden mit Passwort gehen; nur der Knopf „Mit Passkey anmelden“
+  fehlt. Die Datei fasst der Server dann **nicht an** (nicht verschoben,
+  nicht überschrieben). Den Grund nennt `journalctl -u fw-alarm | grep
+  passkeys.json`. Dann:
+  1. Rechte prüfen: `sudo ls -l /var/lib/fw-alarm/passkeys.json` – sie muss
+     `fwalarm` gehören (sonst `sudo chown fwalarm:fwalarm
+     /var/lib/fw-alarm/passkeys.json`).
+  2. Ist sie kaputt: nur diese eine Datei aus der neuesten Sicherung
+     zurückholen. Das Archiv kommt wie unter „Sicherung zurückspielen“ nach
+     `~/fw-restore` (die zwei Befehle vom PC), dann auf der VM:
+
+     ```bash
+     sudo systemctl stop fw-alarm
+     sudo mv /var/lib/fw-alarm/passkeys.json /var/lib/fw-alarm/passkeys.kaputt-$(date +%Y%m%d-%H%M).json
+     sudo install -d -m 700 ~/fw-restore/aus
+     sudo tar -xzf ~/fw-restore/fw-alarm-go-<Zeit>.tgz -C ~/fw-restore/aus var/lib/fw-alarm/passkeys.json
+     sudo install -o fwalarm -g fwalarm -m 0600 ~/fw-restore/aus/var/lib/fw-alarm/passkeys.json /var/lib/fw-alarm/passkeys.json
+     sudo rm -rf ~/fw-restore
+     ```
+
+     Kein `state-bump` – die Empfänger sind nicht betroffen. Passkeys, die
+     nach der Sicherung angelegt wurden, fehlen danach (neu anlegen). Ohne
+     Sicherung: die Datei nur beiseitelegen (erste zwei Zeilen) – dann legt
+     jeder seinen Passkey neu an und löscht den alten auf dem Gerät.
+  3. `sudo systemctl restart fw-alarm`, dann
+     `sudo -u fwalarm fw-alarm health` – jetzt `passkeys=<Zahl>`.
+- **Uhr der VM:** Lief die Uhr der VM einmal weit vor und wurde in der Zeit
+  ein Passkey benutzt, kann das Anmelden mit Passkey danach scheitern, bis
+  die Uhr diesen Zeitpunkt wieder erreicht. Abhilfe:
+  `sudo systemctl restart fw-alarm`. Das Passwort geht in jedem Fall.
 
 ### Meldung → wo nachsehen
 
@@ -370,6 +435,7 @@ nicht (`ConditionPathExists`).
 | „Dashboard: Stand zurueckgesetzt“ | Nach einem Rückfall auf `state.prev.json` oder einem Zurückspielen: Empfänger und Stumm/Laut im Dashboard prüfen. Kam sie unerwartet: `journalctl -u fw-alarm` (die kaputte Datei liegt als `state.corrupt-<Zeit>.json` daneben) |
 | „Dashboard: Laufzeitdaten verworfen“ | `runtime.json` bzw. `sessions.json` war nicht lesbar (liegt als `*.corrupt-<Zeit>.json` daneben). Nur Platz und Rechte prüfen; alle melden sich neu an bzw. die Box gilt bis zu ihrem nächsten Status als nie gesehen |
 | „Dashboard: Konfiguration fehlerhaft“ | `sudo fw-alarm check-config` nennt den Fehler, `sudo fw-alarm edit-config` behebt ihn |
+| „Dashboard: Passkey“ („Passkey '…' fuer Admin angelegt“ bzw. „… entfernt“) | Ein Passkey wurde angelegt oder gelöscht. Warst du es nicht: im Dashboard unter Einstellungen → Konto → Passkeys den fremden löschen und das Passwort dieses Kontos ändern (oben) |
 | „Dashboard: Versand unterbrochen“ | Ein Alarm bzw. eine Entwarnung lief beim Neustart des Servers: im Dashboard unter Verlauf → Alarme prüfen und ggf. erneut senden – der Server sendet nicht von selbst nach |
 | „Dashboard-Dienst abgestuerzt“ | systemd startet ihn neu. `journalctl -u fw-alarm -n 50`; `sudo -u fwalarm fw-alarm health` |
 | „Alarm-Server NICHT ERREICHBAR“ (vom NAS) | Oracle-Konsole: läuft die Instanz? Dann `systemctl status fw-alarm cloudflared` |
@@ -453,7 +519,7 @@ sudo mv ~/fw-restore/aus/var/lib/fw-alarm /var/lib/fw-alarm
 sudo chown -R fwalarm:fwalarm /var/lib/fw-alarm && sudo chmod 700 /var/lib/fw-alarm
 # nur wenn auch die Konfiguration zurück soll:
 #   sudo install -o root -g fwalarm -m 0640 ~/fw-restore/aus/etc/fw-alarm/config.toml /etc/fw-alarm/config.toml
-sudo -u fwalarm fw-alarm check-state --list   # Empfänger der Sicherung
+sudo -u fwalarm fw-alarm check-state --list   # Empfänger und Passkeys der Sicherung
 sudo -u fwalarm fw-alarm state-bump           # Pflicht: Nummern +1000, offener Befehl abgebrochen
 sudo rm -f /var/lib/fw-alarm/sessions.json    # Sitzungen der Sicherung weg (doppelt hält besser)
 sudo systemctl start fw-alarm
@@ -477,6 +543,15 @@ Sicherung sonst beim nächsten Start zurück. Wurde auch `config.toml`
 zurückgespielt, gilt wieder das Passwort der Sicherung: ein seitdem
 geändertes Passwort danach erneut ändern. Danach im Dashboard Empfänger und
 Stumm-Zustände ansehen. `/var/lib/fw-alarm.alt-*` löschen, wenn alles stimmt.
+
+**Passkeys nach dem Zurückspielen prüfen:** Mit der Sicherung kommen auch
+die Passkeys von damals zurück – auch einer, der seitdem gelöscht wurde
+(etwa der eines verlorenen Handys). `check-state --list` (oben) zeigt am
+Ende je Passkey eine Zeile `passkey konto=… name=… angelegt=… zuletzt=…
+gueltig=…`. Ist einer dabei, den du nicht (mehr) willst: im Dashboard unter
+Einstellungen → Konto → Passkeys löschen – oder das Passwort dieses Kontos
+ändern, das entwertet alle seine Passkeys. `state-bump` ändert an den
+Passkeys nichts.
 
 **Zurück über einen Wechsel des Dateiformats.** Hat ein neueres Programm
 `state.json` auf ein neues Schema gehoben, liegt die alte Fassung als

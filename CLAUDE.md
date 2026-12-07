@@ -51,9 +51,9 @@ Kernprinzip im README betont und einzuhalten: **Zusatz, kein Ersatz** für den M
   der VM in `~/fw-server` (Kopie per `git archive HEAD server`, ohne die
   nicht versionierte `server/deploy.local`; `server/README.md`). Die Brücke
   wird per SMB auf das NAS kopiert (`nas_bridge/README.md`).
-- **Sicherung**: Empfängerliste (Bark-Keys, Kurzbefehl-Tokens), Verlauf und
-  Konfiguration gibt es nur auf der VM. `server/backup.sh` ruft vorher
-  `fw-alarm flush` und `check-state` und holt `/var/lib/fw-alarm` samt
+- **Sicherung**: Empfängerliste (Bark-Keys, Kurzbefehl-Tokens), Verlauf,
+  Passkeys und Konfiguration gibt es nur auf der VM. `server/backup.sh` ruft
+  vorher `fw-alarm flush` und `check-state` und holt `/var/lib/fw-alarm` samt
   `config.toml` als ein Archiv auf den PC (`~/fw-alarm-backups`,
   `fw-alarm-go-<Zeit>.tgz`, die letzten 30); `deploy.sh` ruft es VOR jeder
   Änderung auf dem Server auf und spielt auch dann ein, wenn die Sicherung
@@ -98,7 +98,10 @@ Go-Code.
   `alarmto` (an wen ein Alarm jetzt ginge: Liste, Not-Kopie, Not-Liste –
   genutzt von `dashapi`, `watch` und `app`), `logview`,
   `mutes`, `web` (Adressen, Formulare, Kopfzeilen, Proxy, Bremsen,
-  Sitzungen, Anmeldung, Seiten), `box` (`api/{status,poll,ack,keys}.php`),
+  Sitzungen, Anmeldung samt Passkey und Challenges, Seiten), `webauthn`
+  (eigene, reine WebAuthn-Teilmenge: CBOR, COSE, authenticatorData,
+  clientDataJSON, Prüfung von Anlage und Anmeldung – keine Dateien, kein
+  Netz), `box` (`api/{status,poll,ack,keys}.php`),
   `mutelink` (Kurzbefehl-Link `api/mute.php`), `dashapi`
   (`dashboard_api.php`), `alive` (`api/alive.php`), `watch` (Prüf-Lauf),
   `control` (Steuer-Socket) und `app` (Verdrahtung von `serve` und alle
@@ -167,7 +170,26 @@ Go-Code.
   Not-Kopie `recipients.rescue.json` (Keys, Namen, Stumm-Zustand,
   Demo-Empfänger, Meldungs-Einstellungen, Höchstdauer der Stummschaltung):
   nach jeder Änderung daran und bei jedem Start außerhalb des Notbetriebs neu
-  geschrieben, gelesen nur im Notbetrieb. Start: lesbar → normal; kaputt mit
+  geschrieben, gelesen nur im Notbetrieb. `passkeys.json`
+  (`internal/store/passkeys.go`, Passkey-Entwurf §8): fest, aber mit
+  EIGENEM Schreiber (`Store.UpdatePasskeys`, Frist 5 s, `ErrLate`/
+  `ErrStorage`/`ErrDropped`/`ErrInvalid` wie `Store.Update` – ein hängendes
+  Sichern der einen Datei hält die andere nicht auf), ohne Vorfassung;
+  Verlaufszeilen dazu nach dem Sichern über `Store.Log`. Fehlt sie: keine
+  Passkeys; nicht lesbar, kaputt oder neueres Schema: Datei unberührt (nie
+  beiseitegelegt, nie geschrieben), Passkeys für diesen Lauf aus, Passwort
+  geht, `health` bleibt gesund (`passkeys=unreadable` samt `hint=`), heraus
+  über Sicherung oder Löschen und Neustart; im Notbetrieb gelesen (Anmelden
+  geht), nie geschrieben (Anlegen/Löschen `code: "emergency"`, Nutzungsdaten
+  entfallen); sie ist eine Spur früherer Nutzung. Schema-Nummer je Dokument
+  (`model.StateSchema`/`RuntimeSchema`/`RescueSchema`/`PasskeysSchema` = 1,
+  `SessionsSchema` = 2 – `passkey_id` je Sitzung, Umstellung 1→2 in
+  `store/migrate.go`, niemand wird beim Einspielen abgemeldet). Rückweg von
+  `deploy.sh` auf ein Programm vor den Passkeys: `state.json` ist
+  unverändert, der Rückweg läuft; die schon beim Start als Schema 2 neu
+  geschriebene `sessions.json` legt das alte Programm beiseite – ALLE melden
+  sich einmal neu an, auch ohne Anmeldung dazwischen; `passkeys.json` bleibt
+  unberührt (Runbook). Start: lesbar → normal; kaputt mit
   lesbarer Vorfassung → Rückfall mit Rücksprung-Regel (Listen-Version, ids,
   Befehlsnummer +1000, offener Befehl abgebrochen, `state_rewound`);
   nichts da und keine Spur → Neuanfang; sonst **Notbetrieb** (Alarm an die
@@ -216,6 +238,65 @@ Go-Code.
   senden „Alarm an alle“, Entwarnung, Nachsendung und Demo-Alarm NICHTS
   (400). Anmeldung: Prüft schon ein Versuch aus der Lese-Ausweis-Reihe, geht
   ein frei werdender Platz zuerst an die allgemeine Reihe.
+- Anmelden mit Passkey (seit 12/2026; Entwurf
+  `docs/superpowers/specs/2026-12-06-passkey-login-design.md`, Plan
+  `docs/superpowers/plans/2026-12-06-passkey-login.md`): kommt ZUM Passwort
+  dazu, das immer geht. RP allein aus `public_base_url` (`cfg.PasskeyRP()`:
+  `https://<Name>[:port]` oder `http://localhost[:port]`, nie eine IP, nie
+  der `Host` der Anfrage; sonst aus, `check-config` nennt eine gesetzte,
+  unbrauchbare Adresse; eine andere Adresse entwertet alle Passkeys).
+  Möglich (`web.PasskeysOn`, EINE Fassung der Konfiguration je Anfrage für
+  RP, Gültigkeit und Sitzung) nur mit brauchbarer RP und lesbarer
+  `passkeys.json`, auch im Notbetrieb. `internal/webauthn`: ES256 (−7) und
+  RS256 (−257, 2048–4096 Bit, e = 65537), Attestierung nur `none`, UV
+  Pflicht, auffindbare Passkeys; CBOR nur bestimmte Längen, Tiefe ≤ 4, ≤ 64
+  Elemente, keine Tags, Gleitkommazahlen oder doppelten Schlüssel; jede
+  Prüfung benannt (`registrationChecks`/`assertionChecks`, der erste
+  Fehlschlag beendet, Reihenfolge Entwurf §6), `TestEveryCheckIsLoadBearing`
+  beweist je Prüfung, dass ohne sie der passende falsche Fall durchginge,
+  `TestSpecStepsMapped` ordnet jeden Schritt von WebAuthn §7.1/§7.2 einer
+  Prüfung oder „entfällt“ zu. Challenges (`internal/web/challenge.go`):
+  unterschriebene 42-Byte-Tokens (Zweck, Ablauf 300 s, MAC mit einem
+  Schlüssel nur im Speicher – ein Neustart macht alle ungültig; die der
+  Anlage an Sitzung und Rolle gebunden), kein Zustand je Ausgabe; verbraucht
+  erst nach bestandener Prüfung (`consume` prüft alles selbst, `false` =
+  Fehlschlag), höchstens 10 000, Weggeräumtes gilt auch nach einem
+  Rücksprung der Uhr nie wieder. `index.php` `action=passkey_options`/
+  `passkey_login` (`internal/web/passkey.go`): aus → 404 `passkey_off`;
+  fremde Seite (`Sec-Fetch-Site` wie beim Passwort) → 403 `forbidden`, auch
+  für die Optionen; gesperrt → 429 `blocked`; der Versuch zählt in der
+  Bremse `login` VOR der Prüfung, auch mit kaputtem Formular; Felder nur
+  kanonisches base64url in ihren Grenzen; KEIN Platz aus den
+  Passwort-Reihen; Fehlschlag: Journal mit dem Namen der Prüfung
+  (`Core.WarnRarely` je Prüfung, nie Schlüssel, Handle oder Credential),
+  `OnLockout` an der Grenze, 1 s Pause, 401 `passkey` – die Antwort nennt
+  die Prüfung nie; Erfolg: `finishLogin`, derselbe Schluss wie beim
+  Passwort (Admin leert den Zähler, Lese-Konto nimmt nur seinen Versuch
+  zurück, Sitzung mit `passkey_id`, Geräte-Ausweis, `OnLogin` „per
+  Passkey“), Rolle aus dem Eintrag, nie aus der Anfrage; Zähler,
+  `backup_state` und `last_used_at` sichert `Core.Bg` danach (die Antwort
+  wartet nie). Ein Passkey gilt nur, solange sein `auth_stamp` =
+  `cfg.AuthStamp(role)` ist (Passwortwechsel entwertet alle des Kontos; sie
+  bleiben rot sichtbar); eine Sitzung mit `passkey_id` lebt nur, solange es
+  ihn mit derselben Rolle gibt (Löschen beendet seine Sitzungen; bei
+  unlesbarer `passkeys.json` leben sie weiter). Verwalten
+  (`internal/dashapi/passkeys.go`, beide Rollen, Konto IMMER aus der
+  Sitzung; Admin sieht und löscht die Passkeys BEIDER Konten, das
+  Lese-Konto nur seine – fremd = 404 `not_found`): `passkey_list` (GET; nie
+  Credential-ID, Schlüssel oder Handle; `valid`, `current`, `enabled`,
+  `limit`), `passkey_register_options` (Name → 20 je Konto, 409
+  `passkey_limit` → Passwort des EIGENEN Kontos über
+  `web.CheckAccountPassword`: Bremse `login`, Platz in den Reihen, 403
+  `password`/429 `blocked`/503 `busy`, ein richtiges nimmt nur seinen
+  Versuch zurück → Handle des Kontos anlegen; `excludeCredentials` = die
+  gültigen des Kontos), `passkey_register` (Prüfung, Challenge verbrauchen,
+  erst sichern, dann gelten; 400 `passkey_invalid`, 409 `passkey_exists`,
+  Ablehnung im Journal), `passkey_delete` (`ended_own_session`) – die drei
+  POST+CSRF; alle vier als Zeilen der EINEN Tabelle in `actions.go`, keine
+  nur für den Admin; im Notbetrieb die bekannte Antwort plus `code:
+  "emergency"` (`web.EmergencyError`). Verlauf `passkey_added`/`passkey_removed`
+  (`system`, nur Admin, `by`, `account`, `label`, `credential` maskiert),
+  Meldungsart `passkey_changed` (`notify.PasskeyNotice`, ab Werk an, leise).
 - Prüf-Lauf im Server (`internal/watch`, früher `cron/check_offline.php`
   per Timer): voller Lauf 60 s nach dem Start, dann alle
   `check_interval_seconds` (900) und bei `fw-alarm check` – Abschnitte in
@@ -287,7 +368,10 @@ Go-Code.
   weg),
   `fw-alarm check-state [--config <datei>] [--list]` (Rückgabe 0 nur bei
   lesbarer `state.json` – die Vorfassung zählt nicht; `--list` je Empfänger
-  id, Name, Key maskiert, laut/stumm/dauerhaft, nie Key oder Token; Namen
+  id, Name, Key maskiert, laut/stumm/dauerhaft, nie Key oder Token, dann je
+  Passkey `passkey konto= name= angelegt= zuletzt= gueltig=` – nie IDs,
+  Schlüssel oder Handles; eine unlesbare `passkeys.json` ist eine Zeile und
+  ändert die Rückgabe nicht; Namen
   wie alle Ausgaben ins Terminal über `textde.OneLine`:
   C0, DEL, C1, alle `unicode.Bidi_Control`-Zeichen und U+2028/U+2029 werden
   Leerzeichen),
@@ -315,9 +399,10 @@ Go-Code.
   ein Alarm jetzt erreichte aus `alarmto.Now` – `alarm_mode=`,
   `alarm_source=`, `alarm_targets=`, je Empfänger `alarm_target=<Name> <Key
   maskiert>` samt Vermerk der Probe-Sperre –, `send_guard=` gemessen beim
-  Aufruf, `hint=`; Rückgabe 0 nur gesund, eine Probe-Sperre ändert sie
-  nicht), `check`, `flush`, `reload`, `stop` (kehrt zurück, wenn der Server
-  fort ist; unter systemd startet `Restart=always` ihn neu – ganz anhalten:
+  Aufruf, `passkeys=<n>|unreadable`, `passkey_rp=<RP-ID>|aus`, `hint=`;
+  Rückgabe 0 nur gesund, eine Probe-Sperre oder unlesbare `passkeys.json`
+  ändert sie nicht), `check`, `flush`, `reload`, `stop` (kehrt zurück, wenn
+  der Server fort ist; unter systemd startet `Restart=always` ihn neu – ganz anhalten:
   `systemctl stop fw-alarm`) – alle mit `[--config <datei>] [--last-good <datei>]`.
 - Server-Dateien unter `server/` (alle LF, finden ihren Ordner selbst, nie
   `/tmp` auf der VM; Runbook in einfachen Worten: `server/README.md`; Tests
@@ -344,6 +429,14 @@ Go-Code.
   ist auf dem PC pro Benutzer installiert, die Skripte finden es selbst.
   staticcheck ohne ST1005 (`staticcheck.conf`: deutsche Fehlertexte beginnen
   mit Hauptwörtern). Kommentare deutsch mit Umlauten, Bezeichner englisch.
+  Fuzz-Ziele in `internal/webauthn` (`FuzzCBOR`, `FuzzCOSEKey`,
+  `FuzzAuthData`, `FuzzClientData`, `FuzzVerifyAssertion`; ihre Startmengen
+  laufen in jedem `go test`) länger: `go test ./internal/webauthn
+  -fuzz=FuzzCBOR -fuzztime=10m -fuzzminimizetime=200x` (ohne die letzte
+  Angabe bleibt der Zähler beim Verkleinern stehen). `TestRecordedFixtures`
+  prüft echte Browser-Daten unter `internal/webauthn/testdata/` (Chrome:
+  Szenario `passkey` mit `FW_RECORD_FIXTURES=1`; echte Geräte:
+  `tests/backend/record-passkey.mjs`, README in `tests/backend/`).
 - **GitHub prüft jeden Push auf `main`** und einmal pro Woche
   (`.github/workflows/ci.yml`): Job „go“ – gofmt, `go mod tidy -diff`,
   `go vet`, staticcheck, govulncheck, `go test -race` (läuft auf dem PC
@@ -426,6 +519,10 @@ Test – für die alte UND die neue Firmware (`box().oldStatus()`). Jedes
 `fw-alarm` des Prüfstands läuft mit `FW_ALARM_REQUIRE_BARK_HOST` =
 Bark-Attrappe (außer bei `bark_host = ""`); die Attrappe prüft die Form
 jeder Anfrage und lässt `backend.stop()` bei einer falschen scheitern.
+Passkeys von außen: `webauthn-soft.mjs` (Software-Authenticator ES256/RS256,
+`passkeyBackend` mit `public_base_url` = `http://localhost:<port>`),
+`dashboard-passkey.test.mjs` (Abläufe, Fehlerfälle, Bremse, Rollen) und
+`go-passkey.test.mjs` (Ablage, Notbetrieb, Schema).
 
 Und `cloud_watcher/`: der **Außen-Wächter** – ein Bash-Skript, das ein
 ANDERER Rechner als der Server alle 5 min ausführt. Seit dem Umzug ist das
@@ -877,8 +974,9 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   `notify.SendToAll` bleibt nur für die Info an BETROFFENE Empfänger
   (automatische Laut-Rückschaltung). Standard: die alten Arten sind an und
   leise; NEUE Arten (`login_success`, `mute_changed`, `mute_expired`,
-  `box_restart`, `box_health`, `weekly_report`) sind AUS. Im Prüf-Lauf gilt
-  eine abgeschaltete alte Art als erledigt (Einmal-Logik und
+  `box_restart`, `box_health`, `weekly_report`) sind AUS – Ausnahme
+  `passkey_changed`: an und leise (selten, sicherheitsrelevant). Im
+  Prüf-Lauf gilt eine abgeschaltete alte Art als erledigt (Einmal-Logik und
   Verlaufseintrag laufen weiter, Zeile `OHNE_PUSH …`); die neuen Arten
   wertet er abgeschaltet gar nicht erst aus. `box_offline` und `nas_web`
   sind sicherheitsrelevant (`important`): Das Dashboard fragt vor dem
@@ -1039,9 +1137,11 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   füllte jeder Scanner `sessions.json`); die Sitzung ist an die
   Zugangsdaten gebunden (`auth_stamp` = `Config.AuthStamp`, HMAC über
   Rolle+Benutzer mit dem Passwort-Hash aus `config.toml`): Passwort ändern
-  meldet ALLE Sitzungen dieses Kontos ab – der einzige Weg, ein verlorenes,
-  angemeldetes Handy auszusperren, denn eine pollende Sitzung läuft sonst
-  nie ab), ein laufender REAL ALARM blockiert keine anderen Anfragen
+  meldet ALLE Sitzungen dieses Kontos ab und entwertet seine Passkeys – der
+  sichere Weg, ein verlorenes, angemeldetes Handy auszusperren, denn eine
+  pollende Sitzung läuft sonst nie ab; ohne Passwortwechsel beendet das
+  Löschen seines Passkeys die Sitzungen, die mit ihm begannen), ein
+  laufender REAL ALARM blockiert keine anderen Anfragen
   derselben Sitzung, ändernde Aktionen nur per POST, Sicherheits-Header/CSP
   zentral in `web.SecurityHeaders` (dazu `Cache-Control: no-store` für JEDE
   Antwort außer den statischen Dateien – ein von einem Proxy/CDN
@@ -1074,7 +1174,8 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   verdrängen die täglichen Stumm-Wechsel der Kurzbefehle die Alarme aus dem
   Fenster; `filter=alarm_core` = nur die Versand-Ereignisse für „Letzter
   Alarm“ auf der Übersicht, ohne die Befehls-Ereignisse der Demo-Alarme; was
-  die Lese-Rolle nicht sehen darf (`notify_changed`) wird VOR dem Abzählen
+  die Lese-Rolle nicht sehen darf (`notify_changed`, `passkey_added`,
+  `passkey_removed`) wird VOR dem Abzählen
   aussortiert; ein `late_ack` trägt den Befehlstyp aus den gemerkten Typen
   der letzten Befehle) und liefert **nur serverseitig whitelistete Felder**
   aus (Keys stehen im Verlauf nur maskiert). EINE Tabelle für alle
@@ -1116,7 +1217,8 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   ein Hinweis nur über gerade aktive Boards verschwände genau dann, wenn die
   echte Box tot ist)) und Wächter-Ereignisse (`box_offline`/`box_recovered`,
   gleiche Einmal-Semantik wie die Bark-Meldung), außerdem `box_restart` (nur
-  nach Absturz/Watchdog/Brownout), `key_test`, `notify_changed` und
+  nach Absturz/Watchdog/Brownout), `key_test`, `notify_changed`,
+  `passkey_added`/`passkey_removed` und
   `watcher_silent`/`watcher_recovered` (Außen-Wächter verstummt/wieder da).
   Der ESP32-Status-Push enthält als Diagnose-Felder
   zusätzlich `reset_reason` (Token, im Frontend übersetzt und bei
@@ -1163,7 +1265,7 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   (Preact + Hooks + htm, feste Version, LICENSE-Dateien daneben, in
   `.gitattributes` `-text`, läuft nie außerhalb des Browsers; ihr SHA-256
   steht in `tests/dashboard/vendor.test.mjs`);
-  `web/assets/app/{logic,api,store,ui,view-overview,view-recipients,view-log,view-settings,main}.js`
+  `web/assets/app/{logic,api,passkey,store,ui,view-overview,view-recipients,view-log,view-settings,main}.js`
   als klassische Skripte mit gemeinsamem Namensraum `window.FW` – bewusst
   KEINE ES-Module (Importe trügen kein `?v=`, Import-Maps wären
   Inline-Skripte); feste Reihenfolge in `appScripts`
@@ -1176,8 +1278,22 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   Verlaufs-Texte `describeLogEntry`, Bestätigungsfragen, nicht Erreichte),
   `store.js` = zentraler Zustand, Poller und Aktionen – die Ansichten lesen nur
   daraus. Startwerte kommen als meta-Tags (`csrf`, `role`, `user`,
-  `public-base`, `mute-max`). Home-Bildschirm-App: `web/manifest.json` +
-  `web/assets/icons/` (+ `apple-touch-icon.png`) + Apple-meta-Tags
+  `public-base`, `mute-max`; auf der Anmeldeseite `passkey`). `passkey.js`
+  (`FW.passkey`, ohne Preact) dient Anmeldeseite und App: Sind Passkeys
+  möglich, trägt die Anmeldeseite `meta passkey=1`, `passkey.js` und den
+  versteckten Knopf „Mit Passkey anmelden“ (sonst ist sie die Seite ohne
+  Passkeys); das Skript zeigt ihn nur, wo der Browser `PublicKeyCredential`
+  kennt, holt die Optionen schon beim Laden (ab 240 s alt neu) und ruft
+  `navigator.credentials.get()`/`create()` DIREKT im Klick (Safari will die
+  Geste, ein `fetch` davor kann sie verbrauchen). Einstellungen → Konto →
+  „Passkeys“ (`#/einstellungen/passkeys`, beide Rollen; Slice `passkeys`,
+  KEIN Takt – geladen beim Betreten und nach jeder Änderung): Liste (beim
+  Admin mit Konto, „diese Sitzung“, rot „ungültig“), Anlegen in zwei
+  Schritten (Name und Passwort → „Weiter“, dann „Passkey anlegen“ im Klick),
+  Löschen über das Sheet (beim Passkey der eigenen Sitzung: „Du wirst dabei
+  abgemeldet.“); ohne WebAuthn im Browser ein Satz statt „hinzufügen“. Das
+  Passwort der Anlage geht nur an den Server. Home-Bildschirm-App:
+  `web/manifest.json` + `web/assets/icons/` (+ `apple-touch-icon.png`) + Apple-meta-Tags
   (`black-translucent`), bewusst KEIN Service Worker (das Notfall-Werkzeug
   lädt immer frisch). Die alte Oberfläche ist entfernt: `classic.php` leitet
   nur noch mit 302 auf `index.php` um (`web.ClassicHandler`; alte
@@ -1326,13 +1442,14 @@ Wichtige Eigenschaften, die beim Refactoring erhalten bleiben müssen:
   automatischer Neuversuch. Design (Dunkel/Hell/System) und Browser-Hinweis
   pro Gerät in `localStorage`, jeder Zugriff in try/catch.
   Tests: `node --test "tests/dashboard/*.test.mjs"` (Logik, Anfragen, Store,
-  Kontrast, ortsneutrale Texte samt der Texte der Go-Quellen – die
-  Ordner-Form `node --test tests/dashboard/` scheitert unter Node 24);
+  `passkey.js` mit Attrappen, Kontrast, ortsneutrale Texte samt der Texte
+  der Go-Quellen – die Ordner-Form `node --test tests/dashboard/` scheitert unter Node 24);
   Ende-zu-Ende: `node tests/dashboard/e2e/run.mjs <name>` startet das
   Dashboard über denselben Prüfstand wie die Server-Tests
   (`tests/backend/harness.mjs`, braucht `FW_GO_BIN` = absoluter Pfad des
   gebauten `bin/fw-alarm`; leerer Datenordner pro Lauf, README in `tests/dashboard/e2e/`; Szenarien in
-  `tests/dashboard/e2e/scenarios/`, Headless Chrome über CDP; von Hand:
+  `tests/dashboard/e2e/scenarios/`, Headless Chrome über CDP – `passkey`
+  mit dem virtuellen Authenticator von Chrome; von Hand:
   `FW_GO_BIN=… node tests/backend/serve.mjs`). Neue Farbklassen gehören in `pairs()` von
   `tests/dashboard/contrast.test.mjs` (WCAG AA in beiden Designs).
 - `REMOTE_HTTP_TIMEOUT_MS` nicht wieder unter ~4 s drücken: Der TLS-Handshake

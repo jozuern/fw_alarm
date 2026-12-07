@@ -160,6 +160,27 @@ Befehl, der `--last-good` kennt (`serve`, `health`, `check`, `flush`,
 die am Standardort, die der Wächter nie sah. `reset()` vor jedem Fall
 kostet etwa eine halbe Sekunde.
 
+## Passkeys: was wo geprüft wird
+
+Von außen (hier): `dashboard-passkey.test.mjs` und `go-passkey.test.mjs`
+mit dem Software-Authenticator `webauthn-soft.mjs`; die Oberfläche in
+Chrome das Szenario `passkey` (`tests/dashboard/e2e/`). Den Leser und die
+Prüfungen selbst prüft Go in `internal/webauthn` (`go test
+./internal/webauthn`, auch in `bash tools/check-go.sh`): je benannter
+Prüfung ein Fall (`TestEveryCheckIsLoadBearing`), jeder Schritt von
+WebAuthn §7.1/§7.2 zugeordnet (`TestSpecStepsMapped`), Prüf-Daten echter
+Browser (`TestRecordedFixtures`, unten) und Fuzz-Ziele, deren Startmengen
+in jedem Lauf mitlaufen. Länger fuzzen, je Ziel (`FuzzCBOR`,
+`FuzzCOSEKey`, `FuzzAuthData`, `FuzzClientData`, `FuzzVerifyAssertion`):
+
+```bash
+go test ./internal/webauthn -run '^$' -fuzz=FuzzCBOR -fuzztime=10m -fuzzminimizetime=200x
+```
+
+Ohne `-fuzzminimizetime=200x` bleibt der Zähler beim Verkleinern einer
+neuen Eingabe stehen. Findet der Fuzzer etwas, legt Go die Eingabe unter
+`internal/webauthn/testdata/fuzz/<Ziel>/` ab – sie bleibt als Fall im Repo.
+
 ## Prüf-Daten echter Geräte (Mitschreiber)
 
 `TestRecordedFixtures` (`go test ./internal/webauthn -run Fixtures`) prüft,

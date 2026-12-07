@@ -29,7 +29,8 @@ Zugänge: Admin `admin` / `test`, Lese-Benutzer `leser` / `test`, Maschinen-Toke
 Bark-Attrappe antwortet nach Key-Präfix: `fail` = HTTP 500, `bad` = 400,
 `slow` = 4 s Verzögerung.
 
-Passkeys (`passkey`): Das Szenario setzt `public_base_url` auf
+Passkeys (`passkey`, Fälle `no-webauthn`, `add-and-login`, `rs256`,
+`eddsa-refused`, `delete-current`): Das Szenario setzt `public_base_url` auf
 `http://localhost:<port>` und ruft die Seiten über `localhost` auf (Passkeys
 gibt es nur mit https oder localhost). Statt Face ID oder Windows Hello dient
 der virtuelle Authenticator von Chrome: `page.addVirtualAuthenticator(opts)`
@@ -54,7 +55,10 @@ abgelehnte EdDSA, die an `algAllowed` scheitern muss) und der Anmeldung
 `internal/webauthn/testdata/chrome-*.json`; `TestRecordedFixtures`
 (`go test ./internal/webauthn -run Fixtures`) prüft sie mit der
 aufgenommenen RP-ID und Herkunft. Sie enthalten nur Test-Schlüssel des
-virtuellen Authenticators für localhost – keine Geheimnisse.
+virtuellen Authenticators für localhost – keine Geheimnisse. Die Daten
+echter Geräte (Windows Hello, iPhone) nimmt nicht dieses Szenario auf,
+sondern der Mitschreiber `tests/backend/record-passkey.mjs` (Anleitung in
+`tests/backend/README.md`, „Prüf-Daten echter Geräte“).
 
 Von Hand ausprobieren: `node tests/backend/serve.mjs [--port 8787]` startet
 dasselbe Dashboard samt Attrappe, gibt die Adresse aus und läuft bis Strg+C.

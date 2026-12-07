@@ -1,6 +1,9 @@
 # Anmelden mit Passkey (WebAuthn) — Design
 
 Stand: 06.12.2026. Plan dazu: `docs/superpowers/plans/2026-12-06-passkey-login.md`.
+**Status: gebaut** (07.12.2026, Aufgaben 1–20 des Plans auf `main`). Wo der
+Bau anders entschied als dieser Text, steht es in §18 (und, wo es eine
+Regel betrifft, schon an ihrer Stelle); maßgeblich ist der Code.
 Ersetzt den geparkten PHP-Plan vom 16.11.2026 (`2026-11-16-passkey-login.md`,
 gelöscht; er steht in der Git-Geschichte). Dessen Regeln gelten weiter und
 sind hier übernommen (§2). Der Nutzer war für Rückfragen nicht da; er hatte
@@ -243,7 +246,7 @@ nicht mehr (§10).
 | Credential-ID schon vergeben | 409 | `passkey_exists` |
 | Höchstzahl erreicht | 409 | `passkey_limit` |
 | Name ungültig | 400 | `label` |
-| Notbetrieb | wie heute | `emergency` (bekannter Satz) |
+| Notbetrieb (Anlegen, Löschen; Optionen der Anlage) | wie heute | die bekannte Antwort des Notbetriebs plus `code:"emergency"` (`web.EmergencyError` – nur die Passkey-Aktionen; die übrigen Aktionen antworten unverändert) |
 | Sichern gescheitert / zu spät | wie heute | `storage` (bekannte Sätze) |
 
 Die Texte der Anmeldeseite stehen in §12.
@@ -267,6 +270,7 @@ der genau sie verletzt. Schritte ohne eigene Prüfung stehen mit Grund da
 | `C.crossOrigin` / `C.topOrigin` | `crossOrigin` | `crossOrigin` fehlt oder `false`; `topOrigin` fehlt (wir laufen nie im iframe) |
 | Hash von clientDataJSON | – | entfällt bei `none` (keine Attestierungs-Signatur) |
 | attestationObject CBOR-dekodieren: `fmt`, `authData`, `attStmt` | `attestationParse` | genau diese drei Schlüssel, Typen Text/Bytes/Map, nichts dahinter |
+| authData lesen | `authDataParse` | mindestens 37 Bytes (rpIdHash, flags, signCount); was danach folgt, liest `attestedData` |
 | `rpIdHash` = SHA-256(RP-ID) | `rpIDHash` | Vergleich in konstanter Zeit |
 | UP gesetzt | `userPresent` | Bit 0 |
 | UV gesetzt (verlangt) | `userVerified` | Bit 2 |
@@ -304,9 +308,26 @@ der genau sie verletzt. Schritte ohne eigene Prüfung stehen mit Grund da
 | signCount | `signCount` | sind gespeicherter und neuer Zähler beide 0 → gut (iCloud-Passkeys zählen nicht); sonst muss der neue größer sein, sonst Fehlschlag (möglicher Klon; Journal-Zeile) |
 | Datensatz fortschreiben | – | `sign_count`, `backup_state`, `last_used_at` (§8.2) |
 
-Die Reihenfolge im Code ist die der Tabellen; der erste Fehlschlag beendet
-die Prüfung. Prüfungen, die vom Geheimnis abhängen (Handle, rpIdHash),
-vergleichen in konstanter Zeit.
+Der erste Fehlschlag beendet die Prüfung; bestehen müssen alle. Die
+Reihenfolge im Code (`registrationChecks` in `register.go`,
+`assertionChecks` in `assert.go`) ist nicht ganz die der Tabellen:
+Lese-Schritte stehen vor den Prüfungen, die ihr Ergebnis lesen.
+
+- Anlage: `clientDataParse`, `clientDataType`, `challenge`, `origin`,
+  `crossOrigin`, `attestationParse`, `attestationFormat`,
+  `attestationStatement`, `authDataParse`, `attestedData`, `rpIDHash`,
+  `userPresent`, `userVerified`, `backupFlags`, `algAllowed`,
+  `credentialIDLength`, `credentialIDUnique`.
+- Anmeldung: `inputSize` (keine Prüfung der Spezifikation, sondern die
+  Grenzen je Feld aus §13), `credentialKnown` (vor `userHandle`, denn der
+  Handle wird mit dem Konto dieses Datensatzes verglichen), `userHandle`,
+  `credentialValid`, `clientDataParse`, `clientDataType`, `challenge`,
+  `origin`, `crossOrigin`, `authDataParse`, `rpIDHash`, `userPresent`,
+  `userVerified`, `backupFlags`, `signature`, `signCount`.
+
+Die Sicherheit hängt nicht an der Reihenfolge: Jede Prüfung muss bestehen.
+Prüfungen, die vom Geheimnis abhängen (Handle, rpIdHash), vergleichen in
+konstanter Zeit.
 
 ## 7. Challenges
 
@@ -411,7 +432,8 @@ zurück:
 
 - `state.json` ist unverändert (Schema 1) → `check-state` des vorigen
   Programms besteht, der Rückweg läuft selbsttätig.
-- `sessions.json` hat Schema 2 → das vorige Programm hält sie für kaputt,
+- `sessions.json` hat Schema 2 (der neue Stand schreibt sie gleich nach dem
+  Start so, auch ohne eine Anmeldung dazwischen) → das vorige Programm hält sie für kaputt,
   legt sie als `sessions.corrupt-<Zeit>.json` beiseite und fängt leer an:
   **Alle melden sich einmal neu an** (mit Passwort), der Admin bekommt die
   bekannte Meldung über verworfene Sitzungen. Bewusst in Kauf genommen.
@@ -616,6 +638,20 @@ nennen weder Konten noch Passkeys.
   Runbook).
 - **Eigenbau-Prüfung:** abgefangen durch §4, endgültig erst nach der
   Sicherheits-Durchsicht.
+- **Zeitunterschied bei unbekanntem Passkey:** Ein unbekannter oder
+  ungültiger Eintrag scheitert vor der Signaturprüfung, also um Bruchteile
+  einer Millisekunde schneller – unter der Pause von 1 s nach jedem
+  Fehlschlag. Verraten könnte das nur, ob eine zufällige Credential-ID aus
+  16 und mehr Bytes existiert. In Kauf genommen.
+- **Zähler nebenher gesichert:** `sign_count` schreibt die Anmeldung erst
+  nach der Antwort (Core.Bg). Eine zweite Anmeldung gleich danach kann
+  noch gegen den alten Zähler geprüft werden – das schwächt nur die
+  Erkennung geklonter Authenticatoren, nicht die Einmaligkeit der Challenge.
+- **Uhr weit vor:** Lief die Uhr des Servers weit vor und wurden in der Zeit
+  Passkeys benutzt, gelten Challenges danach als verbraucht, bis die Uhr
+  diesen Zeitpunkt wieder erreicht (Schutz gegen Wiederholung nach einem
+  Rücksprung). Ein Neustart behebt es (neuer Schlüssel, leere Menge); das
+  Passwort geht immer (Runbook).
 
 ## 17. Schritte des Nutzers (nach dem Bau)
 
@@ -629,3 +665,19 @@ nennen weder Konten noch Passkeys.
 4. Sicherheits-Durchsicht in einer eigenen Sitzung (stärkeres Modell),
    die auf ein „go“ wartet.
 5. Rückweg kennen (§8.3).
+
+## 18. Was der Bau anders entschied
+
+| Text oben | Gebaut | Grund |
+|---|---|---|
+| `consume(token, now)` bzw. `ConsumeChallenge(c, token)` | `consume(token, Zweck, Bindung, jetzt)` prüft alles noch einmal selbst; `false` (schon verbraucht – auch von einer gleichzeitigen Wiederholung – oder Menge voll) ist ein Fehlschlag; was beim Aufräumen fortfiel, gilt über eine Hochwassermarke auch nach einem Rücksprung der Uhr nie wieder | zwei gleichzeitige Wiederholungen könnten sonst beide `valid` bestehen |
+| Passkeys möglich, Konfiguration je Schritt | `web.PasskeysOn(c, cfg)` mit EINER Fassung der Konfiguration je Anfrage – RP, Gültigkeit der Einträge und Sitzung kommen aus ihr | ein Neuladen mitten in der Anfrage mischt keine zwei Fassungen |
+| Optionen der Anmeldung ohne Prüfung der Seite | von einer fremden Seite 403 `forbidden` wie die Anmeldung | eine fremde Seite braucht keine Optionen |
+| Versuch zählen, dann prüfen | auch ein kaputtes Formular (Feld fehlt, kein kanonisches base64url, zu lang) zählt als Versuch | wer probiert, zahlt mit einem Versuch |
+| Passwort zuerst | `passkey_register_options` lehnt einen ungültigen Namen (400 `label`) und ein volles Konto (409 `passkey_limit`) VOR der Passwortprüfung ab | kostet keinen Versuch der Bremse |
+| Passwortprüfung beim Anlegen „wie die Anmeldung“ | `web.CheckAccountPassword` nimmt bei Erfolg seinen eigenen Versuch zurück (nie `ThrottleClear` – Fehlversuche davor bleiben) | richtige Prüfungen allein (etwa nach einem abgebrochenen Anlegen) sperren nie; jede Sperre entsteht durch einen Fehlschlag samt `OnLockout` |
+| Den Handle legt die erste Anlage an (§5.2) | ihn legt `passkey_register_options` an (erst gesichert, dann gilt er), wenn das Konto noch keinen hat | `user.id` steht schon in den Optionen |
+| Anmeldeseite trägt `meta passkey` | meta, `passkey.js` und Knopf stehen nur auf der Seite, wenn Passkeys möglich sind; sonst ist sie Byte für Byte die Seite ohne Passkeys | nichts Neues, wo es nichts nützt |
+| Journal nennt die Prüfung | Ablehnungen der Anmeldung über `Core.WarnRarely` (höchstens eine Zeile je Prüfung und Minute), der Anlage mit Prüfung und Konto; zusätzliche Namen außerhalb von `internal/webauthn`: `formField`, `challengeUsed`, bei der Anlage auch `accountHandle` | viele Absender füllen das Journal nicht; nie Schlüssel, Handle oder Credential |
+| Notbetrieb `emergency` | die bekannte Antwort plus `code:"emergency"` (`web.EmergencyError`), nur für die Passkey-Aktionen | §5.5; die übrigen Aktionen bleiben, wie sie sind |
+| Reihenfolge der Prüfungen = Tabellen (§6) | Lese-Schritte vor ihren Lesern, `inputSize` zuerst, `credentialKnown` vor `userHandle`, eine Zeile `authDataParse` in §6.1 | §6, Sicherheit unverändert |

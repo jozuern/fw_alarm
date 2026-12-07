@@ -19,7 +19,9 @@ import (
 // FuzzCBOR wirft beliebige Bytes auf den CBOR-Leser (Entwurf §4 Bedingung 3,
 // §14.1). Die Startmenge (alle gültigen und abzulehnenden Fälle aus
 // cbor_test.go) läuft bei jedem go test; länger:
-// go test ./internal/webauthn -fuzz=FuzzCBOR.
+// go test ./internal/webauthn -run '^$' -fuzz=FuzzCBOR -fuzztime=10m -fuzzminimizetime=200x
+// – die Grenze fürs Verkleinern gilt für alle Fuzz-Ziele hier: Ohne sie
+// bleibt der Zähler der Läufe beim Verkleinern einer neuen Eingabe stehen.
 //
 // Eigenschaften: nie ein Laufzeitfehler; bei Erfolg ist rest ein Ende der
 // Eingabe, der gelesene Teil allein ergibt denselben Wert ohne Rest, und der
