@@ -264,6 +264,13 @@ body.has-sheet {
   overflow: hidden;
 }
 
+/* Versteckt, bis ein Skript es zeigt (z.B. der Passkey-Knopf der
+   Anmeldeseite). !important: gilt auch gegen spätere Klassen mit display
+   (.btn-block). */
+.is-hidden {
+  display: none !important;
+}
+
 h1,
 h2,
 h3,

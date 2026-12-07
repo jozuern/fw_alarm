@@ -232,10 +232,7 @@ func CheckAccountPassword(c *core.Core, r *http.Request, role, password string) 
 		return PasswordBlocked
 	}
 	role = sessionRole(role)
-	user := cfg.DashboardReadonlyUser
-	if role == "admin" {
-		user = cfg.DashboardUser
-	}
+	user := accountUser(cfg, role)
 	passes := devicePassesOf(c, r, cfg)
 	release, ok := slotsFor(c).acquire(r.Context(), c.Clock, who, passes)
 	if !ok {

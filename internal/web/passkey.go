@@ -139,7 +139,7 @@ func PasskeyOptions(c *core.Core, w http.ResponseWriter, r *http.Request) {
 //     nebenher Zähler, backup_state und last_used_at sichern → 200
 //     {"ok":true,"redirect":"index.php"} samt Cookies.
 //  7. Fehlschlag: Journal mit dem Namen der Prüfung (nie id, Handle oder
-//     Schlüssel); loginFailed (OnLockout an der Grenze, 1 s Pause); 401
+//     Schlüssel; höchstens eine Zeile je Prüfung und Minute); loginFailed (OnLockout an der Grenze, 1 s Pause); 401
 //     passkey – die Antwort nennt die Prüfung nie.
 //
 // Kein Platz aus den Passwort-Reihen: Die Prüfung kostet eine
@@ -172,7 +172,10 @@ func PasskeyLogin(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form)
 		failed = checkChallengeUsed
 	}
 	if failed != "" {
-		logger(c).Warn("Passkey-Anmeldung abgelehnt", "pruefung", failed)
+		// Höchstens eine Zeile je Prüfung und Minute: Über 500 gezählten
+		// Absendern zählt die Bremse neue nicht mehr – viele /64-Netze
+		// füllten sonst das Journal.
+		c.WarnRarely("passkey-login:"+failed, "Passkey-Anmeldung abgelehnt", "pruefung", failed)
 		loginFailed(c, ip, hit, limit, windowSeconds)
 		passkeyRefused(w, http.StatusUnauthorized, codePasskey)
 		return

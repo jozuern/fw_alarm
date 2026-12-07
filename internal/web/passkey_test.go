@@ -380,7 +380,7 @@ func TestPasskeyLoginConsumeDecides(t *testing.T) {
 	if n, _ := b.loginCount("192.0.2.1"); n != 1 {
 		t.Errorf("%d gezählt", n)
 	}
-	if line := journal(); !strings.Contains(line, "pruefung=challengeUsed\n") {
+	if line := journal(); !strings.Contains(line, "pruefung=challengeUsed unterdrueckt=0\n") {
 		t.Errorf("Journal: %q", line)
 	}
 }
@@ -436,6 +436,10 @@ func TestPasskeyLoginFailures(t *testing.T) {
 		{"Handle leer", with("user_handle", ""), "inputSize"},
 	}
 	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 1000 })
+	// Das Journal: höchstens eine Zeile je Prüfung und Minute (alle Fälle
+	// liegen in einer Minute: je 1 s Pause) – die erste je Prüfung steht da,
+	// Wiederholungen nicht.
+	seen := map[string]int{}
 	for i, tc := range cases {
 		before := b.clk.Now()
 		rec := b.post("192.0.2.30", tc.form)
@@ -448,8 +452,15 @@ func TestPasskeyLoginFailures(t *testing.T) {
 			t.Errorf("%s: Pause %v", tc.name, got)
 		}
 		line := journal()
+		seen[tc.check]++
+		if seen[tc.check] > 1 {
+			if line != "" {
+				t.Errorf("%s: Journal %q, erwartet nichts (dieselbe Prüfung in derselben Minute)", tc.name, line)
+			}
+			continue
+		}
 		if !strings.Contains(line, `msg=Passkey-Anmeldung abgelehnt`) && !strings.Contains(line, `msg="Passkey-Anmeldung abgelehnt"`) ||
-			!strings.Contains(line, "pruefung="+tc.check+"\n") {
+			!strings.Contains(line, "pruefung="+tc.check+" unterdrueckt=0\n") {
 			t.Errorf("%s: Journal %q, erwartet pruefung=%s", tc.name, line, tc.check)
 		}
 		for _, secret := range []string{tc.form.Get("id"), tc.form.Get("user_handle"), admin.id, b64.EncodeToString(admin.handle)} {
@@ -457,6 +468,13 @@ func TestPasskeyLoginFailures(t *testing.T) {
 				t.Errorf("%s: Journal nennt %q", tc.name, secret)
 			}
 		}
+	}
+	// Eine Minute später steht die Prüfung wieder da, mit der Zahl der
+	// dazwischen weggelassenen Zeilen.
+	b.clk.Advance(time.Minute)
+	expectJSON(t, b.post("192.0.2.30", without("id")), 401, answerFailed)
+	if line, want := journal(), fmt.Sprintf("pruefung=formField unterdrueckt=%d\n", seen["formField"]-1); !strings.Contains(line, want) {
+		t.Errorf("nach einer Minute: Journal %q, erwartet %q", line, want)
 	}
 	// Ein ungeprüfter Versuch danach mit der gültigen Antwort gilt – keine
 	// der Prüfungen hat die Challenge verbraucht.
@@ -532,6 +550,59 @@ func TestPasskeyLoginLockout(t *testing.T) {
 	mu.Unlock()
 	// Anderer Absender: unberührt.
 	expectJSON(t, b.post("192.0.2.41", valid), 200, answerOK)
+}
+
+// Zwischen der Vorab-Prüfung (throttleBlocked: nicht gesperrt) und dem
+// Zählen sperren gleichzeitige Versuche den Absender: ThrottleHit meldet
+// gesperrt → 429, keine Prüfung, keine Pause, nichts verbraucht. Der
+// Prüfstand schiebt die Versuche deterministisch ein: beim ersten Ablesen
+// der Uhr in PasskeyLogin – in throttleBlocked, nachdem es den Stand der
+// Bremse gelesen hat.
+func TestPasskeyLoginBlockedWhileCounting(t *testing.T) {
+	b := passkeyBench(t, nil)
+	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 3; c.LoginLockoutWindowSeconds = 60 })
+	journal := b.captureJournal()
+	key := b.addPasskey("admin")
+	const ip = "192.0.2.42"
+	ch := b.challenge(ip)
+	form := assertion(key, ch)
+	form.Del("action")
+	r := b.request(http.MethodPost, ip, "", form)
+	rec := httptest.NewRecorder()
+	f, ok := ParseForm(rec, r)
+	if !ok {
+		t.Fatal("ParseForm")
+	}
+	fired := false
+	others := func() {
+		fired = true
+		if throttleBlocked(b.c, "login", ThrottleKey(ip), 3, time.Minute) {
+			t.Error("schon vor den anderen Versuchen gesperrt – die Probe prüft nichts")
+		}
+		for range 3 {
+			ThrottleHit(b.c, "login", ThrottleKey(ip), 3, time.Minute)
+		}
+	}
+	start := b.clk.Fake.Now() // Fake: löst others nicht aus
+	b.clk.onNow.Store(&others)
+	SecurityHeaders(b.c, func(w http.ResponseWriter, r *http.Request) { PasskeyLogin(b.c, w, r, f) })(rec, r)
+	if !fired {
+		t.Fatal("die anderen Versuche liefen nicht")
+	}
+	expectJSON(t, rec, 429, answerBlock)
+	noCookies(t, rec)
+	if n, _ := b.loginCount(ip); n != 3 {
+		t.Errorf("%d gezählt, erwartet 3 (der gesperrte Versuch zählt nicht)", n)
+	}
+	if !b.clk.Fake.Now().Equal(start) || len(b.clk.sleeps) != 0 {
+		t.Error("Pause trotz Sperre")
+	}
+	if line := journal(); line != "" {
+		t.Errorf("geprüft trotz Sperre: %q", line)
+	}
+	if !challengesFor(b.c).valid(ch, purposeLogin, "", b.clk.Fake.Now()) {
+		t.Error("Challenge verbraucht")
+	}
 }
 
 // Eine Passkey-Anmeldung des Lese-Kontos nimmt nur ihren eigenen Versuch

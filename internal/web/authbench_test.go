@@ -55,10 +55,20 @@ type testClock struct {
 	*clock.Fake
 	sleeps chan time.Duration
 	waits  chan time.Duration
+	// onNow: läuft einmal beim nächsten Ablesen der Uhr (danach wieder nil)
+	// – so schiebt ein Test etwas genau zwischen zwei Schritte.
+	onNow atomic.Pointer[func()]
 }
 
 func newTestClock() *testClock {
 	return &testClock{Fake: clock.NewFake(t0), sleeps: make(chan time.Duration, 512), waits: make(chan time.Duration, 512)}
+}
+
+func (k *testClock) Now() time.Time {
+	if fn := k.onNow.Swap(nil); fn != nil {
+		(*fn)()
+	}
+	return k.Fake.Now()
 }
 
 func (k *testClock) Sleep(d time.Duration) {
