@@ -1,14 +1,18 @@
 package web
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -16,6 +20,7 @@ import (
 
 	"fwalarm/internal/config"
 	"fwalarm/internal/model"
+	"fwalarm/internal/store/storetest"
 )
 
 // Sitzungen (Spec §8; PHP: resume_dashboard_session, is_dashboard_authed,
@@ -760,5 +765,155 @@ func TestHostPrefixCookies(t *testing.T) {
 	End(b.c, rec, r)
 	if ck := onlyCookie("Abmelden", rec, hostName, true); ck.MaxAge >= 0 {
 		t.Errorf("Abmelden: %q", rec.Header()["Set-Cookie"])
+	}
+}
+
+// Passkeys der Sitzungs-Tests: id des Passkeys des Admins und eines des
+// Lese-Kontos (erfundene Werte, 16 Zeichen hex).
+const (
+	adminPasskeyID  = "00000000000000a1"
+	readerPasskeyID = "00000000000000b2"
+)
+
+// putPasskey legt einen gültigen Passkey mit id für das Konto role an.
+func (b *authBench) putPasskey(id, role string, nr byte) {
+	b.t.Helper()
+	b64 := func(n int, c byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{c}, n)) }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := b.c.Store.UpdatePasskeys(ctx, func(d *model.Passkeys) error {
+		d.EnsureHandle(role, bytes.Repeat([]byte{nr}, 32))
+		return d.Add(model.Passkey{ID: id, Role: role, User: role, Label: "Gerät", CredentialID: b64(16, nr),
+			Alg: -7, PublicKey: b64(91, 'k'), AuthStamp: b.cfg.Load().AuthStamp(role), CreatedAt: t0.Unix()})
+	}, nil)
+	if err != nil {
+		b.t.Fatalf("Passkey anlegen: %v", err)
+	}
+}
+
+// removePasskey entfernt den Passkey mit id.
+func (b *authBench) removePasskey(id string) {
+	b.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := b.c.Store.UpdatePasskeys(ctx, func(d *model.Passkeys) error { _, err := d.Remove(id); return err }, nil); err != nil {
+		b.t.Fatalf("Passkey entfernen: %v", err)
+	}
+}
+
+// beginPasskey meldet user mit role über den Passkey id an (wie nach einer
+// Passkey-Anmeldung) und liefert den Wert des Cookies.
+func (b *authBench) beginPasskey(user, role, id string) (value string, s *Session) {
+	b.t.Helper()
+	rec := httptest.NewRecorder()
+	s = begin(b.c, rec, b.request(http.MethodPost, "192.0.2.1", "", nil), b.cfg.Load(), user, role, id)
+	ck := sessionCookieOf(b.t, rec)
+	if ck == nil {
+		b.t.Fatal("begin setzt kein Cookie")
+	}
+	return ck.Value, s
+}
+
+// Eine Sitzung aus einer Passkey-Anmeldung hängt an ihrem Passkey (Spec
+// §10): Gibt es ihn nicht mehr oder gehört er zum anderen Konto, ist sie
+// tot – Resume löscht sie. Ist passkeys.json in diesem Lauf nicht lesbar,
+// lebt sie weiter (nicht ausgesperrt zu werden wiegt schwerer, §8.1).
+func TestSessionBoundToPasskey(t *testing.T) {
+	t.Run("Sitzung trägt Schlüssel und Passkey", func(t *testing.T) {
+		b := newAuthBench(t, nil, true)
+		b.putPasskey(adminPasskeyID, "admin", 'a')
+		value, s := b.beginPasskey(adminUser, "admin", adminPasskeyID)
+		if s.PasskeyID != adminPasskeyID || s.Key != keyOfValue(value) {
+			t.Errorf("begin: %+v", s)
+		}
+		if got := b.c.Store.Sessions().Sessions[keyOfValue(value)]; got.PasskeyID != adminPasskeyID {
+			t.Errorf("gespeichert: %+v", got)
+		}
+		r, ok, _ := b.resume(value)
+		if !ok || r.PasskeyID != adminPasskeyID || r.Key != keyOfValue(value) || r.Role != "admin" {
+			t.Errorf("Resume: %v %+v", ok, r)
+		}
+		pw, ps := b.begin(adminUser, "admin")
+		if ps.PasskeyID != "" || ps.Key != keyOfValue(pw) {
+			t.Errorf("Passwort-Sitzung: %+v", ps)
+		}
+	})
+
+	t.Run("Passkey gelöscht: Sitzung fort", func(t *testing.T) {
+		b := newAuthBench(t, nil, true)
+		b.putPasskey(adminPasskeyID, "admin", 'a')
+		b.putPasskey(readerPasskeyID, "readonly", 'r')
+		value, _ := b.beginPasskey(adminUser, "admin", adminPasskeyID)
+		other, _ := b.beginPasskey(readerUser, "readonly", readerPasskeyID)
+		pw, _ := b.begin(adminUser, "admin")
+		b.removePasskey(adminPasskeyID)
+		if _, ok, rec := b.resume(value); ok || len(rec.Result().Cookies()) != 0 {
+			t.Errorf("Sitzung des gelöschten Passkeys lebt: %v %q", ok, rec.Header()["Set-Cookie"])
+		}
+		if _, there := b.c.Store.Sessions().Sessions[keyOfValue(value)]; there {
+			t.Error("Sitzung des gelöschten Passkeys bleibt gespeichert")
+		}
+		for name, v := range map[string]string{"anderer Passkey": other, "Passwort": pw} {
+			if _, ok, _ := b.resume(v); !ok {
+				t.Errorf("%s: Sitzung beendet", name)
+			}
+		}
+	})
+
+	t.Run("Passkey des anderen Kontos: tot", func(t *testing.T) {
+		b := newAuthBench(t, nil, true)
+		b.putPasskey(readerPasskeyID, "readonly", 'r')
+		value, _ := b.beginPasskey(adminUser, "admin", readerPasskeyID)
+		if _, ok, _ := b.resume(value); ok {
+			t.Error("Admin-Sitzung mit dem Passkey des Lese-Kontos lebt")
+		}
+		if _, there := b.c.Store.Sessions().Sessions[keyOfValue(value)]; there {
+			t.Error("Sitzung bleibt gespeichert")
+		}
+	})
+
+	t.Run("passkeys.json nicht lesbar: Sitzung lebt", func(t *testing.T) {
+		b := newAuthBench(t, func(fs *storetest.FaultFS) {
+			fs.Put(filepath.Join(filepath.FromSlash("/daten"), "passkeys.json"), []byte("{}"))
+			fs.FailOp(filepath.Join(filepath.FromSlash("/daten"), "passkeys.json"), "ReadFile", errors.New("E/A-Fehler"))
+		}, true)
+		if _, ok := b.c.Store.Passkeys(); ok {
+			t.Fatal("Passkeys lesbar – die Probe prüft nichts")
+		}
+		value, _ := b.beginPasskey(adminUser, "admin", adminPasskeyID)
+		if _, ok, _ := b.resume(value); !ok {
+			t.Error("Passkey-Sitzung beendet, obwohl passkeys.json nur nicht lesbar ist")
+		}
+		SweepSessions(b.c)
+		if _, there := b.c.Store.Sessions().Sessions[keyOfValue(value)]; !there {
+			t.Error("Sweep entfernt die Sitzung")
+		}
+	})
+}
+
+// SweepSessions entfernt Sitzungen, deren Passkey fort ist; die übrigen
+// bleiben.
+func TestSweepSessionsPasskeys(t *testing.T) {
+	b := newAuthBench(t, nil, true)
+	b.putPasskey(adminPasskeyID, "admin", 'a')
+	b.putPasskey(readerPasskeyID, "readonly", 'r')
+	const secondAdmin = "00000000000000c3"
+	b.putPasskey(secondAdmin, "admin", 'c')
+	gone, _ := b.beginPasskey(adminUser, "admin", adminPasskeyID)
+	wrongRole, _ := b.beginPasskey(readerUser, "readonly", secondAdmin)
+	kept, _ := b.beginPasskey(readerUser, "readonly", readerPasskeyID)
+	pw, _ := b.begin(adminUser, "admin")
+	b.removePasskey(adminPasskeyID)
+	SweepSessions(b.c)
+	got := b.c.Store.Sessions().Sessions
+	for name, v := range map[string]string{"gelöschter Passkey": gone, "anderes Konto": wrongRole} {
+		if _, there := got[keyOfValue(v)]; there {
+			t.Errorf("%s: Sitzung bleibt", name)
+		}
+	}
+	for name, v := range map[string]string{"Passkey da": kept, "Passwort": pw} {
+		if _, there := got[keyOfValue(v)]; !there {
+			t.Errorf("%s: Sitzung fehlt", name)
+		}
 	}
 }

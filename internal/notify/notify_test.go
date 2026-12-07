@@ -650,13 +650,13 @@ func TestLoginNotices(t *testing.T) {
 	b := newBench(t)
 	stamp := "[17.11.2026 11:00] "
 
-	LoginNotice(b.c, "admin", "admin", "198.51.100.7")
+	LoginNotice(b.c, "admin", "admin", "198.51.100.7", false)
 	if reqs := b.take(); len(reqs) != 0 {
 		t.Errorf("ab Werk aus, trotzdem gesendet: %v", reqs)
 	}
 	b.stored(KindLoginSuccess, map[string]string{"enabled": "1"})
-	LoginNotice(b.c, "admin", "admin", "198.51.100.7")
-	LoginNotice(b.c, "readonly", "Jürgen", "2001:db8::1")
+	LoginNotice(b.c, "admin", "admin", "198.51.100.7", false)
+	LoginNotice(b.c, "readonly", "Jürgen", "2001:db8::1", false)
 	reqs := b.take()
 	if len(reqs) != 2 {
 		t.Fatalf("%d Meldungen", len(reqs))
@@ -672,19 +672,24 @@ func TestLoginNotices(t *testing.T) {
 		}
 	}
 	// Der Name höchstens 40 Bytes (PHP substr); ein angeschnittenes Zeichen wird "?".
-	LoginNotice(b.c, "admin", strings.Repeat("x", 39)+"ü", "198.51.100.7")
+	LoginNotice(b.c, "admin", strings.Repeat("x", 39)+"ü", "198.51.100.7", false)
 	if reqs := b.take(); len(reqs) != 1 || !strings.Contains(reqs[0].Fields.Get("body"), "'"+strings.Repeat("x", 39)+"?'") {
 		t.Errorf("gekürzt: %v", reqs)
 	}
+	// Nach einer Anmeldung mit Passkey sagt der Text das.
+	LoginNotice(b.c, "admin", "admin", "198.51.100.7", true)
+	if reqs := b.take(); len(reqs) != 1 || reqs[0].Fields.Get("body") != stamp+"Admin 'admin' hat sich per Passkey angemeldet (von 198.51.100.7)." {
+		t.Errorf("Passkey: %v", reqs)
+	}
 	b.stored(KindLoginSuccess, map[string]string{"who": "admin"})
-	LoginNotice(b.c, "readonly", "leser", "198.51.100.7")
-	LoginNotice(b.c, "admin", "admin", "198.51.100.7")
+	LoginNotice(b.c, "readonly", "leser", "198.51.100.7", false)
+	LoginNotice(b.c, "admin", "admin", "198.51.100.7", false)
 	if reqs := b.take(); len(reqs) != 1 || !strings.Contains(reqs[0].Fields.Get("body"), "Admin 'admin'") {
 		t.Errorf("nur Admin: %v", reqs)
 	}
 	b.stored(KindLoginSuccess, map[string]string{"who": "readonly"})
-	LoginNotice(b.c, "admin", "admin", "198.51.100.7")
-	LoginNotice(b.c, "readonly", "leser", "198.51.100.7")
+	LoginNotice(b.c, "admin", "admin", "198.51.100.7", false)
+	LoginNotice(b.c, "readonly", "leser", "198.51.100.7", false)
 	if reqs := b.take(); len(reqs) != 1 || !strings.Contains(reqs[0].Fields.Get("body"), "Lese-Benutzer 'leser'") {
 		t.Errorf("nur Lese-Benutzer: %v", reqs)
 	}

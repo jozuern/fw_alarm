@@ -26,9 +26,10 @@ const userBytes = 40
 
 // LoginNotice meldet eine gelungene Anmeldung (Art login_success, ab Werk
 // aus), wenn "Melden bei" diese Rolle umfasst: Admin oder Lese-Benutzer, der
-// Name und die Adresse des Besuchers (ip). Die Signatur ist die von
-// web.OnLogin.
-func LoginNotice(c *core.Core, role, user, ip string) {
+// Name, die Adresse des Besuchers (ip) und – nach einer Anmeldung mit
+// Passkey (viaPasskey) – „per Passkey“ (Passkey-Spec §11). Die Signatur ist
+// die von web.OnLogin.
+func LoginNotice(c *core.Core, role, user, ip string, viaPasskey bool) {
 	kind := Settings(c).Types[KindLoginSuccess]
 	if !kind.Enabled {
 		return
@@ -43,13 +44,17 @@ func LoginNotice(c *core.Core, role, user, ip string) {
 	if len(user) > userBytes {
 		user = user[:userBytes]
 	}
+	how := "hat sich angemeldet"
+	if viaPasskey {
+		how = "hat sich per Passkey angemeldet"
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), noticeLimit)
 	defer cancel()
 	cfg := c.Cfg()
 	// Das Ergebnis hat keine Folge: Wie in PHP wird eine Meldung zur
 	// Anmeldung nicht wiederholt (das Journal hat den Fehlschlag von bark).
 	Send(ctx, c, KindLoginSuccess, "Dashboard: Anmeldung",
-		textde.Stamp(c.Clock.Now(), cfg.Location())+who+" '"+user+"' hat sich angemeldet (von "+ip+").", false)
+		textde.Stamp(c.Clock.Now(), cfg.Location())+who+" '"+user+"' "+how+" (von "+ip+").", false)
 }
 
 // LockoutNotice meldet, dass ein Absender (ip) nach zu vielen Fehlversuchen

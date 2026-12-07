@@ -55,6 +55,10 @@ type Session struct {
 	User string // Benutzername, wie in der Konfiguration
 	Role string // "admin" oder "readonly"
 	CSRF string // Token für ändernde Aktionen
+	Key  string // Schlüssel in sessions.json (sessionKey: SHA-256 hex der ID)
+	// PasskeyID: der Passkey, mit dem sich die Sitzung angemeldet hat; ""
+	// = mit Passwort.
+	PasskeyID string
 }
 
 // CSRFMatches sagt, ob sent das CSRF-Token dieser Sitzung ist – in konstanter
@@ -77,23 +81,25 @@ func (s *Session) CSRFMatches(sent string) bool {
 // Lese-Kontos (liveSession, cookies.go). Kein Cookie, eine
 // ID ohne Sitzung (erfunden, abgemeldet, beendet) → false, es entsteht
 // nichts. Eine Sitzung, die nicht mehr gilt – 12 h ohne Anfrage,
-// Benutzername bzw. Passwort-Hash ihres Kontos haben sich geändert, oder ihr
-// fehlt Benutzer, CSRF-Token oder Stempel (eine von Hand bearbeitete Datei) –,
-// wird gelöscht. In keinem dieser Fälle sendet Resume ein Cookie, auch kein
-// Lösch-Cookie: Trifft eine noch laufende Anfrage mit einer ALTEN ID erst
-// nach einer Neuanmeldung ein, überschriebe es das gerade vergebene neue.
+// Benutzername bzw. Passwort-Hash ihres Kontos haben sich geändert, ihr
+// Passkey ist fort (sessionLive), oder ihr fehlt Benutzer, CSRF-Token oder
+// Stempel (eine von Hand bearbeitete Datei) –, wird gelöscht. In keinem
+// dieser Fälle sendet Resume ein Cookie, auch kein Lösch-Cookie: Trifft eine
+// noch laufende Anfrage mit einer ALTEN ID erst nach einer Neuanmeldung ein,
+// überschriebe es das gerade vergebene neue.
 func Resume(c *core.Core, w http.ResponseWriter, r *http.Request) (*Session, bool) {
 	refs := sessionRefsOf(c, r)
 	if len(refs) == 0 {
 		return nil, false
 	}
 	cfg := c.Cfg()
+	pks, pksOK := c.Store.Passkeys()
 	now := c.Clock.Now().Unix()
-	ref, s, ok, dead := liveSession(c.Store.Sessions(), refs, cfg, now)
+	ref, s, ok, dead := liveSession(c.Store.Sessions(), refs, cfg, pks, pksOK, now)
 	if len(dead) > 0 {
 		c.Store.UpdateSessions(func(d *model.Sessions) {
 			for _, key := range dead {
-				if cur, there := d.Sessions[key]; there && !sessionLive(cur, cfg, now) {
+				if cur, there := d.Sessions[key]; there && !sessionLive(cur, cfg, pks, pksOK, now) {
 					delete(d.Sessions, key)
 				}
 			}
@@ -118,7 +124,7 @@ func Resume(c *core.Core, w http.ResponseWriter, r *http.Request) (*Session, boo
 		})
 	}
 	setSessionCookie(c, w, r, value)
-	return &Session{User: s.User, Role: sessionRole(s.Role), CSRF: s.CSRF}, true
+	return &Session{User: s.User, Role: sessionRole(s.Role), CSRF: s.CSRF, Key: key, PasskeyID: s.PasskeyID}, true
 }
 
 // Begin legt nach einer erfolgreichen Anmeldung eine neue Sitzung an (PHP:
@@ -130,18 +136,21 @@ func Resume(c *core.Core, w http.ResponseWriter, r *http.Request) (*Session, boo
 // Hat das Konto danach mehr als model.MaxSessionsPerAccount Sitzungen, enden
 // seine am längsten unbenutzten (nie die neue, nie eine des anderen Kontos).
 func Begin(c *core.Core, w http.ResponseWriter, r *http.Request, user, role string) *Session {
-	return begin(c, w, r, c.Cfg(), user, role)
+	return begin(c, w, r, c.Cfg(), user, role, "")
 }
 
-// begin bindet die Sitzung an die Zugangsdaten aus cfg – Login übergibt die
-// Fassung, gegen die es das Passwort geprüft hat: Wird mitten in der Prüfung
-// das Passwort geändert, gilt die neue Sitzung damit nicht.
-func begin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *config.Config, user, role string) *Session {
+// begin bindet die Sitzung an die Zugangsdaten aus cfg – die Anmeldung
+// übergibt die Fassung, gegen die sie geprüft hat: Wird mitten in der
+// Prüfung das Passwort geändert, gilt die neue Sitzung damit nicht. Kam die
+// Anmeldung über einen Passkey, hängt die Sitzung zusätzlich an ihm
+// (passkeyID, Passkey-Spec §10; "" = Passwort).
+func begin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *config.Config, user, role, passkeyID string) *Session {
 	role = sessionRole(role)
 	value := sessionIDText.EncodeToString(randomBytes(sessionIDBytes))
 	csrf := hex.EncodeToString(randomBytes(csrfBytes))
 	now := c.Clock.Now().Unix()
-	s := model.Session{User: user, Role: role, CSRF: csrf, AuthStamp: cfg.AuthStamp(role), CreatedAt: now, LastSeen: now}
+	s := model.Session{User: user, Role: role, CSRF: csrf, AuthStamp: cfg.AuthStamp(role), CreatedAt: now, LastSeen: now,
+		PasskeyID: passkeyID}
 	old := sessionRefsOf(c, r)
 	key := sessionKey(value)
 	c.Store.UpdateSessions(func(d *model.Sessions) {
@@ -152,7 +161,7 @@ func begin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *config.Con
 		d.TrimPerAccount(model.MaxSessionsPerAccount, key)
 	})
 	setSessionCookie(c, w, r, value)
-	return &Session{User: user, Role: role, CSRF: csrf}
+	return &Session{User: user, Role: role, CSRF: csrf, Key: key, PasskeyID: passkeyID}
 }
 
 // End meldet ab (PHP: end_dashboard_session). Vorher hat der Aufrufer
@@ -164,7 +173,8 @@ func begin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *config.Con
 // Gab es sie nicht (mehr), setzt End nichts (PHP schickt ohne lebende
 // Sitzung nie ein Lösch-Cookie). Den Geräte-Ausweis lässt End stehen.
 func End(c *core.Core, w http.ResponseWriter, r *http.Request) {
-	ref, _, ok, _ := liveSession(c.Store.Sessions(), sessionRefsOf(c, r), c.Cfg(), c.Clock.Now().Unix())
+	pks, pksOK := c.Store.Passkeys()
+	ref, _, ok, _ := liveSession(c.Store.Sessions(), sessionRefsOf(c, r), c.Cfg(), pks, pksOK, c.Clock.Now().Unix())
 	if !ok {
 		return
 	}
@@ -195,16 +205,17 @@ func EndAll(c *core.Core) {
 }
 
 // SweepSessions räumt auf (der Prüf-Lauf ruft das): Sitzungen, die nicht
-// mehr gelten – 12 h ohne Anfrage oder Zugangsdaten ihres Kontos geändert –,
-// sind fort; ein last_seen in der Zukunft (die Uhr sprang zurück) wird jetzt,
-// die Sitzung lebt so höchstens 12 h ab diesem Lauf. Ist nichts zu tun, wird
-// nichts geschrieben.
+// mehr gelten – 12 h ohne Anfrage, Zugangsdaten ihres Kontos geändert oder
+// ihr Passkey fort –, sind fort; ein last_seen in der Zukunft (die Uhr
+// sprang zurück) wird jetzt, die Sitzung lebt so höchstens 12 h ab diesem
+// Lauf. Ist nichts zu tun, wird nichts geschrieben.
 func SweepSessions(c *core.Core) {
 	cfg := c.Cfg()
+	pks, pksOK := c.Store.Passkeys()
 	now := c.Clock.Now().Unix()
 	needed := false
 	for _, s := range c.Store.Sessions().Sessions {
-		if s.LastSeen > now || !sessionLive(s, cfg, now) {
+		if s.LastSeen > now || !sessionLive(s, cfg, pks, pksOK, now) {
 			needed = true
 			break
 		}
@@ -215,7 +226,7 @@ func SweepSessions(c *core.Core) {
 	c.Store.UpdateSessions(func(d *model.Sessions) {
 		for key, s := range d.Sessions {
 			switch {
-			case !sessionLive(s, cfg, now):
+			case !sessionLive(s, cfg, pks, pksOK, now):
 				delete(d.Sessions, key)
 			case s.LastSeen > now:
 				s.LastSeen = now
@@ -233,7 +244,14 @@ func SweepSessions(c *core.Core) {
 // Konto ebenso). Ohne Benutzer, CSRF-Token oder Stempel gilt sie nie (so
 // legt Begin keine an – nur eine von Hand bearbeitete Datei). Die Rolle wird
 // wie bei Resume gelesen.
-func sessionLive(s model.Session, cfg *config.Config, now int64) bool {
+//
+// Begann sie mit einem Passkey (PasskeyID) und ist die Passkey-Ablage in
+// diesem Lauf lesbar (pksOK), muss es ihn in pks noch geben, für dieselbe
+// Rolle (Passkey-Spec §10): Löschen beendet so jede Sitzung, die mit ihm
+// begann. Ist passkeys.json nicht lesbar, lebt sie weiter – nicht
+// ausgesperrt zu werden wiegt schwerer (§8.1); ein Passwortwechsel beendet
+// sie ohnehin (Stempel).
+func sessionLive(s model.Session, cfg *config.Config, pks *model.Passkeys, pksOK bool, now int64) bool {
 	if s.User == "" || s.CSRF == "" || s.AuthStamp == "" {
 		return false
 	}
@@ -241,6 +259,14 @@ func sessionLive(s model.Session, cfg *config.Config, now int64) bool {
 		return false
 	}
 	role := sessionRole(s.Role)
+	if s.PasskeyID != "" && pksOK {
+		if pks == nil { // kommt nicht vor (lesbar heißt: ein Dokument) – dann eben keiner
+			return false
+		}
+		if e, ok := pks.ByID(s.PasskeyID); !ok || e.Role != role {
+			return false
+		}
+	}
 	name := cfg.DashboardReadonlyUser
 	if role == "admin" {
 		name = cfg.DashboardUser
@@ -283,12 +309,12 @@ func sessionRefsOf(c *core.Core, r *http.Request) []sessionRef {
 // Browser vor dem echten Cookie schickt, stuft den Admin nicht zurück,
 // Prüfung A-2) –, und die Schlüssel der toten Sitzungen unter refs (Resume
 // entfernt sie).
-func liveSession(snap *model.Sessions, refs []sessionRef, cfg *config.Config, now int64) (ref sessionRef, s model.Session, ok bool, dead []string) {
+func liveSession(snap *model.Sessions, refs []sessionRef, cfg *config.Config, pks *model.Passkeys, pksOK bool, now int64) (ref sessionRef, s model.Session, ok bool, dead []string) {
 	for _, r := range refs {
 		e, found := snap.Sessions[r.key]
 		switch {
 		case !found:
-		case sessionLive(e, cfg, now):
+		case sessionLive(e, cfg, pks, pksOK, now):
 			if !ok || (sessionRole(s.Role) != "admin" && sessionRole(e.Role) == "admin") {
 				ref, s, ok = r, e, true
 			}

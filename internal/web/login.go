@@ -62,8 +62,9 @@ func (r LoginResult) String() string {
 // halten sie nie auf.
 var (
 	// OnLogin: erfolgreich angemeldet (PHP: Meldungsart login_success); ip
-	// ist die Adresse des Besuchers (ClientIP), nicht der Schlüssel der Bremse.
-	OnLogin func(c *core.Core, role, user, ip string)
+	// ist die Adresse des Besuchers (ClientIP), nicht der Schlüssel der
+	// Bremse; viaPasskey: mit Passkey statt Passwort.
+	OnLogin func(c *core.Core, role, user, ip string, viaPasskey bool)
 	// OnLockout: Dieser Fehlversuch hat die Sperre ausgelöst – einmal je
 	// Sperre (PHP: Meldungsart login_lockout); windowSeconds ist das
 	// geltende Fenster.
@@ -94,15 +95,9 @@ const (
 //     Versuche bekommen nicht mehr Versuche als erlaubt. Wurde der Absender
 //     inzwischen gesperrt → Blocked.
 //  5. Genau EINE Prüfung (passwordTarget), dann ist der Platz wieder frei.
-//  6. Erfolg: neue Sitzung (Begin), und – wenn unter den ersten 16
-//     Ausweis-Cookies keiner für diese Rolle gilt – ein neuer Geräte-Ausweis
-//     → OK. Den Zähler des Absenders setzt NUR eine Anmeldung als Admin
-//     zurück: Wer das Passwort des Lese-Kontos kennt (es geht an mehr
-//     Leute), darf damit nicht zwischen seinen Versuchen am Admin-Passwort
-//     die Bremse leeren. Eine Anmeldung mit dem Lese-Konto nimmt nur ihren
-//     eigenen Versuch zurück (sonst sperrten sich Leser mit ein paar
-//     gelungenen Anmeldungen selbst aus). Fehlschlag: hat er die Sperre
-//     ausgelöst, OnLockout; dann 1 s Pause (außerhalb der Plätze) → Failed.
+//  6. Erfolg: der Abschluss finishLogin (Zähler, Sitzung, Geräte-Ausweis,
+//     OnLogin) → OK. Fehlschlag: hat er die Sperre ausgelöst, OnLockout;
+//     dann 1 s Pause (außerhalb der Plätze) → Failed.
 //
 // Die Reihe ändert nur die Wartezeit, nie Antwort, Zählung oder Pause.
 //
@@ -137,25 +132,125 @@ func Login(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form) (Login
 		return LoginBlocked, shown
 	}
 	if good {
-		if role == "admin" {
-			ThrottleClear(c, "login", who)
-		} else {
-			throttleRefund(c, "login", who, hit)
-		}
-		begin(c, w, r, cfg, user, role)
-		if !slices.ContainsFunc(passes, func(p devicePass) bool { return p.role == role }) {
-			setDeviceCookie(c, w, r, cfg, role) // ein vorhandener gültiger bleibt (keine neuen ids)
-		}
-		if fn := OnLogin; fn != nil {
-			c.Bg.Go("Meldung: Anmeldung", func() { fn(c, role, user, ip) })
-		}
+		finishLogin(c, w, r, cfg, user, role, ip, who, hit, passes, "")
 		return LoginOK, shown
 	}
+	loginFailed(c, ip, hit, limit, windowSeconds)
+	return LoginFailed, shown
+}
+
+// finishLogin ist der Schluss jeder gelungenen Anmeldung – mit Passwort
+// (Login) wie mit Passkey (passkeyID, Passkey-Spec §5.1 Schritt 6), damit
+// beide genau dieselbe Sitzung ergeben:
+//
+//   - Den Zähler des Absenders who setzt NUR eine Anmeldung als Admin
+//     zurück: Wer das Passwort des Lese-Kontos kennt (es geht an mehr
+//     Leute), darf damit nicht zwischen seinen Versuchen am Admin-Passwort
+//     die Bremse leeren. Eine Anmeldung mit dem Lese-Konto nimmt nur ihren
+//     eigenen Versuch (hit) zurück (sonst sperrten sich Leser mit ein paar
+//     gelungenen Anmeldungen selbst aus).
+//   - Neue Sitzung (begin) an den Zugangsdaten aus cfg – der Fassung, gegen
+//     die geprüft wurde – und am Passkey.
+//   - Gilt unter den Ausweisen der Anfrage (passes) keiner für diese Rolle,
+//     ein neuer Geräte-Ausweis.
+//   - OnLogin nebenher, mit der Adresse ip des Besuchers.
+func finishLogin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *config.Config,
+	user, role, ip, who string, hit Hit, passes []devicePass, passkeyID string) {
+	if role == "admin" {
+		ThrottleClear(c, "login", who)
+	} else {
+		throttleRefund(c, "login", who, hit)
+	}
+	begin(c, w, r, cfg, user, role, passkeyID)
+	if !slices.ContainsFunc(passes, func(p devicePass) bool { return p.role == role }) {
+		setDeviceCookie(c, w, r, cfg, role) // ein vorhandener gültiger bleibt (keine neuen ids)
+	}
+	if fn := OnLogin; fn != nil {
+		viaPasskey := passkeyID != ""
+		c.Bg.Go("Meldung: Anmeldung", func() { fn(c, role, user, ip, viaPasskey) })
+	}
+}
+
+// loginFailed ist der Schluss eines gezählten Fehlversuchs: Hat er die
+// Sperre ausgelöst (hit.Count erreicht limit – einmal je Sperre), OnLockout
+// nebenher; dann 1 s Pause (außerhalb der Plätze).
+func loginFailed(c *core.Core, ip string, hit Hit, limit, windowSeconds int) {
 	if fn := OnLockout; fn != nil && hit.Count == limit {
 		c.Bg.Go("Meldung: Anmeldung gesperrt", func() { fn(c, ip, windowSeconds) })
 	}
 	c.Clock.Sleep(failPause)
-	return LoginFailed, shown
+}
+
+// PasswordResult ist der Ausgang von CheckAccountPassword.
+type PasswordResult int
+
+const (
+	// PasswordOK: Das Passwort ist das des Kontos.
+	PasswordOK PasswordResult = iota + 1
+	// PasswordFailed: falsch – gezählt, nach 1 s Pause.
+	PasswordFailed
+	// PasswordBlocked: Der Absender ist gesperrt, nichts geprüft.
+	PasswordBlocked
+	// PasswordBusy: kein Platz für die Prüfung (oder der Aufrufer ist
+	// gegangen), nichts gezählt.
+	PasswordBusy
+)
+
+func (r PasswordResult) String() string {
+	switch r {
+	case PasswordOK:
+		return "PasswordOK"
+	case PasswordFailed:
+		return "PasswordFailed"
+	case PasswordBlocked:
+		return "PasswordBlocked"
+	case PasswordBusy:
+		return "PasswordBusy"
+	}
+	return fmt.Sprintf("PasswordResult(%d)", int(r))
+}
+
+// CheckAccountPassword prüft das Passwort des eigenen Kontos einer
+// angemeldeten Sitzung (role aus der Sitzung, der Benutzer aus der
+// geltenden Konfiguration) – vor dem Anlegen eines Passkeys (Passkey-Spec
+// §5.2). Derselbe Weg wie Login ab Schritt 2: gesperrt → Blocked; Platz in
+// den Reihen (mit Geräte-Ausweisen; sonst Busy, nicht gezählt); Versuch
+// zählen (Bremse login, vor der Prüfung); genau EINE Prüfung gegen den Hash
+// des Kontos (passwordTarget – ein unbrauchbarer Hash wird wie beim Login
+// gegen einen anderen geprüft und gilt nie). Fehlschlag: zählt wie eine
+// gescheiterte Anmeldung, an der Grenze OnLockout, 1 s Pause → Failed.
+// Erfolg setzt nichts zurück (angemeldet ist man schon) → OK.
+// Sec-Fetch-Site prüft der Aufrufer nicht hier: Dashboard-Aktionen
+// verlangen das CSRF-Token. Das Passwort steht nie im Journal.
+func CheckAccountPassword(c *core.Core, r *http.Request, role, password string) PasswordResult {
+	cfg := c.Cfg() // eine Fassung für Grenzen und Prüfung
+	limit := max(1, cfg.LoginMaxFailures)
+	windowSeconds := cfg.LoginLockoutWindow()
+	window := time.Duration(windowSeconds) * time.Second
+	ip := ClientIP(c, r)
+	who := ThrottleKey(ip)
+	if throttleBlocked(c, "login", who, limit, window) {
+		return PasswordBlocked
+	}
+	role = sessionRole(role)
+	user := cfg.DashboardReadonlyUser
+	if role == "admin" {
+		user = cfg.DashboardUser
+	}
+	passes := devicePassesOf(c, r, cfg)
+	release, ok := slotsFor(c).acquire(r.Context(), c.Clock, who, passes)
+	if !ok {
+		return PasswordBusy
+	}
+	hit, good, target := checkInSlot(c, release, cfg, who, user, password, limit, window)
+	switch {
+	case hit.Blocked:
+		return PasswordBlocked
+	case good && target == role:
+		return PasswordOK
+	}
+	loginFailed(c, ip, hit, limit, windowSeconds)
+	return PasswordFailed
 }
 
 // checkInSlot zählt den Versuch und prüft das Passwort, solange der Platz

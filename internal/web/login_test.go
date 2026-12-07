@@ -410,11 +410,11 @@ func TestLoginMessagesAfterAnswer(t *testing.T) {
 		release()
 		OnLogin, OnLockout = nil, nil
 	})
-	OnLogin = func(c *core.Core, role, user, ip string) {
+	OnLogin = func(c *core.Core, role, user, ip string, viaPasskey bool) {
 		<-block
 		mu.Lock()
 		defer mu.Unlock()
-		got = append(got, "login "+role+" "+user+" "+ip)
+		got = append(got, fmt.Sprint("login ", role, " ", user, " ", ip, " ", viaPasskey))
 	}
 	OnLockout = func(c *core.Core, ip string, windowSeconds int) {
 		<-block
@@ -437,7 +437,7 @@ func TestLoginMessagesAfterAnswer(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := map[string]bool{"lockout 2001:db8::5 60": true, "login readonly leser 192.0.2.3": true}
+	want := map[string]bool{"lockout 2001:db8::5 60": true, "login readonly leser 192.0.2.3 false": true}
 	if len(got) != 2 || !want[got[0]] || !want[got[1]] {
 		t.Errorf("Meldungen: %q", got)
 	}
@@ -540,4 +540,135 @@ func TestLoginHugeLockoutWindow(t *testing.T) {
 			t.Errorf("Fenster %d: gemeldet %d, erwartet %d", window, got, config.MaxLockoutWindowSeconds)
 		}
 	}
+}
+
+// checkPassword: CheckAccountPassword bis zum Ende – die Pause nach einem
+// Fehlversuch stellt die Uhr weiter; hdr wie bei startLogin.
+func (b *authBench) checkPassword(role, pw, remote string, hdr ...[2]string) PasswordResult {
+	b.t.Helper()
+	r := b.request(http.MethodPost, remote, "", nil)
+	for _, h := range hdr {
+		r.Header.Add(h[0], h[1])
+	}
+	ch := make(chan PasswordResult, 1)
+	go func() { ch <- CheckAccountPassword(b.c, r, role, pw) }()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case res := <-ch:
+			return res
+		case d := <-b.clk.sleeps:
+			if d != failPause {
+				b.t.Errorf("Pause %v", d)
+			}
+			b.clk.Advance(d)
+		case <-deadline:
+			b.t.Fatal("Prüfung endet nicht")
+			return 0
+		}
+	}
+}
+
+// Das Passwort des eigenen Kontos prüfen (vor dem Anlegen eines Passkeys,
+// Spec §5.2): derselbe Weg wie die Anmeldung – Bremse login, gezählt vor
+// der Prüfung, genau EINE Prüfung gegen den Hash des Kontos der Rolle, 1 s
+// Pause und Sperre samt OnLockout bei Fehlschlag. Ein Erfolg setzt nichts
+// zurück (angemeldet ist man schon).
+func TestCheckAccountPassword(t *testing.T) {
+	b := newAuthBench(t, nil, true)
+	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 3 })
+	adminHash, readerHash := testHashes()
+	var mu sync.Mutex
+	var hashes []string
+	useVerifier(t, func(hash, pw string) bool {
+		mu.Lock()
+		hashes = append(hashes, hash)
+		mu.Unlock()
+		return config.VerifyPassword(hash, pw)
+	})
+	var lockouts []string
+	t.Cleanup(func() { OnLockout = nil })
+	OnLockout = func(c *core.Core, ip string, windowSeconds int) {
+		mu.Lock()
+		defer mu.Unlock()
+		lockouts = append(lockouts, fmt.Sprint(ip, " ", windowSeconds))
+	}
+	took := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := hashes
+		hashes = nil
+		return got
+	}
+
+	const ip = "192.0.2.70"
+	if res := b.checkPassword("admin", adminPass, ip); res != PasswordOK {
+		t.Errorf("richtig: %v", res)
+	}
+	if got := took(); len(got) != 1 || got[0] != adminHash {
+		t.Errorf("Prüfungen: %q", got)
+	}
+	if n, _ := b.loginCount(ip); n != 1 {
+		t.Errorf("nach dem Erfolg %d gezählt, erwartet 1 (nichts zurückgesetzt)", n)
+	}
+	// Das Passwort des anderen Kontos zählt nicht – geprüft wird gegen den
+	// Hash der Rolle.
+	if res := b.checkPassword("readonly", adminPass, ip); res != PasswordFailed {
+		t.Errorf("Lese-Konto mit dem Admin-Passwort: %v", res)
+	}
+	if got := took(); len(got) != 1 || got[0] != readerHash {
+		t.Errorf("Prüfungen: %q", got)
+	}
+	if n, _ := b.loginCount(ip); n != 2 {
+		t.Errorf("Fehlschlag: %d gezählt, erwartet 2", n)
+	}
+	if res := b.checkPassword("admin", "falsch", ip); res != PasswordFailed {
+		t.Errorf("an der Grenze: %v", res)
+	}
+	if res := b.checkPassword("admin", adminPass, ip); res != PasswordBlocked {
+		t.Errorf("gesperrt: %v", res)
+	}
+	if got := took(); len(got) != 1 {
+		t.Errorf("gesperrt geprüft: %d Prüfungen, erwartet nur die an der Grenze", len(got))
+	}
+	// Die Sperre gilt auch für die Anmeldung (dieselbe Bremse).
+	if a := b.login(adminUser, adminPass, ip); a.res != LoginBlocked {
+		t.Errorf("Anmeldung nach der Sperre: %v", a.res)
+	}
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Meldungen enden nicht")
+	}
+	mu.Lock()
+	if len(lockouts) != 1 || lockouts[0] != ip+" 900" {
+		t.Errorf("OnLockout: %q", lockouts)
+	}
+	mu.Unlock()
+	// Unbekannte Rolle: das Lese-Konto (die sichere Richtung).
+	if res := b.checkPassword("irgendwas", readerPass, "192.0.2.71"); res != PasswordOK {
+		t.Errorf("unbekannte Rolle mit dem Passwort des Lese-Kontos: %v", res)
+	}
+	if got := took(); len(got) != 1 || got[0] != readerHash {
+		t.Errorf("Prüfungen: %q", got)
+	}
+}
+
+// Kein Platz für die Prüfung: PasswordBusy, nichts gezählt.
+func TestCheckAccountPasswordBusy(t *testing.T) {
+	b := newAuthBench(t, nil, true)
+	calls := make(chan verifyCall, 16)
+	useVerifier(t, controlledVerifier(calls))
+	running, chans := b.occupy(calls)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := b.request(http.MethodPost, "192.0.2.72", "", nil).WithContext(ctx)
+	if res := CheckAccountPassword(b.c, r, "admin", adminPass); res != PasswordBusy {
+		t.Errorf("ohne Platz: %v", res)
+	}
+	if _, counted := b.loginCount("192.0.2.72"); counted {
+		t.Error("ohne Platz gezählt")
+	}
+	for _, c := range running {
+		c.reply <- false
+	}
+	b.drain(calls, chans...)
 }
