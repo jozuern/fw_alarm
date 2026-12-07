@@ -14,8 +14,24 @@ func VerifyRegistrationSkip(in RegistrationInput, exp RegistrationExpect, skip s
 // RegistrationChecks liefert die Namen der Prüfungen der Anlage in ihrer
 // Reihenfolge; structural sind die Leser, die sich nicht abschalten lassen.
 func RegistrationChecks() (names []string, structural map[string]bool) {
+	return checkNames(registrationChecks)
+}
+
+// VerifyAssertionSkip ist verifyAssertion mit dem Hebel skip (wie
+// VerifyRegistrationSkip).
+func VerifyAssertionSkip(in AssertionInput, exp AssertionExpect, skip string) (Assertion, error) {
+	return verifyAssertion(in, exp, skip)
+}
+
+// AssertionChecks liefert die Namen der Prüfungen der Anmeldung in ihrer
+// Reihenfolge samt den Lesern.
+func AssertionChecks() (names []string, structural map[string]bool) {
+	return checkNames(assertionChecks)
+}
+
+func checkNames[S any](checks []check[S]) (names []string, structural map[string]bool) {
 	structural = map[string]bool{}
-	for _, c := range registrationChecks {
+	for _, c := range checks {
 		names = append(names, c.name)
 		if c.structural {
 			structural[c.name] = true

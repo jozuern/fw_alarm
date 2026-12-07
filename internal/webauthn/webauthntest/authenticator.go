@@ -1,8 +1,11 @@
 // Package webauthntest ist ein Software-Authenticator für die Tests des
 // Pakets webauthn (Entwurf §14.1): Er baut mit selbst erzeugten Schlüsseln
-// (P-256, RSA-2048) die Antwort, die ein Browser bei der Anlage eines
-// Passkeys schickt (clientDataJSON, attestationObject im Format „none“), und
-// lässt einen Test über eine Mutation genau einen Teil davon verderben.
+// (P-256, RSA-2048) die Antworten, die ein Browser bei der Anlage eines
+// Passkeys (clientDataJSON, attestationObject im Format „none“) und bei der
+// Anmeldung (clientDataJSON, authenticatorData, Signatur, Benutzer-Handle)
+// schickt, und lässt einen Test über eine Mutation genau einen Teil davon
+// verderben. Derselbe Authenticator legt an und meldet an: Register, dann
+// Assert mit dem Handle, den der Server bei der Anlage vergeben hat.
 //
 // Nur aus _test.go-Dateien importieren – es gehört nie ins Programm. Das
 // CBOR schreibt cbortest.
@@ -77,7 +80,8 @@ func (a *Authenticator) CredentialID() []byte { return bytes.Clone(a.credID) }
 func (a *Authenticator) PublicKey() crypto.PublicKey { return a.key.Public() }
 
 // Parts sind die Teile einer Antwort, bevor sie zu Bytes werden. Eine
-// Mutation ändert genau einen davon; Register setzt sie danach zusammen.
+// Mutation ändert genau einen davon; Register bzw. Assert setzt sie danach
+// zusammen.
 type Parts struct {
 	// clientDataJSON: ClientData wird wie von Chrome geschrieben – type,
 	// challenge, origin, crossOrigin, topOrigin in dieser Reihenfolge, dann
@@ -98,6 +102,16 @@ type Parts struct {
 	Trailing  []byte
 	AuthData  []byte
 
+	// Nur bei der Anmeldung (Assert): Die Credential-ID der Antwort ist
+	// CredID, der Benutzer-Handle UserHandle. Die Signatur über
+	// authenticatorData ‖ SHA-256(clientDataJSON) schreibt Signer (Assert
+	// setzt den eigenen Schlüssel); ist Signature nicht nil, steht sie
+	// stattdessen unverändert da.
+	UserHandle []byte
+	Signer     crypto.Signer
+	Signature  []byte
+
+	// Nur bei der Anlage (Register) –
 	// attestationObject: {"fmt": Fmt, "attStmt": AttStmt, "authData": …},
 	// dahinter die Paare aus AttExtra. AttEdit ändert die fertige Map
 	// (Schlüssel umbenennen, Art eines Werts ändern), AttTrailing steht
@@ -136,22 +150,7 @@ func (a *Authenticator) Register(rp webauthn.RP, challenge string, mut ...Mutati
 		m(p)
 	}
 
-	cdj := p.ClientDataJSON
-	if cdj == nil {
-		cdj = clientDataJSON(p.ClientData)
-	}
-	ad := p.AuthData
-	if ad == nil {
-		ad = append(bytes.Clone(p.RPIDHash), p.Flags)
-		ad = binary.BigEndian.AppendUint32(ad, p.SignCount)
-		if p.Flags&FlagAT != 0 {
-			ad = append(ad, make([]byte, 16)...)
-			ad = binary.BigEndian.AppendUint16(ad, uint16(len(p.CredID)))
-			ad = append(ad, p.CredID...)
-			ad = append(ad, cbortest.Encode(p.COSEKey)...)
-		}
-		ad = append(ad, p.Trailing...)
-	}
+	cdj, ad := p.clientDataJSON(), p.authData()
 	att := cbortest.Map{{"fmt", p.Fmt}, {"attStmt", p.AttStmt}, {"authData", ad}}
 	att = append(att, p.AttExtra...)
 	if p.AttEdit != nil {
@@ -159,6 +158,80 @@ func (a *Authenticator) Register(rp webauthn.RP, challenge string, mut ...Mutati
 	}
 	attObj := append(cbortest.Encode(att), p.AttTrailing...)
 	return webauthn.RegistrationInput{ClientDataJSON: cdj, AttestationObject: attObj}
+}
+
+// Assert baut die Antwort auf navigator.credentials.get() für rp und
+// challenge; handle ist der Benutzer-Handle, den der Server bei der Anlage
+// vergeben hat (der Authenticator gibt ihn bei der Anmeldung zurück). Die
+// authenticatorData trägt die flags des Authenticators ohne AT und den
+// Zähler 0 – ein zählender Authenticator setzt SignCount per Mutation. Die
+// Mutationen laufen der Reihe nach über die gültigen Teile; signiert wird
+// danach, über das, was dann dasteht.
+func (a *Authenticator) Assert(rp webauthn.RP, challenge string, handle []byte, mut ...Mutation) webauthn.AssertionInput {
+	hash := sha256.Sum256([]byte(rp.ID))
+	p := &Parts{
+		ClientData: map[string]any{
+			"type":        "webauthn.get",
+			"challenge":   challenge,
+			"origin":      rp.Origin,
+			"crossOrigin": false,
+		},
+		RPIDHash:   hash[:],
+		Flags:      a.flags,
+		SignCount:  a.counter,
+		CredID:     bytes.Clone(a.credID),
+		COSEKey:    a.coseKey(),
+		UserHandle: bytes.Clone(handle),
+		Signer:     a.key,
+	}
+	for _, m := range mut {
+		m(p)
+	}
+
+	cdj, ad := p.clientDataJSON(), p.authData()
+	sig := p.Signature
+	if sig == nil {
+		cdHash := sha256.Sum256(cdj)
+		digest := sha256.Sum256(append(bytes.Clone(ad), cdHash[:]...))
+		// ECDSA schreibt ASN.1-DER, RSA mit crypto.SHA256 PKCS#1 v1.5 –
+		// genau die Formen von ES256 und RS256 in WebAuthn.
+		var err error
+		sig, err = p.Signer.Sign(rand.Reader, digest[:], crypto.SHA256)
+		if err != nil {
+			panic(err)
+		}
+	}
+	return webauthn.AssertionInput{
+		CredentialID:      p.CredID,
+		ClientDataJSON:    cdj,
+		AuthenticatorData: ad,
+		Signature:         sig,
+		UserHandle:        p.UserHandle,
+	}
+}
+
+// clientDataJSON ist ClientDataJSON, sonst ClientData im Format von Chrome.
+func (p *Parts) clientDataJSON() []byte {
+	if p.ClientDataJSON != nil {
+		return p.ClientDataJSON
+	}
+	return clientDataJSON(p.ClientData)
+}
+
+// authData ist AuthData, sonst aus den Teilen zusammengesetzt.
+func (p *Parts) authData() []byte {
+	if p.AuthData != nil {
+		return p.AuthData
+	}
+	ad := append(bytes.Clone(p.RPIDHash), p.Flags)
+	ad = binary.BigEndian.AppendUint32(ad, p.SignCount)
+	if p.Flags&FlagAT != 0 {
+		ad = append(ad, make([]byte, 16)...)
+		ad = binary.BigEndian.AppendUint16(ad, uint16(len(p.CredID)))
+		ad = append(ad, p.CredID...)
+		ad = append(ad, cbortest.Encode(p.COSEKey)...)
+	}
+	return append(ad, p.Trailing...)
 }
 
 // clientDataJSON schreibt die Einträge in der Reihenfolge von Chrome:

@@ -95,11 +95,30 @@ type regState struct {
 	ad       authData   // attestedData
 }
 
-// check ist eine benannte Prüfung. structural sind die Leser.
-type check struct {
+// check ist eine benannte Prüfung über den Stand S einer Prüfung (regState
+// bei der Anlage, assertState bei der Anmeldung). structural sind die
+// Leser.
+type check[S any] struct {
 	name       string
 	structural bool
-	run        func(*regState) error
+	run        func(*S) error
+}
+
+// runChecks lässt checks der Reihe nach über s laufen; der erste
+// Fehlschlag beendet sie. Die Prüfung namens skip entfällt, außer sie ist
+// ein Leser – das ist der Hebel der Tests, im Programm ist skip immer leer.
+func runChecks[S any](checks []check[S], s *S, skip string) error {
+	for _, c := range checks {
+		if c.name == skip && !c.structural {
+			continue
+		}
+		if err := c.run(s); err != nil {
+			// Der Name kommt immer aus der Liste – ein Leser, der einen
+			// anderen meldet, kann so nicht unter falschem Namen scheitern.
+			return CheckError{Check: c.name}
+		}
+	}
+	return nil
 }
 
 // errFailed ist der Fehlschlag einer Prüfung; den Namen setzt die Schleife.
@@ -114,7 +133,7 @@ func pass(ok bool) error {
 }
 
 // registrationChecks sind die Prüfungen der Anlage in ihrer Reihenfolge.
-var registrationChecks = []check{
+var registrationChecks = []check[regState]{
 	{name: checkClientDataParse, structural: true, run: func(s *regState) error {
 		cd, err := parseClientData(s.in.ClientDataJSON)
 		s.cd = cd
@@ -180,20 +199,12 @@ func VerifyRegistration(in RegistrationInput, exp RegistrationExpect) (Registrat
 	return verifyRegistration(in, exp, "")
 }
 
-// verifyRegistration ist VerifyRegistration mit dem Hebel der Tests: Die
-// Prüfung namens skip entfällt, außer sie ist ein Leser. Im Programm ist
-// skip immer leer.
+// verifyRegistration ist VerifyRegistration mit dem Hebel der Tests
+// (runChecks).
 func verifyRegistration(in RegistrationInput, exp RegistrationExpect, skip string) (Registration, error) {
 	s := &regState{in: in, exp: exp}
-	for _, c := range registrationChecks {
-		if c.name == skip && !c.structural {
-			continue
-		}
-		if err := c.run(s); err != nil {
-			// Der Name kommt immer aus der Liste – ein Leser, der einen
-			// anderen meldet, kann so nicht unter falschem Namen scheitern.
-			return Registration{}, CheckError{Check: c.name}
-		}
+	if err := runChecks(registrationChecks, s, skip); err != nil {
+		return Registration{}, err
 	}
 	reg := Registration{
 		CredentialID:   bytes.Clone(s.ad.credID),

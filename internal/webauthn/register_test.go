@@ -349,34 +349,74 @@ func TestRegistrationCheckOrder(t *testing.T) {
 	}
 }
 
-// TestEveryCheckIsLoadBearing (Entwurf §4 Bedingung 1, §14.1), Hälfte der
-// Anlage: Jede Prüfung hat einen Fall, der nur sie verletzt. Mit allen
-// Prüfungen scheitert er an genau ihr; ist genau sie abgeschaltet, geht er
-// durch – ohne sie käme der falsche Fall also durch. Leser lassen sich nicht
-// abschalten: Ihr Fall scheitert auch mit dem Hebel an ihnen.
+// loadBearingCase ist ein abzulehnender Fall für
+// TestEveryCheckIsLoadBearing: verify prüft ihn für alg mit der Prüfung skip
+// abgeschaltet ("" = alle Prüfungen). backstop ist die Prüfung, die ihn ohne
+// check auffängt ("" = keine).
+type loadBearingCase struct {
+	name, check, backstop string
+	verify                func(t *testing.T, alg int, skip string) error
+}
+
+// TestEveryCheckIsLoadBearing (Entwurf §4 Bedingung 1, §14.1), für die
+// Anlage und die Anmeldung: Jeder Fall scheitert mit allen Prüfungen an
+// genau seiner. Ist genau sie abgeschaltet, geht er durch – oder scheitert
+// an genau der zweiten Verteidigung, die er nennt (backstop). Jede Prüfung
+// hat mindestens einen Fall ohne zweite Verteidigung: Ohne sie käme dieser
+// falsche Fall also durch. Leser lassen sich nicht abschalten: Ihr Fall
+// scheitert auch mit dem Hebel an ihnen.
 func TestEveryCheckIsLoadBearing(t *testing.T) {
-	names, structural := webauthn.RegistrationChecks()
+	t.Run("Anlage", func(t *testing.T) {
+		var cases []loadBearingCase
+		for _, tc := range rejectCases() {
+			cases = append(cases, loadBearingCase{
+				name: tc.name, check: tc.check,
+				verify: func(t *testing.T, alg int, skip string) error {
+					in, exp := tc.build(t, alg)
+					_, err := webauthn.VerifyRegistrationSkip(in, exp, skip)
+					return err
+				},
+			})
+		}
+		names, structural := webauthn.RegistrationChecks()
+		checkLoadBearing(t, names, structural, cases)
+	})
+	t.Run("Anmeldung", func(t *testing.T) {
+		names, structural := webauthn.AssertionChecks()
+		checkLoadBearing(t, names, structural, assertionLoadBearing())
+	})
+}
+
+func checkLoadBearing(t *testing.T, names []string, structural map[string]bool, cases []loadBearingCase) {
 	covered := map[string]bool{}
-	for _, tc := range rejectCases() {
+	for _, tc := range cases {
 		if !slices.Contains(names, tc.check) {
 			t.Errorf("Fall %q nennt die unbekannte Prüfung %q", tc.name, tc.check)
 			continue
 		}
-		covered[tc.check] = true
+		if tc.backstop != "" && (structural[tc.check] || !slices.Contains(names, tc.backstop) || tc.backstop == tc.check) {
+			t.Errorf("Fall %q: zweite Verteidigung %q unbekannt, gleich der Prüfung oder bei einem Leser", tc.name, tc.backstop)
+			continue
+		}
+		if tc.backstop == "" {
+			covered[tc.check] = true
+		}
 		for _, alg := range algs {
 			t.Run(algName(alg)+"/"+tc.name, func(t *testing.T) {
-				in, exp := tc.build(t, alg)
-				if _, err := webauthn.VerifyRegistrationSkip(in, exp, ""); webauthn.CheckName(err) != tc.check {
+				if err := tc.verify(t, alg, ""); webauthn.CheckName(err) != tc.check {
 					t.Fatalf("mit allen Prüfungen: %v, erwartet %q", err, tc.check)
 				}
-				_, err := webauthn.VerifyRegistrationSkip(in, exp, tc.check)
-				if structural[tc.check] {
+				err := tc.verify(t, alg, tc.check)
+				switch {
+				case structural[tc.check]:
 					if webauthn.CheckName(err) != tc.check {
 						t.Fatalf("Leser %q abgeschaltet: %v – er darf sich nicht abschalten lassen", tc.check, err)
 					}
-					return
-				}
-				if err != nil {
+				case tc.backstop != "":
+					if webauthn.CheckName(err) != tc.backstop {
+						t.Fatalf("ohne %q: %v, erwartet die zweite Verteidigung %q", tc.check, err, tc.backstop)
+					}
+				case err != nil:
 					t.Fatalf("ohne %q: %v – der Fall verletzt mehr als diese Prüfung", tc.check, err)
 				}
 			})
@@ -384,7 +424,7 @@ func TestEveryCheckIsLoadBearing(t *testing.T) {
 	}
 	for _, n := range names {
 		if !covered[n] {
-			t.Errorf("Prüfung %q hat keinen Fall", n)
+			t.Errorf("Prüfung %q hat keinen Fall, der ohne sie durchginge", n)
 		}
 	}
 }

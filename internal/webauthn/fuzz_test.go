@@ -2,9 +2,14 @@ package webauthn
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 	"unicode/utf8"
 
@@ -274,6 +279,84 @@ func FuzzClientData(f *testing.F) {
 		}
 		if v, ok := m["topOrigin"]; ok != (cd.TopOrigin != nil) || (ok && v != *cd.TopOrigin) {
 			t.Fatalf("topOrigin: encoding/json %#v, Leser %v", v, cd.TopOrigin)
+		}
+	})
+}
+
+// fuzzStoredSPKI ist der öffentliche Schlüssel (P-256, SPKI) des
+// gespeicherten Passkeys in FuzzVerifyAssertion. Sein privater Schlüssel
+// wurde gleich nach dem Erzeugen verworfen: Niemand kann mit ihm signieren –
+// eine angenommene Anmeldung wäre eine Fälschung.
+const fuzzStoredSPKI = "3059301306072a8648ce3d020106082a8648ce3d030107034200049b98c2118edc229ec4c7c04834a1081c9c8c96958553297c39dbd6d0317e303599565b30b07b100a092812de218c4355a6233e8dd612b48ba04c109e69a24f67"
+
+// FuzzVerifyAssertion wirft beliebige Werte in alle fünf Felder einer
+// Anmeldung (Entwurf §6.2, §14.1); länger:
+// go test ./internal/webauthn -run '^$' -fuzz=FuzzVerifyAssertion -fuzzminimizetime=200x
+// (ohne die Grenze hält das Verkleinern neuer Eingaben aus fünf Feldern den
+// Fuzzer jeweils bis zu einer Minute an).
+//
+// Der Server kennt jede Credential-ID (mit dem Datensatz zu
+// fuzzStoredSPKI) und nimmt jede Challenge an, damit die Eingaben bis zur
+// Signatur kommen. Eigenschaften: nie ein Laufzeitfehler und nie ein
+// Erfolg; der Fehler nennt eine Prüfung der Anmeldung, das Ergebnis ist
+// leer. Die Startmenge ist bis zur Signatur gültig, signiert aber mit einem
+// anderen Schlüssel.
+func FuzzVerifyAssertion(f *testing.F) {
+	rp := RP{ID: "alarm.tunero.dev", Origin: "https://alarm.tunero.dev"}
+	handle := bytes.Repeat([]byte{0x48}, 32)
+	stored := StoredCredential{
+		Alg:            AlgES256,
+		PublicKeySPKI:  unhex(f, fuzzStoredSPKI),
+		BackupEligible: true,
+		UserHandle:     handle,
+		Valid:          true,
+	}
+	if _, err := ParseSPKI(stored.Alg, stored.PublicKeySPKI); err != nil {
+		f.Fatalf("Schlüssel des Datensatzes: %v", err)
+	}
+	exp := AssertionExpect{
+		RP:          rp,
+		ChallengeOK: func(string) bool { return true },
+		Lookup:      func([]byte) (StoredCredential, bool) { return stored, true },
+	}
+	names, _ := checkNames(assertionChecks)
+
+	signer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		f.Fatal(err)
+	}
+	sign := func(ad, cdj []byte) []byte {
+		h := sha256.Sum256(cdj)
+		d := sha256.Sum256(append(bytes.Clone(ad), h[:]...))
+		sig, err := ecdsa.SignASN1(rand.Reader, signer, d[:])
+		if err != nil {
+			f.Fatal(err)
+		}
+		return sig
+	}
+	rpHash := sha256.Sum256([]byte(rp.ID))
+	ad := append(bytes.Clone(rpHash[:]), flagUP|flagUV|flagBE|flagBS, 0, 0, 0, 0)
+	adExt := append(bytes.Clone(ad), extMap...)
+	adExt[32] |= flagED
+	cdj := []byte(`{"type":"webauthn.get","challenge":"AUwAAAAAZ5mXcBEREREREREREREREREREVVVVVVVVVVVVVVVVVVVVVU","origin":"https://alarm.tunero.dev","crossOrigin":false}`)
+	id := bytes.Repeat([]byte{0xc1}, 32)
+	for _, a := range [][]byte{ad, adExt} {
+		f.Add(id, cdj, a, sign(a, cdj), handle)
+	}
+	f.Add(id, cdj, ad, []byte{}, handle)
+	f.Add([]byte{}, []byte{}, []byte{}, []byte{}, []byte{})
+
+	f.Fuzz(func(t *testing.T, id, cdj, ad, sig, handle []byte) {
+		in := AssertionInput{CredentialID: id, ClientDataJSON: cdj, AuthenticatorData: ad, Signature: sig, UserHandle: handle}
+		res, err := VerifyAssertion(in, exp)
+		if err == nil {
+			t.Fatalf("Anmeldung ohne gültige Signatur angenommen: %+v", res)
+		}
+		if name := CheckName(err); !slices.Contains(names, name) {
+			t.Fatalf("Fehler %v nennt keine Prüfung der Anmeldung", err)
+		}
+		if res != (Assertion{}) {
+			t.Fatalf("Ergebnis trotz Fehler: %+v", res)
 		}
 	})
 }

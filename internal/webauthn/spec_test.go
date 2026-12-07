@@ -43,15 +43,42 @@ var registrationSteps = []specStep{
 // specRowsRegistration ist die Zahl der Zeilen der Tabelle in Entwurf §6.1.
 const specRowsRegistration = 21
 
+// assertionSteps sind die Schritte von WebAuthn Level 3 §7.2 in der Fassung
+// der Tabelle in Entwurf §6.2.
+var assertionSteps = []specStep{
+	{step: "kein Schritt der Spezifikation: Grenzen je Feld (Entwurf §13)", check: "inputSize", extra: true},
+	{step: "allowCredentials enthält die id", check: "entfällt: leer (auffindbare Passkeys); stattdessen credentialKnown"},
+	{step: "Benutzer bestimmen: userHandle vorhanden, gehört zum Besitzer", check: "userHandle"},
+	{step: "Datensatz zur Credential-ID", check: "credentialKnown"},
+	{step: "Datensatz gilt noch", check: "credentialValid"},
+	{step: "clientDataJSON lesen", check: "clientDataParse"},
+	{step: `C.type == "webauthn.get"`, check: "clientDataType"},
+	{step: "C.challenge", check: "challenge"},
+	{step: "C.origin", check: "origin"},
+	{step: "crossOrigin/topOrigin", check: "crossOrigin"},
+	{step: "authenticatorData lesen", check: "authDataParse"},
+	{step: "rpIdHash", check: "rpIDHash"},
+	{step: "UP", check: "userPresent"},
+	{step: "UV", check: "userVerified"},
+	{step: "BE/BS", check: "backupFlags"},
+	{step: "Extensions", check: "entfällt: wir verlangen keine; vorhandene werden gelesen und übergangen"},
+	{step: "Signatur über authData ‖ SHA-256(clientDataJSON)", check: "signature"},
+	{step: "signCount", check: "signCount"},
+	{step: "Datensatz fortschreiben", check: "entfällt: schreibt der Aufrufer fort – sign_count, backup_state, last_used_at (Entwurf §8.2)"},
+}
+
+// specRowsAssertion ist die Zahl der Zeilen der Tabelle in Entwurf §6.2.
+const specRowsAssertion = 18
+
 // TestSpecStepsMapped (Entwurf §6, §14.1): Jeder Schritt ist einer
 // Prüfung zugeordnet oder entfällt mit Grund; jede genannte Prüfung gibt es,
 // und jede Prüfung steht in der Tabelle.
 func TestSpecStepsMapped(t *testing.T) {
-	var names []string
-	for _, c := range registrationChecks {
-		names = append(names, c.name)
-	}
+	names, _ := checkNames(registrationChecks)
 	checkSpecSteps(t, "Anlage", registrationSteps, specRowsRegistration, names)
+
+	names, _ = checkNames(assertionChecks)
+	checkSpecSteps(t, "Anmeldung", assertionSteps, specRowsAssertion, names)
 }
 
 // checkSpecSteps prüft eine Tabelle steps gegen die Namen der Prüfungen
