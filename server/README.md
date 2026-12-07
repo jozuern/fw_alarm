@@ -443,7 +443,9 @@ offenes Dashboard fragt alle paar Sekunden, sie läuft dann nie ab).
   Adresse:** Von dieser Adresse gab es mit diesem Konto in einer Minute
   über 20 gelungene Anmeldungen mit Passkey – ebenfalls nur ein Skript.
   Nichts gezählt, niemand gesperrt, das Passwort geht, nach einer Minute
-  geht es wieder; das Admin-Konto ist davon nie betroffen. Im Journal:
+  geht es wieder. Gezählt wird je Konto: Anmeldungen mit dem Lese-Konto
+  begrenzen den Admin nie, der Admin hat seine eigene Grenze (ebenfalls
+  20 in einer Minute). Im Journal:
   `journalctl -u fw-alarm | grep "zu viele gelungene Anmeldungen"`.
 - **Beim Anlegen „Zu viele neue Passkeys von dieser Adresse“:** Höchstens
   10 neue Passkeys je Adresse und Konto in einer Stunde (gezählt wird nur
