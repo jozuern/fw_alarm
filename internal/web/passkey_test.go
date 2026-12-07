@@ -536,32 +536,6 @@ func TestPasskeyTouchCoalesced(t *testing.T) {
 	}
 }
 
-// Ist das Sichern der Nutzung eines Passkeys ohne Zähler noch unterwegs
-// (die Platte hängt), sichert eine weitere Anmeldung damit nichts
-// zusätzlich – auch nach mehr als einer Minute nicht.
-func TestPasskeyTouchInFlight(t *testing.T) {
-	b := passkeyBench(t, nil)
-	key := b.addPasskey("readonly")
-	const ip = "192.0.2.41"
-	release := b.fs.Hang(filepath.Join(filepath.FromSlash("/daten"), "passkeys.json.tmp"))
-	defer release()
-	first := b.clk.Now().Unix()
-	expectJSON(t, b.post(ip, assertion(key, b.challenge(ip))), 200, answerOK)
-	b.clk.Advance(2 * time.Minute)
-	expectJSON(t, b.post(ip, assertion(key, b.challenge(ip))), 200, answerOK)
-	release()
-	if !b.c.Bg.Wait(10 * time.Second) {
-		t.Fatal("Arbeit nebenher endet nicht")
-	}
-	if n := b.passkeyWrites(); n != 2 { // Anlage und die erste Nutzung
-		t.Errorf("%d Schreibvorgänge, erwartet 2", n)
-	}
-	pks, _ := b.c.Store.Passkeys()
-	if e, _ := pks.ByID(key.id); e.LastUsedAt != first {
-		t.Errorf("last_used_at %d, erwartet %d", e.LastUsedAt, first)
-	}
-}
-
 // Jede gescheiterte Prüfung: gezählt, 1 s Pause, 401 passkey – die Antwort
 // nennt die Prüfung nie, das Journal schon (ohne id, Handle oder Schlüssel).
 // Kaputte Felder zählen als Versuch.

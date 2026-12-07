@@ -193,6 +193,19 @@ describe('Anmelden mit Passkey – abgelehnt', () => {
     await loggedIn(theirs.auth);
   });
 
+  it('höchstens 20 gelungene Anmeldungen je Absender und Konto in einer Minute: danach 503 busy ohne Prüfung – das Admin-Konto trifft es nicht', async () => {
+    const mine = await registered(admin);
+    const reader = await session(backend, READER);
+    const theirs = await registered(reader, 'iPad', { password: READER.password });
+    for (let i = 0; i < 20; i += 1) await loggedIn(theirs.auth);
+    const BUSY = { ok: false, code: 'busy', http: 503 };
+    refused(await passkeyLogin(backend, theirs.auth), BUSY);
+    const { fields } = await passkeyLogin(backend, theirs.auth);
+    refused(await sendPasskeyLogin(backend, { ...fields, signature: 'MAA' }), BUSY); // nicht geprüft
+    await loggedIn(mine.auth);
+    assert.equal((await rawLogin(backend, READER.user, READER.password)).status, 302, 'das Passwort geht');
+  });
+
   it('ein Zähler, der nicht wächst: 401', async () => {
     const { auth, id } = await registered(admin);
     await loggedIn(auth, { counter: 5 });

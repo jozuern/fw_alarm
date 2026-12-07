@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"crypto/hmac"
 	"encoding/base64"
 	"errors"
@@ -12,7 +11,6 @@ import (
 	"fwalarm/internal/config"
 	"fwalarm/internal/core"
 	"fwalarm/internal/model"
-	"fwalarm/internal/store"
 	"fwalarm/internal/webauthn"
 )
 
@@ -44,10 +42,6 @@ const (
 	passkeyUserVerification = "required"
 )
 
-// passkeyTouchTimeout: so lange darf das Sichern der Nutzung nebenher
-// warten (Frist der Oberfläche).
-const passkeyTouchTimeout = 5 * time.Second
-
 // passkeyTouchEvery: Ändert eine Anmeldung nur last_used_at (kein Zähler,
 // backup_state gleich), wird das höchstens so oft gesichert.
 const passkeyTouchEvery = 60
@@ -56,6 +50,8 @@ const passkeyTouchEvery = 60
 const (
 	checkFormField     = "formField"     // ein Feld fehlt, ist kein kanonisches base64url oder zu lang
 	checkChallengeUsed = "challengeUsed" // consume lehnte ab: schon verbraucht (gleichzeitige Wiederholung)
+	checkSignCountRace = "signCount"     // eine andere Anmeldung trug diesen oder einen höheren Zähler zuerst ein
+	checkPasskeyGone   = "passkeyGone"   // der Passkey wurde gelöscht, bevor die Sitzung stand
 )
 
 // passkeyFields: die Felder einer Anmeldung (base64url) mit ihrer Grenze in
@@ -148,16 +144,25 @@ func PasskeyOptions(c *core.Core, w http.ResponseWriter, r *http.Request) {
 //     die Menge „verbraucht“ voll (consumeFull), ist es die Last des
 //     Servers: Versuch zurückgenommen, keine Pause, kein OnLockout, Journal
 //     (ChallengesFull), 503 busy.
-//  6. Erfolg: finishLogin mit Rolle aus dem Eintrag, nie aus der Anfrage;
-//     nebenher Zähler, backup_state und last_used_at sichern (touchNeeded)
-//     → 200 {"ok":true,"redirect":"index.php"} samt Cookies.
-//  7. Fehlschlag: Journal mit dem Namen der Prüfung (nie id, Handle oder
+//  6. Den Zähler eintragen (raiseSignCount) – kam eine andere Anmeldung mit
+//     diesem oder einem höheren Zähler zuvor, ist es ein Fehlschlag
+//     (signCount).
+//  7. Erfolg: finishLogin mit Rolle aus dem Eintrag, nie aus der Anfrage –
+//     gibt es den Passkey danach nicht mehr (inzwischen gelöscht), fällt die
+//     neue Sitzung gleich wieder weg und es ist ein Fehlschlag
+//     (passkeyGone); nebenher Zähler, backup_state und last_used_at sichern
+//     (touchNeeded, touchPasskey) → 200 {"ok":true,"redirect":"index.php"}
+//     samt Cookies.
+//  8. Fehlschlag: Journal mit dem Namen der Prüfung (nie id, Handle oder
 //     Schlüssel; höchstens eine Zeile je Prüfung und Minute); loginFailed
 //     (OnLockout an der Grenze, 1 s Pause); 401 passkey – die Antwort
 //     nennt die Prüfung nie.
 //
-// Kein Platz aus den Passwort-Reihen: Die Prüfung kostet eine
-// Signaturprüfung, keine Argon2-Rechnung.
+// Zwischen 3 und 4: Hat der Absender mit dem Konto des genannten Passkeys
+// schon passkeyLoginCap gelungene Anmeldungen in passkeyLoginCapWindow,
+// antwortet es 503 busy – ohne Prüfung, der Versuch zurückgenommen, keine
+// Pause (passkeyuse.go). Kein Platz aus den Passwort-Reihen: Die Prüfung kostet
+// eine Signaturprüfung, keine Argon2-Rechnung.
 func PasskeyLogin(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form) {
 	cfg := c.Cfg() // eine Fassung für RP, Grenzen, Prüfung und Sitzung
 	rp, pks, on := PasskeysOn(c, cfg)
@@ -181,6 +186,16 @@ func PasskeyLogin(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form)
 		passkeyRefused(w, http.StatusTooManyRequests, codeBlocked)
 		return
 	}
+	use := passkeyUseFor(c)
+	if e, ok := claimedPasskey(pks, f); ok && use.loginCapped(who, e.Role, c.Clock.Now()) {
+		// Die Grenze gelungener Anmeldungen, kein Fehlversuch: den Versuch
+		// zurücknehmen, keine Pause, kein OnLockout, keine Prüfung.
+		throttleRefund(c, "login", who, hit)
+		c.WarnRarely("passkey-login-cap:"+e.Role, "Passkey-Anmeldung abgewiesen: zu viele gelungene Anmeldungen "+
+			"von diesem Absender in einer Minute – 503 busy, nichts gezählt; das Passwort geht", "konto", e.Role)
+		passkeyRefused(w, http.StatusServiceUnavailable, codeBusy)
+		return
+	}
 	entry, a, failed := verifyPasskeyLogin(c, cfg, rp, pks, f)
 	if failed == "" {
 		switch challengesFor(c).consume(a.Challenge, purposeLogin, "", c.Clock.Now()) {
@@ -196,6 +211,17 @@ func PasskeyLogin(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form)
 			failed = checkChallengeUsed
 		}
 	}
+	if failed == "" {
+		if fn := passkeyLoginVerified; fn != nil {
+			fn(c, entry.ID)
+		}
+		if !use.raiseSignCount(c, entry.ID, uint32(entry.SignCount), a.SignCount) {
+			failed = checkSignCountRace
+		}
+	}
+	if failed == "" && !finishLogin(c, w, r, cfg, AccountUser(cfg, entry.Role), entry.Role, ip, who, hit, devicePassesOf(c, r, cfg), entry.ID) {
+		failed = checkPasskeyGone
+	}
 	if failed != "" {
 		// Höchstens eine Zeile je Prüfung und Minute: Über 500 gezählten
 		// Absendern zählt die Bremse neue nicht mehr – viele /64-Netze
@@ -205,9 +231,10 @@ func PasskeyLogin(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form)
 		passkeyRefused(w, http.StatusUnauthorized, codePasskey)
 		return
 	}
-	finishLogin(c, w, r, cfg, AccountUser(cfg, entry.Role), entry.Role, ip, who, hit, devicePassesOf(c, r, cfg), entry.ID)
-	if now := c.Clock.Now().Unix(); touchNeeded(c, entry, a, now) {
-		touchPasskey(c, entry.ID, a, now)
+	now := c.Clock.Now()
+	use.noteLogin(who, entry.Role, now)
+	if touchNeeded(c, entry, a, now.Unix()) {
+		touchPasskey(c, entry.ID, a, now.Unix())
 	}
 	JSON(w, http.StatusOK, Object{{"ok", true}, {"redirect", "index.php"}})
 }
@@ -248,7 +275,11 @@ func verifyPasskeyLogin(c *core.Core, cfg *config.Config, rp config.PasskeyRP, p
 				return webauthn.StoredCredential{}, false
 			}
 			entry, found = e, true
-			return storedCredential(cfg, pks, e), true
+			sc := storedCredential(cfg, pks, e)
+			// Der höchste schon angenommene Zähler zählt, auch wenn er
+			// noch nicht gesichert ist (passkeyuse.go).
+			sc.SignCount = passkeyUseFor(c).signCountFloor(e.ID, sc.SignCount)
+			return sc, true
 		},
 	})
 	if err != nil {
@@ -262,6 +293,17 @@ func verifyPasskeyLogin(c *core.Core, cfg *config.Config, rp config.PasskeyRP, p
 		return model.Passkey{}, webauthn.Assertion{}, "credentialKnown"
 	}
 	return entry, a, ""
+}
+
+// claimedPasskey: der Eintrag zur Credential-ID im Feld id, wenn das Feld
+// lesbar ist und es ihn gibt – nur, um vor der Prüfung das Konto für die
+// Grenze gelungener Anmeldungen zu kennen (nichts ist damit geprüft).
+func claimedPasskey(pks *model.Passkeys, f *Form) (model.Passkey, bool) {
+	id, ok := passkeyField(f, "id", passkeyFields[0].max)
+	if !ok {
+		return model.Passkey{}, false
+	}
+	return pks.ByCredential(base64.RawURLEncoding.EncodeToString(id))
 }
 
 // storedCredential: der Eintrag e, wie die Prüfung ihn braucht. Der Handle
@@ -416,61 +458,6 @@ func ConsumeRegisterChallenge(c *core.Core, s *Session, token string) error {
 func ChallengesFull(c *core.Core, what string) {
 	c.WarnRarely("passkey-challenges-full:"+what, what+" nicht möglich: Menge der verbrauchten Challenges voll ("+
 		"10 000 in 300 s) – 503 busy, nichts gezählt; geht wieder, sobald Einträge ablaufen (höchstens 300 s), Passwort geht immer")
-}
-
-// touchesInFlight: je Core und Passkey, ob das Sichern seiner Nutzung
-// gerade unterwegs ist (touchPasskey).
-var touchesInFlight sync.Map // touchKey → struct{}
-
-type touchKey struct {
-	c  *core.Core
-	id string
-}
-
-// touchNeeded: Muss die Anmeldung a mit dem Eintrag e (Stand vor der
-// Anmeldung) ihre Nutzung zur Zeit now sichern? Immer, wenn sich Zähler
-// oder backup_state ändern (der Zähler schützt vor Klonen). Ohne Zähler
-// (0 und 0, wie iCloud) und mit gleichem backup_state ändert sich nur
-// last_used_at: Das wird höchstens alle passkeyTouchEvery Sekunden
-// gesichert und nicht, solange ein Sichern für diesen Passkey unterwegs ist
-// – wer im Takt anmeldet, schreibt passkeys.json nicht im Takt. Ein
-// last_used_at in der Zukunft (die Uhr sprang zurück) wird gesichert.
-func touchNeeded(c *core.Core, e model.Passkey, a webauthn.Assertion, now int64) bool {
-	if a.SignCount != 0 || e.SignCount != 0 || a.BackupState != e.BackupState {
-		return true
-	}
-	if e.LastUsedAt <= now && now-e.LastUsedAt < passkeyTouchEvery {
-		return false
-	}
-	_, busy := touchesInFlight.Load(touchKey{c, e.ID})
-	return !busy
-}
-
-// touchPasskey sichert nebenher (Core.Bg) die Nutzung des Passkeys id:
-// Zähler und backup_state aus a, last_used_at = at (Passkey-Spec §5.1
-// Schritt 6). Gibt es ihn nicht mehr, wird nichts geschrieben. Im
-// Notbetrieb wird nichts Festes gesichert (ErrEmergency, still); ErrLate
-// heißt, es landet noch. Alles andere steht im Journal – höchstens einmal
-// je Minute.
-func touchPasskey(c *core.Core, id string, a webauthn.Assertion, at int64) {
-	key := touchKey{c, id}
-	touchesInFlight.Store(key, struct{}{})
-	c.Bg.Go("Passkey: Nutzung sichern", func() {
-		defer touchesInFlight.Delete(key)
-		ctx, cancel := context.WithTimeout(context.Background(), passkeyTouchTimeout)
-		defer cancel()
-		err := c.Store.UpdatePasskeys(ctx, func(d *model.Passkeys) error {
-			if !d.Touch(id, a.SignCount, a.BackupState, at) {
-				return errPasskeyGone
-			}
-			return nil
-		}, nil)
-		switch {
-		case err == nil, errors.Is(err, errPasskeyGone), errors.Is(err, store.ErrEmergency), errors.Is(err, store.ErrLate):
-			return
-		}
-		c.WarnRarely("passkey-touch", "Passkey: Nutzung nicht gesichert", "err", err)
-	})
 }
 
 // passkeyScript: die Adresse von passkey.js mit Version, einmal

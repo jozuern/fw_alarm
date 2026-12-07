@@ -148,18 +148,32 @@ func Login(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form) (Login
 //     eigenen Versuch (hit) zurück (sonst sperrten sich Leser mit ein paar
 //     gelungenen Anmeldungen selbst aus).
 //   - Neue Sitzung (begin) an den Zugangsdaten aus cfg – der Fassung, gegen
-//     die geprüft wurde – und am Passkey.
+//     die geprüft wurde – und am Passkey. Gibt es den Passkey danach nicht
+//     mehr, fällt sie gleich wieder weg, ohne Cookie, und finishLogin
+//     liefert false: Die Anmeldung ist gescheitert, nichts weiter
+//     geschieht (der Aufrufer zählt den Fehlschlag). Mit Passwort immer
+//     true.
 //   - Gilt unter den Ausweisen der Anfrage (passes) keiner für diese Rolle,
 //     ein neuer Geräte-Ausweis.
 //   - OnLogin nebenher, mit der Adresse ip des Besuchers.
 func finishLogin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *config.Config,
-	user, role, ip, who string, hit Hit, passes []devicePass, passkeyID string) {
+	user, role, ip, who string, hit Hit, passes []devicePass, passkeyID string) bool {
+	s := begin(c, w, r, cfg, user, role, passkeyID)
+	if passkeyID != "" && !passkeyLives(c, passkeyID, role) {
+		// Inzwischen gelöscht (R3 der Durchsicht): Die Sitzung steht schon
+		// – das Löschen setzt erst den Zeiger um und nimmt danach die
+		// Sitzungen des Passkeys aus sessions.json (EndPasskeySessions).
+		// Sieht diese Prüfung ihn noch, findet das Löschen danach die neue
+		// Sitzung; sieht sie ihn nicht mehr, fällt die Sitzung hier weg.
+		c.Store.UpdateSessions(func(d *model.Sessions) { delete(d.Sessions, s.Key) })
+		w.Header().Del("Set-Cookie")
+		return false
+	}
 	if role == "admin" {
 		ThrottleClear(c, "login", who)
 	} else {
 		throttleRefund(c, "login", who, hit)
 	}
-	begin(c, w, r, cfg, user, role, passkeyID)
 	if !slices.ContainsFunc(passes, func(p devicePass) bool { return p.role == role }) {
 		setDeviceCookie(c, w, r, cfg, role) // ein vorhandener gültiger bleibt (keine neuen ids)
 	}
@@ -167,6 +181,17 @@ func finishLogin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *conf
 		viaPasskey := passkeyID != ""
 		c.Bg.Go("Meldung: Anmeldung", func() { fn(c, role, user, ip, viaPasskey) })
 	}
+	return true
+}
+
+// passkeyLives: Den Passkey id gibt es noch, mit der Rolle role.
+func passkeyLives(c *core.Core, id, role string) bool {
+	pks, ok := c.Store.Passkeys()
+	if !ok {
+		return true // Passkeys aus: dann gab es keine Anmeldung mit ihm
+	}
+	e, there := pks.ByID(id)
+	return there && e.Role == role
 }
 
 // loginFailed ist der Schluss eines gezählten Fehlversuchs: Hat er die
