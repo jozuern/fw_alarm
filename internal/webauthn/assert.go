@@ -54,6 +54,12 @@ type AssertionInput struct {
 // StoredCredential ist der gespeicherte Datensatz eines Passkeys, soweit
 // die Prüfung ihn braucht. Valid sagt, ob er noch gilt (auth_stamp passt
 // noch zum Konto) – das entscheidet der Aufrufer.
+//
+// UserHandle ist der Handle des KONTOS, dem der Eintrag gehört
+// (accounts.<role>.handle, Entwurf §8.1), kein Wert je Passkey: Daran
+// scheitert der Passkey eines Kontos, der sich als der des anderen
+// ausgibt. Die Rolle der Anmeldung kommt danach aus dem Eintrag, nie aus
+// der Anfrage.
 type StoredCredential struct {
 	Alg            int
 	PublicKeySPKI  []byte

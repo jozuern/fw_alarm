@@ -341,7 +341,14 @@ func FuzzVerifyAssertion(f *testing.F) {
 	cdj := []byte(`{"type":"webauthn.get","challenge":"AUwAAAAAZ5mXcBEREREREREREREREREREVVVVVVVVVVVVVVVVVVVVVU","origin":"https://alarm.tunero.dev","crossOrigin":false}`)
 	id := bytes.Repeat([]byte{0xc1}, 32)
 	for _, a := range [][]byte{ad, adExt} {
-		f.Add(id, cdj, a, sign(a, cdj), handle)
+		sig := sign(a, cdj)
+		// Die signierten Startwerte kommen bis zur Signatur – sonst prüfte
+		// der Fuzzer von ihnen aus nur die Leser davor.
+		in := AssertionInput{CredentialID: id, ClientDataJSON: cdj, AuthenticatorData: a, Signature: sig, UserHandle: handle}
+		if _, err := VerifyAssertion(in, exp); CheckName(err) != checkSignature {
+			f.Fatalf("Startwert scheitert an %q (%v), erwartet %q", CheckName(err), err, checkSignature)
+		}
+		f.Add(id, cdj, a, sig, handle)
 	}
 	f.Add(id, cdj, ad, []byte{}, handle)
 	f.Add([]byte{}, []byte{}, []byte{}, []byte{}, []byte{})

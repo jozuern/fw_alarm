@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -173,8 +174,7 @@ const (
 	baseNewCount    uint32 = 7
 )
 
-// otherSigner tauscht den Schlüssel, der signiert, gegen einen anderen
-// derselben Art.
+// otherSigners hält je Algorithmus einen zweiten Schlüssel derselben Art.
 var otherSigners = sync.OnceValue(func() map[int]crypto.Signer {
 	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -187,6 +187,8 @@ var otherSigners = sync.OnceValue(func() map[int]crypto.Signer {
 	return map[int]crypto.Signer{webauthn.AlgES256: ec, webauthn.AlgRS256: rs}
 })
 
+// otherSigner tauscht den Schlüssel, der signiert, gegen den anderen
+// derselben Art aus otherSigners.
 func otherSigner(p *webauthntest.Parts) {
 	switch p.Signer.(type) {
 	case *ecdsa.PrivateKey:
@@ -258,6 +260,8 @@ var assertCases = sync.OnceValue(func() []assertCase {
 			mut: func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagUV }},
 		{name: "BE anders als gespeichert", check: "backupFlags",
 			stored: func(s *webauthn.StoredCredential) { s.BackupEligible = false }},
+		{name: "BE fehlt, gespeichert mit BE", check: "backupFlags",
+			mut: func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagBE | webauthntest.FlagBS }},
 		{name: "Signatur von einem anderen Schlüssel", check: "signature", mut: otherSigner},
 		{name: "Signatur leer", check: "signature",
 			mut: func(p *webauthntest.Parts) { p.Signature = []byte{} }},
@@ -275,6 +279,8 @@ var assertCases = sync.OnceValue(func() []assertCase {
 			mut: func(p *webauthntest.Parts) { p.SignCount = baseStoredCount }},
 		{name: "Zähler 6 → 0", check: "signCount",
 			mut: func(p *webauthntest.Parts) { p.SignCount = 0 }},
+		{name: "gespeichert 2^32−1 → 7", check: "signCount",
+			stored: func(s *webauthn.StoredCredential) { s.SignCount = math.MaxUint32 }},
 	}
 })
 
