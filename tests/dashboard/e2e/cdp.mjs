@@ -86,6 +86,30 @@ class Page {
     throw new Error(`waitFor Timeout (${timeoutMs} ms): ${expr} (zuletzt: ${last})`);
   }
 
+  // Virtueller Authenticator (CDP-Domäne WebAuthn): eingebaut wie Face ID
+  // oder Windows Hello (ctap2, internal), auffindbare Passkeys, prüft den
+  // Nutzer und bestätigt von selbst – kein Fenster, keine Geste nötig. Gilt
+  // nur für diese Seite (Ziel). Liefert die id für
+  // removeVirtualAuthenticator; opts ersetzt einzelne Optionen.
+  async addVirtualAuthenticator(opts = {}) {
+    if (!this.webauthnOn) {
+      await this.send('WebAuthn.enable');
+      this.webauthnOn = true;
+    }
+    const r = await this.send('WebAuthn.addVirtualAuthenticator', {
+      options: {
+        protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true,
+        isUserVerified: true, automaticPresenceSimulation: true, ...opts,
+      },
+    });
+    return r.authenticatorId;
+  }
+
+  // Entfernt den Authenticator samt seiner Passkeys.
+  async removeVirtualAuthenticator(id) {
+    await this.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: id });
+  }
+
   async screenshot(path) {
     const r = await this.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(path, Buffer.from(r.data, 'base64'));

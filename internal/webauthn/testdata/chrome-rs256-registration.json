@@ -1,0 +1,9 @@
+{
+  "name": "Chrome/158.0.8127.108, virtueller Authenticator (ctap2, internal): Anlage RS256",
+  "kind": "registration",
+  "rp_id": "localhost",
+  "origin": "http://localhost:28462",
+  "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiQVZJQUFBQUFheFlqdVlpU3FGMjIxUUctZVRKTFUtRkJyQ3oyNXpSVE5CdGEwTW81ODNsRnFrZUkiLCJvcmlnaW4iOiJodHRwOi8vbG9jYWxob3N0OjI4NDYyIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+  "attestation_object": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVkBZ0mWDeWIDoxodDQXD2R2YFuP5K65ooYyx5lc87qDHZdjRQAAAAEBAgMEBQYHCAECAwQFBgcIACCXKNw0kpaO1XSnU6_HMoPzb62Rn1FUXy9CgMQqq_P5j6QBAwM5AQAgWQEAr5qft0yfFhyxdU4auADrFO11cW9o4ZyMAlrhfHkPW1hjY7txILoUyya7EXQcS11GdncLYoLrB64zu0tfvYA2JpECd5nZsAmjZo3c51WxgJ1PXfyhcxk52755KTvG68kVuVambAB62FueL2TyKBCLLpM8c9PdmMp4ZEHr4Y5qaHR_bxqfm_EAqNj7Ap2KOXO7f94HWWJcpt4btjnPdnM9XIO3wF3dVbvKlNEbIB80d7fKuBChFhFX9ZD7r_zeR_kto28-wLIk9QSzHbS_zwUTvoXqLnMFcgWpuVrofDTd92uF-OHl-J6DjlnuIl6zoe3SNQRxdDIVuU8VR9yABLDQwSFDAQAB",
+  "expect": "ok"
+}

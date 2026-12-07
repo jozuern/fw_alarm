@@ -16,7 +16,7 @@ FW_GO_BIN="$(pwd -W)/bin/fw-alarm.exe" node tests/dashboard/e2e/run.mjs overview
 Die Screenshots heißen `<szenario>-<name>.png`. `FW_GO_BIN` braucht einen
 absoluten Pfad (unter Git Bash in der Form `C:/...`, daher `pwd -W`).
 
-Szenarien: `smoke shell overview recipients log settings switch`. Voraussetzung:
+Szenarien: `smoke shell overview recipients log settings switch passkey`. Voraussetzung:
 Node 24, Chrome und das gebaute `bin/fw-alarm`.
 Chrome läuft ohne Fenster (headless).
 Anmeldung, Sitzungen und die Dashboard-Aktionen ohne Oberfläche prüfen die
@@ -29,6 +29,32 @@ Zugänge: Admin `admin` / `test`, Lese-Benutzer `leser` / `test`, Maschinen-Toke
 Bark-Attrappe antwortet nach Key-Präfix: `fail` = HTTP 500, `bad` = 400,
 `slow` = 4 s Verzögerung.
 
+Passkeys (`passkey`): Das Szenario setzt `public_base_url` auf
+`http://localhost:<port>` und ruft die Seiten über `localhost` auf (Passkeys
+gibt es nur mit https oder localhost). Statt Face ID oder Windows Hello dient
+der virtuelle Authenticator von Chrome: `page.addVirtualAuthenticator(opts)`
+in `cdp.mjs` (CDP `WebAuthn.addVirtualAuthenticator`: ctap2, eingebaut,
+auffindbare Passkeys, Nutzer geprüft, bestätigt von selbst; gilt nur für
+diese Seite) und `page.removeVirtualAuthenticator(id)`. Es prüft Anlegen und
+Anmelden (ES256), eine Anlage mit nur RS256 (wählt Chrome etwas anderes,
+vermerkt es das und lässt den Fall aus), eine mit nur EdDSA (der Server
+lehnt ab), die Anmeldeseite ohne WebAuthn und das Löschen des Passkeys der
+eigenen Sitzung. Algorithmus und Schlüssel nennt keine Antwort des Servers –
+dafür liest es `passkeys.json` über `backend.files` (nur lesen).
+
+Prüf-Daten neu aufnehmen (etwa nach einem Wechsel der Chrome-Fassung):
+
+```bash
+FW_RECORD_FIXTURES=1 FW_GO_BIN="$(pwd -W)/bin/fw-alarm.exe" node tests/dashboard/e2e/run.mjs passkey
+```
+
+Das schreibt die gesendeten Felder der Anlage (ES256, RS256) und der
+Anmeldung (ES256) samt gespeichertem Schlüssel nach
+`internal/webauthn/testdata/chrome-*.json`; `TestRecordedFixtures`
+(`go test ./internal/webauthn -run Fixtures`) prüft sie mit der
+aufgenommenen RP-ID und Herkunft. Sie enthalten nur Test-Schlüssel des
+virtuellen Authenticators für localhost – keine Geheimnisse.
+
 Von Hand ausprobieren: `node tests/backend/serve.mjs [--port 8787]` startet
 dasselbe Dashboard samt Attrappe, gibt die Adresse aus und läuft bis Strg+C.
 
@@ -36,7 +62,8 @@ dasselbe Dashboard samt Attrappe, gibt die Adresse aus und läuft bis Strg+C.
 simulierten Box, Lauf des Wächters, Bark-Anfragen, Server anhalten/starten) als
 dünne Hüllen um den Prüfstand. Zustand herstellen oder lesen geht nur über die
 Absichts-Helfer `backend.state.*` und `backend.storage.*` (jeder Aufruf mit
-`await`), nie über Dateien im Datenordner. Ein Helfer, der den
+`await`), nie über Dateien im Datenordner (einzige Ausnahme: `passkey` liest
+`passkeys.json`, siehe oben). Ein Helfer, der den
 Zustand ändert (z.B. `setStatusAge`), den Server an und startet ihn neu – eine
 offene Seite zeigt währenddessen „Keine Verbindung“ (richtig so) und ist nach
 ihrer nächsten Status-Abfrage wieder auf dem neuen Stand.

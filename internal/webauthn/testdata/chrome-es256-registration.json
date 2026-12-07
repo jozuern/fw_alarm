@@ -1,0 +1,9 @@
+{
+  "name": "Chrome/158.0.8127.108, virtueller Authenticator (ctap2, internal): Anlage ES256",
+  "kind": "registration",
+  "rp_id": "localhost",
+  "origin": "http://localhost:28462",
+  "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiQVZJQUFBQUFheFlqdDB3UmpKUE1fakJPbTNEYld5djZvNjVCUTNBNTROc0ttY29KTHY2TXgxZHMiLCJvcmlnaW4iOiJodHRwOi8vbG9jYWxob3N0OjI4NDYyIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvdGhlcl9rZXlzX2Nhbl9iZV9hZGRlZF9oZXJlIjoiZG8gbm90IGNvbXBhcmUgY2xpZW50RGF0YUpTT04gYWdhaW5zdCBhIHRlbXBsYXRlLiBTZWUgaHR0cHM6Ly9nb28uZ2wveWFiUGV4In0",
+  "attestation_object": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVikSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAQECAwQFBgcIAQIDBAUGBwgAICQQ2VNCwp5jFhTsvX1Ra_7A8lYZfL20zlZNBGiO47mVpQECAyYgASFYIHJbsSwbHCjIqEHGXM8kXE8zJnM4Pnj0ESbWV7g1DfeaIlggmEpdgdf4L7QgSZ_-3kdPhKoAhn69d5Emt4oQnrDv34c",
+  "expect": "ok"
+}

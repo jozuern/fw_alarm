@@ -1,0 +1,16 @@
+{
+  "name": "Chrome/158.0.8127.108, virtueller Authenticator (ctap2, internal): Anmeldung ES256",
+  "kind": "assertion",
+  "rp_id": "localhost",
+  "origin": "http://localhost:28462",
+  "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQVV3QUFBQUFheFlqdUlKd3AzcWR3N3VOWUpHRnBZTzFUanZOcjlXUXc1S0lHdTJLaVh6UFRHNFAiLCJvcmlnaW4iOiJodHRwOi8vbG9jYWxob3N0OjI4NDYyIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+  "authenticator_data": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAg",
+  "signature": "MEUCIBdVBGchyK2eO1SgIWnX2xj1rXacb1PrBrY6AuJfCPvzAiEA8_LuJGdWgMX3E317DQ11ixuhm4v-H-rTMntGvGJSF7M",
+  "user_handle": "o5WgCLcJyIFYNSMUTtYVgbN3R_K8z--ZchjEE8a6fkE",
+  "credential_id": "JBDZU0LCnmMWFOy9fVFr_sDyVhl8vbTOVk0EaI7juZU",
+  "alg": -7,
+  "public_key_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcluxLBscKMioQcZczyRcTzMmczg-ePQRJtZXuDUN95qYSl2B1_gvtCBJn_7eR0-EqgCGfr13kSa3ihCesO_fhw",
+  "stored_sign_count": 1,
+  "backup_eligible": false,
+  "expect": "ok"
+}

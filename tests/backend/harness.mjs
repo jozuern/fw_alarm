@@ -7,7 +7,9 @@
 // WO das liegt, weiß allein der Treiber für den Go-Server (harness-go.mjs).
 // Hier stehen der Prüfstand, die Bark-Attrappe, die Helfer für die Tests und
 // die Prüfungen der Eingaben; die Tests importieren nur von hier.
-// backend.files (der Datenordner von Go, roh) fassen nur go-*.test.mjs an.
+// backend.files (der Datenordner von Go, roh) fassen nur go-*.test.mjs an –
+// und lesend das Chrome-Szenario passkey (Algorithmus und Schlüssel der
+// Passkeys nennt keine Antwort).
 //
 // Aufruf: bash tools/test-go.sh [dateien…]   (baut bin/fw-alarm, setzt FW_GO_BIN)
 import { createHash } from 'node:crypto';
