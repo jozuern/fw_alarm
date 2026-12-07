@@ -10,10 +10,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Alarm-Wächter">
-  <link rel="icon" href="assets/favicon.svg?v=1794954641" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=1785458886">
-    <script src="assets/app/theme-boot.js?v=1794783453"></script>
-  <link rel="stylesheet" href="assets/app.css?v=1794953651">
+  <link rel="icon" href="assets/favicon.svg?v=N" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=N">
+    <script src="assets/app/theme-boot.js?v=N"></script>
+  <link rel="stylesheet" href="assets/app.css?v=N">
+  <meta name="passkey" content="1">
+  <script src="assets/app/passkey.js?v=N" defer></script>
   <title>Anmelden – Alarm-Wächter</title>
 </head>
 <body class="login-page">
@@ -23,6 +25,9 @@
     <h1 class="login-title">Alarm-Wächter</h1>
     <p class="login-sub">BOSS-925 · Feuerwehr-Zusatzalarmierung</p>
   </header>
+    <button type="button" id="passkey-login" class="btn btn-block is-hidden">Mit Passkey anmelden</button>
+    <p id="passkey-msg" class="msg login-passkey-msg" aria-live="polite"></p>
+    <p class="login-or is-hidden">oder mit Passwort</p>
     <form class="login-form" method="post">
     <input type="hidden" name="action" value="login">
     <div class="login-card">

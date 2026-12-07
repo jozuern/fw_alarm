@@ -1,0 +1,664 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"fwalarm/internal/config"
+	"fwalarm/internal/core"
+	"fwalarm/internal/model"
+	"fwalarm/internal/store/storetest"
+	"fwalarm/internal/webauthn"
+	"fwalarm/internal/webauthn/webauthntest"
+)
+
+// Anmelden mit Passkey über index.php (Passkey-Spec §5.1, §5.5, §7, §10):
+// Reihenfolge fremde Seite → gesperrt → zählen → prüfen → verbrauchen,
+// dieselbe Sitzung wie beim Passwort, nebenher die Nutzung sichern. Der
+// Authenticator ist der aus webauthntest, angelegt wird über
+// webauthn.VerifyRegistration wie später beim echten Anlegen.
+
+const testPublicBase = "https://alarm.example.org"
+
+var testRP = webauthn.RP{ID: "alarm.example.org", Origin: "https://alarm.example.org"}
+
+var b64 = base64.RawURLEncoding
+
+// passkeyBench: Prüfstand der Anmeldung mit brauchbarer RP (Passkeys an).
+func passkeyBench(t *testing.T, prepare func(fs *storetest.FaultFS)) *authBench {
+	t.Helper()
+	b := newAuthBench(t, prepare, prepare == nil)
+	b.setCfg(func(c *config.Config) { c.PublicBaseURL = testPublicBase })
+	return b
+}
+
+// testKey: ein angelegter Passkey – Authenticator, id des Eintrags und der
+// Handle seines Kontos.
+type testKey struct {
+	auth   *webauthntest.Authenticator
+	id     string
+	handle []byte
+}
+
+// newPasskeyEntry legt mit einem neuen Authenticator einen Passkey für
+// role an (geprüft wie beim Anlegen) und liefert Eintrag und Authenticator;
+// handle ist der Handle des Kontos (base64url).
+func newPasskeyEntry(t testing.TB, cfg *config.Config, role, handle string) (model.Passkey, *webauthntest.Authenticator) {
+	t.Helper()
+	auth := webauthntest.New(webauthn.AlgES256)
+	in := auth.Register(testRP, "anlage")
+	reg, err := webauthn.VerifyRegistration(in, webauthn.RegistrationExpect{
+		RP:              testRP,
+		ChallengeOK:     func(string) bool { return true },
+		CredentialTaken: func([]byte) bool { return false },
+	})
+	if err != nil {
+		t.Fatalf("Anlage: %v", err)
+	}
+	user := cfg.DashboardReadonlyUser
+	if role == "admin" {
+		user = cfg.DashboardUser
+	}
+	return model.Passkey{
+		ID: model.NewPasskeyID(), Role: role, User: user, Label: "Gerät",
+		CredentialID: b64.EncodeToString(reg.CredentialID), Alg: reg.Alg,
+		PublicKey: b64.EncodeToString(reg.PublicKeySPKI), SignCount: int64(reg.SignCount),
+		BackupEligible: reg.BackupEligible, BackupState: reg.BackupState,
+		AuthStamp: cfg.AuthStamp(role), CreatedAt: t0.Unix(),
+		AttestationObject: b64.EncodeToString(in.AttestationObject),
+		ClientDataJSON:    b64.EncodeToString(in.ClientDataJSON),
+	}, auth
+}
+
+// addPasskey legt einen Passkey für role in der Ablage an.
+func (b *authBench) addPasskey(role string) testKey {
+	b.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var key testKey
+	err := b.c.Store.UpdatePasskeys(ctx, func(d *model.Passkeys) error {
+		random := make([]byte, 32)
+		_, _ = rand.Read(random)
+		h := d.EnsureHandle(role, random)
+		e, auth := newPasskeyEntry(b.t, b.cfg.Load(), role, h)
+		raw, _ := b64.DecodeString(h)
+		key = testKey{auth: auth, id: e.ID, handle: raw}
+		return d.Add(e)
+	}, nil)
+	if err != nil {
+		b.t.Fatalf("Passkey anlegen: %v", err)
+	}
+	return key
+}
+
+// post schickt ein Formular an index.php von remote; hdr sind zusätzliche
+// Kopfzeilen (Name, Wert).
+func (b *authBench) post(remote string, form url.Values, hdr ...[2]string) *httptest.ResponseRecorder {
+	b.t.Helper()
+	r := b.request(http.MethodPost, remote, "", form)
+	for _, h := range hdr {
+		r.Header.Add(h[0], h[1])
+	}
+	return b.serveIndex(r)
+}
+
+// challenge holt Optionen und liefert die Challenge.
+func (b *authBench) challenge(remote string) string {
+	b.t.Helper()
+	rec := b.post(remote, url.Values{"action": {"passkey_options"}})
+	var body struct {
+		OK        bool `json:"ok"`
+		PublicKey struct {
+			Challenge string `json:"challenge"`
+		} `json:"publicKey"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != 200 || err != nil || !body.OK {
+		b.t.Fatalf("Optionen: %d %s", rec.Code, rec.Body.String())
+	}
+	return body.PublicKey.Challenge
+}
+
+// assertion: die Felder einer Anmeldung mit key für challenge.
+func assertion(key testKey, challenge string, mut ...webauthntest.Mutation) url.Values {
+	in := key.auth.Assert(testRP, challenge, key.handle, mut...)
+	return url.Values{
+		"action":             {"passkey_login"},
+		"id":                 {b64.EncodeToString(in.CredentialID)},
+		"client_data":        {b64.EncodeToString(in.ClientDataJSON)},
+		"authenticator_data": {b64.EncodeToString(in.AuthenticatorData)},
+		"signature":          {b64.EncodeToString(in.Signature)},
+		"user_handle":        {b64.EncodeToString(in.UserHandle)},
+	}
+}
+
+// signCount: Mutation eines zählenden Authenticators.
+func signCount(n uint32) webauthntest.Mutation {
+	return func(p *webauthntest.Parts) { p.SignCount = n }
+}
+
+// expectJSON verlangt Status und Rumpf genau.
+func expectJSON(t *testing.T, rec *httptest.ResponseRecorder, status int, body string) {
+	t.Helper()
+	if rec.Code != status || rec.Body.String() != body {
+		t.Errorf("Antwort %d %s, erwartet %d %s", rec.Code, rec.Body.String(), status, body)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Errorf("Content-Type %q", ct)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Error("ohne Sicherheits-Kopfzeilen")
+	}
+}
+
+const (
+	answerFailed = `{"ok":false,"code":"passkey"}`
+	answerOff    = `{"ok":false,"code":"passkey_off"}`
+	answerBlock  = `{"ok":false,"code":"blocked"}`
+	answerForbid = `{"ok":false,"code":"forbidden"}`
+	answerOK     = `{"ok":true,"redirect":"index.php"}`
+)
+
+func noCookies(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if sc := rec.Header()["Set-Cookie"]; len(sc) != 0 {
+		t.Errorf("Cookie gesetzt: %q", sc)
+	}
+}
+
+// Die Optionen: genau die Felder aus §5.1, allowCredentials leer (nie
+// null), die Challenge ist eine gültige der Anmeldung. Kein Zustand, kein
+// Cookie, nichts gezählt.
+func TestPasskeyOptions(t *testing.T) {
+	b := passkeyBench(t, nil)
+	rec := b.post("192.0.2.1", url.Values{"action": {"passkey_options"}})
+	pattern := regexp.MustCompile(`^\{"ok":true,"publicKey":\{"challenge":"([A-Za-z0-9_-]{56})","rpId":"alarm\.example\.org",` +
+		`"timeout":120000,"userVerification":"required","allowCredentials":\[\]\}\}$`)
+	m := pattern.FindStringSubmatch(rec.Body.String())
+	if rec.Code != 200 || m == nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	if !challengesFor(b.c).valid(m[1], purposeLogin, "", b.clk.Now()) {
+		t.Error("Challenge ist keine gültige der Anmeldung")
+	}
+	if challengesFor(b.c).valid(m[1], purposeRegister, "", b.clk.Now()) {
+		t.Error("Challenge gilt auch für die Anlage")
+	}
+	noCookies(t, rec)
+	if _, there := b.loginCount("192.0.2.1"); there {
+		t.Error("Optionen gezählt")
+	}
+	if other := b.challenge("192.0.2.1"); other == m[1] {
+		t.Error("zweimal dieselbe Challenge")
+	}
+	// Mit Port und Pfad: RP-ID nur der Name.
+	b.setCfg(func(c *config.Config) { c.PublicBaseURL = "https://Alarm.Example.org:8443/pfad" })
+	if rec := b.post("192.0.2.1", url.Values{"action": {"passkey_options"}}); !strings.Contains(rec.Body.String(), `"rpId":"alarm.example.org"`) {
+		t.Errorf("RP-ID: %s", rec.Body.String())
+	}
+}
+
+// Passkeys aus: ohne brauchbare public_base_url oder ohne lesbare
+// passkeys.json – Optionen und Anmeldung 404 passkey_off, nichts gezählt,
+// die Anmeldeseite ohne Passkey.
+func TestPasskeyOff(t *testing.T) {
+	check := func(t *testing.T, b *authBench, form url.Values) {
+		t.Helper()
+		for _, f := range []url.Values{{"action": {"passkey_options"}}, form} {
+			rec := b.post("192.0.2.1", f)
+			expectJSON(t, rec, 404, answerOff)
+			noCookies(t, rec)
+		}
+		if _, there := b.loginCount("192.0.2.1"); there {
+			t.Error("gezählt")
+		}
+		rec := b.serveIndex(b.request(http.MethodGet, "192.0.2.1", "", nil))
+		if strings.Contains(rec.Body.String(), "passkey") {
+			t.Errorf("Anmeldeseite mit Passkey:\n%s", rec.Body.String())
+		}
+	}
+	t.Run("ohne public_base_url", func(t *testing.T) {
+		b := passkeyBench(t, nil)
+		key := b.addPasskey("admin")
+		form := assertion(key, b.challenge("192.0.2.9"))
+		for _, base := range []string{"", "http://alarm.example.org", "https://192.0.2.1"} {
+			b.setCfg(func(c *config.Config) { c.PublicBaseURL = base })
+			check(t, b, form)
+		}
+	})
+	t.Run("passkeys.json nicht lesbar", func(t *testing.T) {
+		b := passkeyBench(t, func(fs *storetest.FaultFS) {
+			fs.Put(filepath.Join(filepath.FromSlash("/daten"), "passkeys.json"), []byte("{kaputt"))
+		})
+		if _, ok := b.c.Store.Passkeys(); ok {
+			t.Fatal("Passkeys lesbar – die Probe prüft nichts")
+		}
+		check(t, b, url.Values{"action": {"passkey_login"}})
+	})
+}
+
+// Von einer fremden Seite: 403, nichts gezählt, keine Pause.
+func TestPasskeyForeignSite(t *testing.T) {
+	b := passkeyBench(t, nil)
+	key := b.addPasskey("admin")
+	form := assertion(key, b.challenge("192.0.2.1"))
+	start := b.clk.Now()
+	for _, site := range []string{"cross-site", "same-site"} {
+		for _, f := range []url.Values{{"action": {"passkey_options"}}, form} {
+			rec := b.post("192.0.2.1", f, [2]string{"Sec-Fetch-Site", site})
+			expectJSON(t, rec, 403, answerForbid)
+			noCookies(t, rec)
+		}
+	}
+	if _, there := b.loginCount("192.0.2.1"); there {
+		t.Error("gezählt")
+	}
+	if !b.clk.Now().Equal(start) {
+		t.Error("Pause nach einer fremden Anfrage")
+	}
+	// Dasselbe Formular von dieser Seite gilt (die Challenge war nicht verbraucht).
+	expectJSON(t, b.post("192.0.2.1", form, [2]string{"Sec-Fetch-Site", "same-origin"}), 200, answerOK)
+}
+
+// Gelungen: dieselbe Sitzung wie beim Passwort, am Passkey; Geräte-Ausweis;
+// OnLogin per Passkey; nebenher backup_state und last_used_at gesichert.
+// Der Authenticator zählt nicht (0 und 0, wie iCloud) – dasselbe Formular
+// noch einmal scheitert also allein an der einmaligen Challenge.
+func TestPasskeyLoginSuccessAndReplay(t *testing.T) {
+	b := passkeyBench(t, nil)
+	key := b.addPasskey("admin")
+	var mu sync.Mutex
+	var logins []string
+	t.Cleanup(func() { OnLogin = nil })
+	OnLogin = func(c *core.Core, role, user, ip string, viaPasskey bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		logins = append(logins, fmt.Sprint(role, " ", user, " ", ip, " ", viaPasskey))
+	}
+	const ip = "192.0.2.20"
+	// Ein Fehlversuch vorher: Die Anmeldung als Admin setzt den Zähler zurück.
+	if a := b.login(adminUser, "falsch", ip); a.res != LoginFailed {
+		t.Fatalf("Fehlversuch: %v", a.res)
+	}
+	b.clk.Advance(30 * time.Second)
+	at := b.clk.Now()
+	form := assertion(key, b.challenge(ip))
+	rec := b.post(ip, form)
+	expectJSON(t, rec, 200, answerOK)
+	sc := rec.Header()["Set-Cookie"]
+	if len(sc) != 2 || !strings.HasPrefix(sc[0], sessionCookie+"=") || !strings.HasPrefix(sc[1], deviceCookie+"=") {
+		t.Fatalf("Cookies: %q", sc)
+	}
+	s, ok, _ := b.resume(sessionCookieOf(t, rec).Value)
+	if !ok || s.Role != "admin" || s.User != adminUser || s.PasskeyID != key.id {
+		t.Errorf("Sitzung: %v %+v", ok, s)
+	}
+	if _, there := b.loginCount(ip); there {
+		t.Error("Zähler des Absenders nicht zurückgesetzt")
+	}
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Arbeit nebenher endet nicht")
+	}
+	pks, _ := b.c.Store.Passkeys()
+	if e, _ := pks.ByID(key.id); e.SignCount != 0 || e.LastUsedAt != at.Unix() || !e.BackupState {
+		t.Errorf("Nutzung nicht gesichert: %+v", e)
+	}
+	mu.Lock()
+	if len(logins) != 1 || logins[0] != "admin admin "+ip+" true" {
+		t.Errorf("OnLogin: %q", logins)
+	}
+	mu.Unlock()
+
+	// Dasselbe noch einmal: Die Challenge ist verbraucht – Fehlschlag, gezählt, 1 s Pause.
+	before := b.clk.Now()
+	rec = b.post(ip, form)
+	expectJSON(t, rec, 401, answerFailed)
+	noCookies(t, rec)
+	if n, _ := b.loginCount(ip); n != 1 {
+		t.Errorf("Wiederholung: %d gezählt, erwartet 1", n)
+	}
+	if got := b.clk.Now().Sub(before); got != failPause {
+		t.Errorf("Pause %v, erwartet %v", got, failPause)
+	}
+}
+
+// Ein zählender Authenticator: Der Zähler wird nebenher gesichert; mit
+// neuer Challenge, aber nicht höherem Zähler (Klon-Verdacht) abgelehnt.
+func TestPasskeyLoginSignCount(t *testing.T) {
+	b := passkeyBench(t, nil)
+	key := b.addPasskey("admin")
+	const ip = "192.0.2.21"
+	expectJSON(t, b.post(ip, assertion(key, b.challenge(ip), signCount(7))), 200, answerOK)
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Arbeit nebenher endet nicht")
+	}
+	pks, _ := b.c.Store.Passkeys()
+	if e, _ := pks.ByID(key.id); e.SignCount != 7 {
+		t.Errorf("Zähler %d, erwartet 7", e.SignCount)
+	}
+	expectJSON(t, b.post(ip, assertion(key, b.challenge(ip), signCount(7))), 401, answerFailed)
+	expectJSON(t, b.post(ip, assertion(key, b.challenge(ip), signCount(8))), 200, answerOK)
+}
+
+// Zwei gleichzeitige Wiederholungen können beide valid bestehen – erst
+// consume entscheidet. Hier lehnt consume ab, obwohl valid die Challenge
+// annimmt (die Menge „verbraucht“ ist voll): Fehlschlag, keine Sitzung,
+// gezählt.
+func TestPasskeyLoginConsumeDecides(t *testing.T) {
+	b := passkeyBench(t, nil)
+	journal := b.captureJournal()
+	key := b.addPasskey("admin")
+	ch := b.challenge("192.0.2.1")
+	form := assertion(key, ch)
+	set := challengesFor(b.c)
+	set.mu.Lock()
+	for i := range maxConsumed {
+		var n [challengeNonceLen]byte
+		n[0], n[1], n[2] = byte(i), byte(i>>8), 0xff
+		set.consumed[n] = b.clk.Now().Add(time.Hour)
+	}
+	set.mu.Unlock()
+	if !set.valid(ch, purposeLogin, "", b.clk.Now()) {
+		t.Fatal("Challenge ungültig – die Probe prüft nichts")
+	}
+	rec := b.post("192.0.2.1", form)
+	expectJSON(t, rec, 401, answerFailed)
+	noCookies(t, rec)
+	if n, _ := b.loginCount("192.0.2.1"); n != 1 {
+		t.Errorf("%d gezählt", n)
+	}
+	if line := journal(); !strings.Contains(line, "pruefung=challengeUsed\n") {
+		t.Errorf("Journal: %q", line)
+	}
+}
+
+// Jede gescheiterte Prüfung: gezählt, 1 s Pause, 401 passkey – die Antwort
+// nennt die Prüfung nie, das Journal schon (ohne id, Handle oder Schlüssel).
+// Kaputte Felder zählen als Versuch.
+func TestPasskeyLoginFailures(t *testing.T) {
+	b := passkeyBench(t, nil)
+	journal := b.captureJournal()
+	admin := b.addPasskey("admin")
+	reader := b.addPasskey("readonly")
+	fresh := func() url.Values { return assertion(admin, b.challenge("192.0.2.30"), signCount(1)) }
+	with := func(name, value string) url.Values {
+		f := fresh()
+		f.Set(name, value)
+		return f
+	}
+	without := func(name string) url.Values {
+		f := fresh()
+		f.Del(name)
+		return f
+	}
+	valid := fresh()
+	cases := []struct {
+		name  string
+		form  url.Values
+		check string
+	}{
+		{"Signatur falsch", assertion(admin, b.challenge("192.0.2.30"), func(p *webauthntest.Parts) {
+			p.Signature = bytes.Repeat([]byte{0x30}, 70)
+		}), "signature"},
+		{"andere Herkunft", assertion(admin, b.challenge("192.0.2.30"), func(p *webauthntest.Parts) {
+			p.ClientData["origin"] = "https://alarm.example.org.evil"
+		}), "origin"},
+		{"ohne Bestätigung (UV)", assertion(admin, b.challenge("192.0.2.30"), func(p *webauthntest.Parts) {
+			p.Flags &^= webauthntest.FlagUV
+		}), "userVerified"},
+		{"erfundene Challenge", assertion(admin, b64.EncodeToString(bytes.Repeat([]byte{1}, 42))), "challenge"},
+		{"Handle des anderen Kontos", assertion(testKey{auth: reader.auth, handle: admin.handle}, b.challenge("192.0.2.30")), "userHandle"},
+		{"unbekannte Credential", assertion(testKey{auth: webauthntest.New(webauthn.AlgES256), handle: admin.handle}, b.challenge("192.0.2.30")), "credentialKnown"},
+		{"id fehlt", without("id"), "formField"},
+		{"Signatur fehlt", without("signature"), "formField"},
+		{"Handle fehlt", without("user_handle"), "formField"},
+		{"mit Auffüllung", with("id", valid.Get("id")+"="), "formField"},
+		{"Zeilenumbruch", with("client_data", valid.Get("client_data")[:10]+"\n"+valid.Get("client_data")[10:]), "formField"},
+		{"Standard-base64", with("signature", strings.NewReplacer("-", "+", "_", "/").Replace(valid.Get("signature"))+"+/"), "formField"},
+		{"Handle zu lang", with("user_handle", b64.EncodeToString(make([]byte, 65))), "formField"},
+		{"clientData zu lang", with("client_data", b64.EncodeToString(make([]byte, 4097))), "formField"},
+		{"authenticatorData zu lang", with("authenticator_data", b64.EncodeToString(make([]byte, 2049))), "formField"},
+		{"Signatur zu lang", with("signature", b64.EncodeToString(make([]byte, 1025))), "formField"},
+		{"id zu lang", with("id", b64.EncodeToString(make([]byte, 1024))), "formField"},
+		{"Handle leer", with("user_handle", ""), "inputSize"},
+	}
+	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 1000 })
+	for i, tc := range cases {
+		before := b.clk.Now()
+		rec := b.post("192.0.2.30", tc.form)
+		expectJSON(t, rec, 401, answerFailed)
+		noCookies(t, rec)
+		if n, _ := b.loginCount("192.0.2.30"); n != i+1 {
+			t.Errorf("%s: %d gezählt, erwartet %d", tc.name, n, i+1)
+		}
+		if got := b.clk.Now().Sub(before); got != failPause {
+			t.Errorf("%s: Pause %v", tc.name, got)
+		}
+		line := journal()
+		if !strings.Contains(line, `msg=Passkey-Anmeldung abgelehnt`) && !strings.Contains(line, `msg="Passkey-Anmeldung abgelehnt"`) ||
+			!strings.Contains(line, "pruefung="+tc.check+"\n") {
+			t.Errorf("%s: Journal %q, erwartet pruefung=%s", tc.name, line, tc.check)
+		}
+		for _, secret := range []string{tc.form.Get("id"), tc.form.Get("user_handle"), admin.id, b64.EncodeToString(admin.handle)} {
+			if secret != "" && strings.Contains(line, secret) {
+				t.Errorf("%s: Journal nennt %q", tc.name, secret)
+			}
+		}
+	}
+	// Ein ungeprüfter Versuch danach mit der gültigen Antwort gilt – keine
+	// der Prüfungen hat die Challenge verbraucht.
+	expectJSON(t, b.post("192.0.2.30", valid), 200, answerOK)
+}
+
+// captureJournal leitet das Journal des Prüfstands in einen Puffer; die
+// gelieferte Funktion gibt zurück, was seit ihrem letzten Aufruf kam.
+func (b *authBench) captureJournal() func() string {
+	j := &lockedJournal{}
+	b.c.Log = slog.New(slog.NewTextHandler(j, nil))
+	return j.take
+}
+
+// lockedJournal: ein Journal für mehrere Goroutinen.
+type lockedJournal struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (j *lockedJournal) Write(p []byte) (int, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.buf.Write(p)
+}
+
+func (j *lockedJournal) take() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	s := j.buf.String()
+	j.buf.Reset()
+	return s
+}
+
+// Gesperrt: Optionen und Anmeldung 429 – auch mit gültiger Antwort; die
+// Sperre löst einmal OnLockout aus und gilt auch fürs Passwort (dieselbe
+// Bremse).
+func TestPasskeyLoginLockout(t *testing.T) {
+	b := passkeyBench(t, nil)
+	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 3; c.LoginLockoutWindowSeconds = 60 })
+	key := b.addPasskey("admin")
+	var mu sync.Mutex
+	var lockouts []string
+	t.Cleanup(func() { OnLockout = nil })
+	OnLockout = func(c *core.Core, ip string, windowSeconds int) {
+		mu.Lock()
+		defer mu.Unlock()
+		lockouts = append(lockouts, fmt.Sprint(ip, " ", windowSeconds))
+	}
+	const ip = "192.0.2.40"
+	valid := assertion(key, b.challenge(ip))
+	for range 3 {
+		expectJSON(t, b.post(ip, assertion(key, b.challenge(ip), func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagUP })), 401, answerFailed)
+	}
+	before := b.clk.Now()
+	rec := b.post(ip, valid)
+	expectJSON(t, rec, 429, answerBlock)
+	noCookies(t, rec)
+	expectJSON(t, b.post(ip, url.Values{"action": {"passkey_options"}}), 429, answerBlock)
+	if !b.clk.Now().Equal(before) {
+		t.Error("Pause trotz Sperre")
+	}
+	if a := b.login(adminUser, adminPass, ip); a.res != LoginBlocked {
+		t.Errorf("Passwort nach der Sperre: %v", a.res)
+	}
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Meldungen enden nicht")
+	}
+	mu.Lock()
+	if len(lockouts) != 1 || lockouts[0] != ip+" 60" {
+		t.Errorf("OnLockout: %q", lockouts)
+	}
+	mu.Unlock()
+	// Anderer Absender: unberührt.
+	expectJSON(t, b.post("192.0.2.41", valid), 200, answerOK)
+}
+
+// Eine Passkey-Anmeldung des Lese-Kontos nimmt nur ihren eigenen Versuch
+// zurück: Fehlversuche am Admin davor bleiben (§10, wie beim Passwort).
+func TestPasskeyLoginReaderRefund(t *testing.T) {
+	b := passkeyBench(t, nil)
+	reader := b.addPasskey("readonly")
+	const ip = "192.0.2.50"
+	for range 2 {
+		if a := b.login(adminUser, "falsch", ip); a.res != LoginFailed {
+			t.Fatalf("Fehlversuch: %v", a.res)
+		}
+	}
+	rec := b.post(ip, assertion(reader, b.challenge(ip)))
+	expectJSON(t, rec, 200, answerOK)
+	if s, ok, _ := b.resume(sessionCookieOf(t, rec).Value); !ok || s.Role != "readonly" || s.User != readerUser || s.PasskeyID != reader.id {
+		t.Errorf("Sitzung: %v %+v", ok, s)
+	}
+	if n, _ := b.loginCount(ip); n != 2 {
+		t.Errorf("nach der Leser-Anmeldung %d gezählt, erwartet 2", n)
+	}
+}
+
+// Die Rolle kommt aus dem Eintrag, und er gilt nur mit den Zugangsdaten,
+// mit denen er angelegt wurde: Nach einem Passwortwechsel ist er ungültig.
+func TestPasskeyLoginStaleStamp(t *testing.T) {
+	b := passkeyBench(t, nil)
+	key := b.addPasskey("admin")
+	_, reader := testHashes()
+	b.setCfg(func(c *config.Config) { c.DashboardPasswordHash = reader })
+	expectJSON(t, b.post("192.0.2.60", assertion(key, b.challenge("192.0.2.60"))), 401, answerFailed)
+	// Anderer Benutzername (gleiches Passwort): ebenso.
+	admin, _ := testHashes()
+	b.setCfg(func(c *config.Config) { c.DashboardPasswordHash = admin; c.DashboardUser = "chef" })
+	expectJSON(t, b.post("192.0.2.60", assertion(key, b.challenge("192.0.2.60"))), 401, answerFailed)
+	// Zurück: gilt wieder.
+	b.setCfg(func(c *config.Config) { c.DashboardUser = adminUser })
+	expectJSON(t, b.post("192.0.2.60", assertion(key, b.challenge("192.0.2.60"))), 200, answerOK)
+}
+
+// Im Notbetrieb mit lesbarer passkeys.json geht die Anmeldung; die Nutzung
+// wird nicht gesichert (nichts Festes im Notbetrieb).
+func TestPasskeyLoginEmergency(t *testing.T) {
+	admin, reader := testHashes()
+	cfg := &config.Config{DashboardUser: adminUser, DashboardPasswordHash: admin,
+		DashboardReadonlyUser: readerUser, DashboardReadonlyPasswordHash: reader}
+	handle := bytes.Repeat([]byte{7}, 32)
+	doc := model.NewPasskeys()
+	h := doc.EnsureHandle("admin", handle)
+	e, auth := newPasskeyEntry(t, cfg, "admin", h)
+	if err := doc.Add(e); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.FromSlash("/daten")
+	b := passkeyBench(t, func(fs *storetest.FaultFS) {
+		fs.Put(filepath.Join(dir, "state.json"), []byte("{kaputt"))
+		fs.Put(filepath.Join(dir, "passkeys.json"), data)
+	})
+	if !b.c.Store.Emergency() {
+		t.Fatal("kein Notbetrieb")
+	}
+	key := testKey{auth: auth, id: e.ID, handle: handle}
+	rec := b.post("192.0.2.70", assertion(key, b.challenge("192.0.2.70"), signCount(3)))
+	expectJSON(t, rec, 200, answerOK)
+	if s, ok, _ := b.resume(sessionCookieOf(t, rec).Value); !ok || s.PasskeyID != e.ID {
+		t.Errorf("Sitzung im Notbetrieb: %v %+v", ok, s)
+	}
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Arbeit nebenher endet nicht")
+	}
+	if got, _ := b.fs.Get(filepath.Join(dir, "passkeys.json")); !bytes.Equal(got, data) {
+		t.Error("passkeys.json im Notbetrieb geändert")
+	}
+}
+
+// Ist der Passkey gelöscht, bevor das Nebenher die Nutzung sichert, sichert
+// es nichts (Touch findet ihn nicht) und legt ihn nicht wieder an.
+func TestPasskeyTouchGone(t *testing.T) {
+	b := passkeyBench(t, nil)
+	key := b.addPasskey("admin")
+	other := b.addPasskey("admin")
+	b.removePasskey(key.id)
+	file := filepath.Join(filepath.FromSlash("/daten"), "passkeys.json")
+	before, _ := b.fs.Get(file)
+	touchPasskey(b.c, key.id, webauthn.Assertion{SignCount: 9}, b.clk.Now().Unix())
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Arbeit nebenher endet nicht")
+	}
+	pks, _ := b.c.Store.Passkeys()
+	if _, there := pks.ByID(key.id); there {
+		t.Error("gelöschter Passkey wieder da")
+	}
+	if _, there := pks.ByID(other.id); !there {
+		t.Error("anderer Passkey fort")
+	}
+	if after, _ := b.fs.Get(file); !bytes.Equal(after, before) {
+		t.Error("passkeys.json neu geschrieben, obwohl sich nichts änderte")
+	}
+}
+
+// Die Anmeldeseite mit Passkeys: meta, Knopf (versteckt), Zeilen und
+// passkey.js mit der Version, unter der es ausgeliefert wird; ohne Passkeys
+// wie bisher (TestPagesEqualGolden).
+func TestLoginPagePasskeyParts(t *testing.T) {
+	b := passkeyBench(t, nil)
+	rec := b.serveIndex(b.request(http.MethodGet, "192.0.2.1", "", nil))
+	body := rec.Body.String()
+	v := AssetVersion("assets/app/passkey.js")
+	if v == "" {
+		t.Fatal("passkey.js nicht eingebettet")
+	}
+	for _, want := range []string{
+		`<meta name="passkey" content="1">`,
+		`<script src="assets/app/passkey.js?v=` + v + `" defer></script>`,
+		`<button type="button" id="passkey-login" class="btn btn-block is-hidden">Mit Passkey anmelden</button>`,
+		`<p class="login-or is-hidden">oder mit Passwort</p>`,
+		`<p id="passkey-msg" class="msg login-passkey-msg" aria-live="polite"></p>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("fehlt: %s", want)
+		}
+	}
+	if strings.Contains(body, "style=") || strings.Contains(body, "<script>") {
+		t.Error("Inline-Stil oder -Skript")
+	}
+}

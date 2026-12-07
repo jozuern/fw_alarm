@@ -53,9 +53,14 @@ var appScripts = []string{
 // headAssets: die Adressen im gemeinsamen Kopf, je mit ?v=.
 type headAssets struct{ Favicon, TouchIcon, ThemeBoot, CSS string }
 
+// loginData: Error = Meldung des letzten Versuchs ("" = keine), User =
+// stehen gebliebener Benutzername; Passkey = Passkeys möglich (passkeysOn),
+// dann mit dem Knopf und PasskeyScript (passkey.js mit ?v=).
 type loginData struct {
-	Head        headAssets
-	Error, User string
+	Head          headAssets
+	Error, User   string
+	Passkey       bool
+	PasskeyScript string
 }
 
 type appData struct {
@@ -92,6 +97,8 @@ func assetURL(p string) string {
 }
 
 // IndexHandler ist index.php (auch unter "/"):
+//   - POST action=passkey_options bzw. passkey_login: Anmelden mit Passkey
+//     (passkey.go) – JSON, danach nichts weiter;
 //   - POST action=logout: abmelden, wenn die Sitzung gilt und das Feld csrf
 //     passt (ein fremdes Formular meldet niemanden ab), dann in jedem Fall
 //     302 auf index.php;
@@ -111,6 +118,14 @@ func IndexHandler(c *core.Core) Handler {
 			return
 		}
 		post := r.Method == http.MethodPost
+		switch {
+		case post && f.Get("action") == "passkey_options":
+			PasskeyOptions(c, w, r)
+			return
+		case post && f.Get("action") == "passkey_login":
+			PasskeyLogin(c, w, r, f)
+			return
+		}
 		if post && f.Get("action") == "logout" {
 			if s, ok := Resume(c, w, r); ok && s.CSRFMatches(f.Get("csrf")) {
 				End(c, w, r)
@@ -161,10 +176,17 @@ func redirectToIndex(w http.ResponseWriter) {
 }
 
 // renderLogin schreibt die Anmeldeseite (PHP: render_login_page); errText
-// "" = keine Meldung, user = stehen gebliebener Benutzername.
+// "" = keine Meldung, user = stehen gebliebener Benutzername. Sind Passkeys
+// möglich (passkeysOn), trägt sie meta passkey=1, passkey.js und den Knopf;
+// sonst ist sie die Seite ohne Passkeys.
 func renderLogin(c *core.Core, w http.ResponseWriter, status int, errText, user string) {
 	head, _ := pageAssets()
-	writePage(c, w, status, "login.html", loginData{Head: head, Error: errText, User: user})
+	_, _, on := passkeysOn(c, c.Cfg())
+	data := loginData{Head: head, Error: errText, User: user, Passkey: on}
+	if on {
+		data.PasskeyScript = passkeyScript()
+	}
+	writePage(c, w, status, "login.html", data)
 }
 
 // renderApp schreibt die App-Hülle für die Sitzung s (PHP: render_app_page):

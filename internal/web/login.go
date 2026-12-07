@@ -114,9 +114,7 @@ func Login(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form) (Login
 		return LoginForbidden, shown
 	}
 	cfg := c.Cfg() // eine Fassung für Grenzen, Prüfung und Sitzung
-	limit := max(1, cfg.LoginMaxFailures)
-	windowSeconds := cfg.LoginLockoutWindow() // 60 s bis ein Jahr: als Dauer nie übergelaufen
-	window := time.Duration(windowSeconds) * time.Second
+	limit, window, windowSeconds := loginLimits(cfg)
 	ip := ClientIP(c, r)
 	who := ThrottleKey(ip)
 	if throttleBlocked(c, "login", who, limit, window) {
@@ -227,9 +225,7 @@ func (r PasswordResult) String() string {
 // CSRF-Token. Das Passwort steht nie im Journal.
 func CheckAccountPassword(c *core.Core, r *http.Request, role, password string) PasswordResult {
 	cfg := c.Cfg() // eine Fassung für Grenzen und Prüfung
-	limit := max(1, cfg.LoginMaxFailures)
-	windowSeconds := cfg.LoginLockoutWindow()
-	window := time.Duration(windowSeconds) * time.Second
+	limit, window, windowSeconds := loginLimits(cfg)
 	ip := ClientIP(c, r)
 	who := ThrottleKey(ip)
 	if throttleBlocked(c, "login", who, limit, window) {

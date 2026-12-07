@@ -23,10 +23,12 @@ import (
 // mute_max_seconds 14400 und den CSRF-Tokens, Rollen und Namen der Tests
 // unten; seit die PHP-Fassung fort ist (Aufgabe 37), sind sie die Vorgabe
 // (neu schreiben aus Go: FW_WRITE_GOLDEN=1 go test ./internal/web -run
-// TestPagesEqualGolden). Verglichen wird Byte für Byte, nachdem
-// ?v=<Ziffern> zu ?v=N wurde (PHP nahm die Dateizeit, Go AssetVersion). Die
-// Eingaben enthalten keine Zeichen, die html/template anders maskiert als
-// htmlspecialchars (" ' +).
+// TestPagesEqualGolden). Mit dieser Adresse sind Passkeys möglich:
+// login.html und login-error.html tragen den Knopf; login-off.html ist die
+// Anmeldeseite ohne Passkeys (Byte für Byte die frühere login.html).
+// Verglichen wird Byte für Byte, nachdem ?v=<Ziffern> zu ?v=N wurde (PHP
+// nahm die Dateizeit, Go AssetVersion). Die Eingaben enthalten keine
+// Zeichen, die html/template anders maskiert als htmlspecialchars (" ' +).
 
 var versionParam = regexp.MustCompile(`\?v=[0-9]+`)
 
@@ -71,12 +73,17 @@ func pageBench(t *testing.T) *authBench {
 
 func TestPagesEqualGolden(t *testing.T) {
 	b := pageBench(t)
+	// Ohne Passkeys (keine brauchbare public_base_url): die Seite wie vor
+	// den Passkeys.
+	off := pageBench(t)
+	off.setCfg(func(c *config.Config) { c.PublicBaseURL = "" })
 	cases := []struct {
 		file   string
 		render func(w http.ResponseWriter)
 	}{
 		{"login.html", func(w http.ResponseWriter) { renderLogin(b.c, w, 200, "", "") }},
 		{"login-error.html", func(w http.ResponseWriter) { renderLogin(b.c, w, 200, "Login fehlgeschlagen.", "admin") }},
+		{"login-off.html", func(w http.ResponseWriter) { renderLogin(off.c, w, 200, "", "") }},
 		{"app-admin.html", func(w http.ResponseWriter) {
 			renderApp(b.c, w, 200, &Session{User: "admin", Role: "admin", CSRF: "0123456789abcdef0123456789abcdef0123456789abcdef"})
 		}},
