@@ -1376,11 +1376,12 @@
 
   // Wert der Zeile „Passkeys“ (Einstellungen → Konto) als {text, tone}:
   // Anzahl der sichtbaren (beim Admin beider Konten), „aus“, solange der
-  // Server keine Passkeys anbietet. Scheiterte das letzte Laden, steht eine
-  // alte Liste grau als „nicht aktualisiert“ da – nie wie ein frischer Wert.
+  // Server keine Passkeys anbietet. Scheiterte das letzte Laden, steht der
+  // alte Stand (Liste oder „aus“) grau als „nicht aktualisiert“ da – nie wie
+  // ein frischer Wert.
   function passkeyCount(p) {
     const s = p || {};
-    if (s.enabled === false) return { text: 'aus', tone: '' };
+    if (s.enabled === false) return s.error ? { text: 'aus (nicht aktualisiert)', tone: 'unknown' } : { text: 'aus', tone: '' };
     if (!Array.isArray(s.list)) return s.error ? { text: 'nicht geladen', tone: 'unknown' } : { text: '…', tone: '' };
     if (s.error) return { text: `${s.list.length} (nicht aktualisiert)`, tone: 'unknown' };
     return { text: String(s.list.length), tone: '' };

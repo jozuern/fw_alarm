@@ -10,12 +10,14 @@
 //                   „iPhone“ anlegen → in der Liste; abmelden; Knopf → App
 //   rs256           Seite verlangt nur RS256 (−257) → angelegt mit RS256 –
 //                   oder ein vermerktes Auslassen, wenn Chrome anders wählt
-//   eddsa-refused   nur EdDSA (−8) → passkey_invalid, nichts angelegt
+//   eddsa-refused   nur EdDSA (−8) → passkey_invalid, nichts angelegt – oder
+//                   ein vermerktes Auslassen, wenn Chrome kein EdDSA anlegt
 //   delete-current  Passkey der eigenen Sitzung löschen → Anmeldeseite
 //
 // Mit FW_RECORD_FIXTURES=1 schreibt es die gesendeten Felder der Anlage
-// (ES256, RS256) und der Anmeldung (ES256) samt dem gespeicherten Schlüssel
-// als Prüf-Daten nach internal/webauthn/testdata/ (TestRecordedFixtures).
+// (ES256, RS256, die abgelehnte EdDSA mit expect algAllowed) und der
+// Anmeldung (ES256) samt dem gespeicherten Schlüssel als Prüf-Daten nach
+// internal/webauthn/testdata/ (TestRecordedFixtures).
 // Sie enthalten nur Test-Schlüssel des virtuellen Authenticators für
 // localhost – keine Geheimnisse.
 //
@@ -123,12 +125,12 @@ const createWithOnly = (page, label, alg) => gesture(page, `(async () => {
   return FW.passkey.create(publicKey, ${q(label)});
 })()`);
 
-export default async function ({ browser, base, backend, assert, shot }) {
-  // Passkeys an: RP localhost (run.mjs setzt offline_after_seconds = 30 –
-  // configure ersetzt die Abweichungen, also hier noch einmal).
+export default async function ({ browser, base, backend, assert, shot, config }) {
+  // Passkeys an: RP localhost (configure ersetzt die Abweichungen von
+  // run.mjs, also config hier noch einmal).
   const lbase = base.replace('://127.0.0.1:', '://localhost:');
   assert(lbase !== base, 'Adresse über localhost: ' + lbase);
-  await backend.configure({ offline_after_seconds: 30, public_base_url: lbase });
+  await backend.configure({ ...config, public_base_url: lbase });
   const health = await backend.health();
   assert(/passkey_rp=localhost/.test(health.text), 'health nennt die RP localhost: ' + health.text);
   const origin = lbase;
@@ -295,11 +297,23 @@ export default async function ({ browser, base, backend, assert, shot }) {
   auth = await page.addVirtualAuthenticator();
   const countBefore = stored(backend, 'EdDSA').doc.entries.length;
   const ed = await createWithOnly(page, 'EdDSA', -8);
-  assert(ed && ed.ok === false && ed.code === 'passkey_invalid', 'eddsa-refused: ' + JSON.stringify(ed));
-  const edPosted = (await posted('passkey_register')).find((f) => f.label === 'EdDSA');
-  assert(edPosted && edPosted.attestation_object, 'eddsa-refused: Chrome hat angelegt, der Server sah die Anlage');
+  if (ed && ed.code === 'browser' && ed.error === 'NotSupportedError') {
+    console.log('eddsa-refused: ausgelassen – Chrome legt kein EdDSA an (NotSupportedError)');
+  } else {
+    assert(ed && ed.ok === false && ed.code === 'passkey_invalid', 'eddsa-refused: ' + JSON.stringify(ed));
+    const edPosted = (await posted('passkey_register')).find((f) => f.label === 'EdDSA');
+    assert(edPosted && edPosted.client_data && edPosted.attestation_object, 'eddsa-refused: Chrome hat angelegt, der Server sah die Anlage');
+    if (RECORD) {
+      writeFixture('chrome-eddsa-registration', {
+        name: `${browserName}, virtueller Authenticator (ctap2, internal): Anlage EdDSA (abgelehnt)`,
+        kind: 'registration', rp_id: rpID, origin,
+        client_data_json: edPosted.client_data, attestation_object: edPosted.attestation_object,
+        expect: 'algAllowed',
+      });
+    }
+  }
+  // page.eval wartet das Promise ab: Die Liste ist danach neu geladen.
   await page.eval('FW.store.loadPasskeys()');
-  await page.waitFor(hasRow('iPhone'), 10000);
   assert(!(await page.eval(hasRow('EdDSA'))), 'eddsa-refused: nicht in der Liste');
   const after = stored(backend, 'EdDSA');
   assert(!after.entry && after.doc.entries.length === countBefore, 'eddsa-refused: nichts gespeichert');

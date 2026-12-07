@@ -477,7 +477,8 @@ function contractHelpers(kind, part, impl, inputs) {
 //                          save_ok, config_ok, hints, text })
 //   cli(args)              ein fw-alarm-Befehl, immer mit --config und (wo er es
 //                          kennt) --last-good des Prüfstands
-//   files                  der Datenordner roh (nur go-*.test.mjs)
+//   files                  der Datenordner roh (nur go-*.test.mjs; nur lesend
+//                          auch das Chrome-Szenario passkey: passkeys.json)
 //   startServer({ expectUnhealthy: true })  nach Absicht Kaputtem starten
 //   freshNotices()         die Meldungen über einen Neuanfang (leerer
 //                          Datenordner), die der Treiber aus der Bark-Attrappe

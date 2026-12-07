@@ -19,6 +19,11 @@ if (!scenario) {
 const out = resolve(outIdx >= 0 ? argv[outIdx + 1] : join(tmpdir(), 'fw-e2e-shots'));
 mkdirSync(out, { recursive: true });
 
+// Abweichungen von der Standard-Konfiguration für jedes Szenario. Ein
+// Szenario, das configure() aufruft (nicht aufsummierend), bekommt sie als
+// config mit und gibt sie dort wieder an.
+const CONFIG = Object.freeze({ offline_after_seconds: 30 });
+
 function assert(cond, msg) {
   if (!cond) throw new Error('Assertion fehlgeschlagen: ' + msg);
 }
@@ -28,7 +33,7 @@ let backend;
 let code = 0;
 try {
   const mod = await import(pathToFileURL(join(here, 'scenarios', `${scenario}.mjs`)).href);
-  backend = await startBackend({ config: { offline_after_seconds: 30 } });
+  backend = await startBackend({ config: CONFIG });
   // Key-Präfix "slow" antwortet erst nach 4 s (wie die alte Attrappe).
   backend.bark.slowMs = 4000;
   const base = backend.base;
@@ -38,7 +43,7 @@ try {
     console.log('Screenshot:', path);
   }
   browser = await launch({});
-  await mod.default({ browser, base, backend, out, assert, shot });
+  await mod.default({ browser, base, backend, out, assert, shot, config: CONFIG });
   console.log(`OK: ${scenario}`);
 } catch (e) {
   console.error(`FEHLER: ${scenario}: ${e.stack || e}`);

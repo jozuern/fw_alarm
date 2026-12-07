@@ -1,0 +1,9 @@
+{
+  "name": "Chrome/158.0.8127.108, virtueller Authenticator (ctap2, internal): Anlage EdDSA (abgelehnt)",
+  "kind": "registration",
+  "rp_id": "localhost",
+  "origin": "http://localhost:29762",
+  "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiQVZJQUFBQUFheFltOTBzQm9XcjN6Sm9yV1JXU1ZHMnlhRkNYbk9oWWJINDdQaE5rQ0E1ZnNwYk8iLCJvcmlnaW4iOiJodHRwOi8vbG9jYWxob3N0OjI5NzYyIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+  "attestation_object": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YViBSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAQECAwQFBgcIAQIDBAUGBwgAIL8LMDfK7jcwhmautv4euqV2UbKR0bQOmRGsGVisPwuepAEBAycgBiFYIFV0ELbW_TeUYLVdb3hHYZIAd_R9PRVEiMKHOZaxLkkp",
+  "expect": "algAllowed"
+}

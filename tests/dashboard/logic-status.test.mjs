@@ -351,5 +351,7 @@ test('Passkeys: Datum, Zeilen der Liste, Anzahl in „Passkeys“', () => {
   // Nachladen gescheitert: der alte Stand grau, nie wie ein frischer Wert.
   assert.deepEqual(plain(L.passkeyCount({ list: two, enabled: true, error: 'x' })), { text: '2 (nicht aktualisiert)', tone: 'unknown' });
   assert.deepEqual(plain(L.passkeyCount({ list: [], enabled: false, error: '' })), { text: 'aus', tone: '' });
+  // „aus“ von früher, Nachladen gescheitert: ebenso grau.
+  assert.deepEqual(plain(L.passkeyCount({ list: [], enabled: false, error: 'x' })), { text: 'aus (nicht aktualisiert)', tone: 'unknown' });
   assert.deepEqual(plain(L.passkeyCount(null)), { text: '…', tone: '' });
 });

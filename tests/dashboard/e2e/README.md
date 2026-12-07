@@ -38,7 +38,7 @@ auffindbare Passkeys, Nutzer geprüft, bestätigt von selbst; gilt nur für
 diese Seite) und `page.removeVirtualAuthenticator(id)`. Es prüft Anlegen und
 Anmelden (ES256), eine Anlage mit nur RS256 (wählt Chrome etwas anderes,
 vermerkt es das und lässt den Fall aus), eine mit nur EdDSA (der Server
-lehnt ab), die Anmeldeseite ohne WebAuthn und das Löschen des Passkeys der
+lehnt ab; legt Chrome kein EdDSA an, ebenso vermerkt und ausgelassen), die Anmeldeseite ohne WebAuthn und das Löschen des Passkeys der
 eigenen Sitzung. Algorithmus und Schlüssel nennt keine Antwort des Servers –
 dafür liest es `passkeys.json` über `backend.files` (nur lesen).
 
@@ -48,8 +48,9 @@ Prüf-Daten neu aufnehmen (etwa nach einem Wechsel der Chrome-Fassung):
 FW_RECORD_FIXTURES=1 FW_GO_BIN="$(pwd -W)/bin/fw-alarm.exe" node tests/dashboard/e2e/run.mjs passkey
 ```
 
-Das schreibt die gesendeten Felder der Anlage (ES256, RS256) und der
-Anmeldung (ES256) samt gespeichertem Schlüssel nach
+Das schreibt die gesendeten Felder der Anlage (ES256, RS256 und die
+abgelehnte EdDSA, die an `algAllowed` scheitern muss) und der Anmeldung
+(ES256) samt gespeichertem Schlüssel nach
 `internal/webauthn/testdata/chrome-*.json`; `TestRecordedFixtures`
 (`go test ./internal/webauthn -run Fixtures`) prüft sie mit der
 aufgenommenen RP-ID und Herkunft. Sie enthalten nur Test-Schlüssel des
