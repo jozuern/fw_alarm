@@ -168,8 +168,10 @@ schreibt das Chrome-Szenario `passkey`; die eines echten Windows-PCs und
 eines echten iPhones nimmt `record-passkey.mjs` auf. Die Dateien landen
 unter `internal/webauthn/testdata/` und enthalten nur öffentliche
 Schlüssel, Zufalls-IDs und die Adresse der Aufnahme – keine Passwörter,
-Cookies oder Tokens. Beides ist **einmalig** (Spec §17 Schritt 3) und
-**freiwillig**: Ohne diese Dateien läuft alles wie bisher.
+Cookies oder Tokens. Beides ist ein **einmaliger** Schritt nach dem Bau
+(Spec §17 Schritt 3, am echten Gerät – das kann nur der Admin). Die Tests
+brauchen die Dateien nicht: Ohne sie prüft `TestRecordedFixtures` die von
+Chrome, und alles läuft wie bisher.
 
 **Windows Hello (am PC, etwa 5 Minuten).** In Git Bash im Repo:
 
@@ -195,10 +197,9 @@ Cookies oder Tokens. Beides ist **einmalig** (Spec §17 Schritt 3) und
 7. Prüfen: `bash tools/check-go.sh` (enthält den Go-Test). Dann die neuen
    Dateien `internal/webauthn/testdata/windows-hello-*.json` committen.
 
-Freiwillig dazu: Steht in der Meldung RS256 oder ES256, kann man die Dateien
-so umbenennen, dass der Algorithmus im Namen steht
-(`windows-hello-rs256-registration-1.json` und
-`windows-hello-rs256-assertion-1.json`) – dann prüft der Test ihn mit.
+Der Algorithmus steht schon im Dateinamen (etwa
+`windows-hello-rs256-registration-1.json` und
+`windows-hello-rs256-assertion-1.json`) – der Test prüft ihn mit.
 Den Übungs-Passkey „localhost“ kann man danach in Windows löschen
 (Einstellungen → Konten → Passkeys); er schadet aber auch nicht.
 
@@ -219,7 +220,7 @@ rm -rf ~/fw-passkey-tmp
 ```
 
 `--label` ist der Name des Passkeys, wie ihn das Dashboard zeigt. Das
-schreibt `internal/webauthn/testdata/iphone-registration-1.json` – nur die
+schreibt `internal/webauthn/testdata/iphone-es256-registration-1.json` – nur die
 Daten der Anlage dieses einen Passkeys; aus der Datei gibt es sonst nichts
 aus. Gibt es keinen oder mehrere Passkeys mit diesem Namen, bricht es ab.
 Die ausgepackte `passkeys.json` enthält mehr (etwa ein Kennzeichen der
@@ -238,5 +239,6 @@ Er nimmt Anlagen und Anmeldungen (ES256, RS256, auch als multipart wie die
 Oberfläche) und eine Anlage aus der `passkeys.json` des Prüfstands in einem
 Temp-Ordner auf, lässt `go test ./internal/webauthn -run Fixtures` mit
 `FW_WEBAUTHN_FIXTURES=<Temp-Ordner>` darüber laufen (der Test liest diesen
-Ordner zusätzlich zu `testdata/`) und räumt auf; unter `testdata/` bleibt
+Ordner zusätzlich zu `testdata/`; nur ein absoluter Pfad, denn `go test`
+läuft in `internal/webauthn`) und räumt auf; unter `testdata/` bleibt
 nichts.

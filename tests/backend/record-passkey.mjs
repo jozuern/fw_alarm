@@ -10,16 +10,18 @@
 //       genau diese Adresse öffnen, als admin / test anmelden, unter
 //       Einstellungen → Passkeys einen Passkey hinzufügen (Windows Hello),
 //       abmelden, mit dem Passkey anmelden. Jede ANGENOMMENE Anlage bzw.
-//       Anmeldung wird <präfix>-registration-<n>.json bzw.
-//       <präfix>-assertion-<n>.json; Strg+C beendet.
+//       Anmeldung wird <präfix>-<alg>-registration-<n>.json bzw.
+//       <präfix>-<alg>-assertion-<n>.json (alg es256 oder rs256 – so prüft
+//       TestRecordedFixtures ihn mit); Strg+C beendet.
 //   node tests/backend/record-passkey.mjs from-passkeys <passkeys.json> --label <name> --name <präfix> [--out <ordner>]
 //       Eine Anlage aus einer passkeys.json (iPhone: aus einer Sicherung):
 //       attestation_object und client_data_json des einen Eintrags mit
-//       diesem Namen werden <präfix>-registration-<n>.json.
+//       diesem Namen werden <präfix>-<alg>-registration-<n>.json.
 //   node tests/backend/record-passkey.mjs self-test
 //       Prüft beides mit dem Software-Authenticator (webauthn-soft.mjs) in
 //       einem Temp-Ordner und lässt go test ./internal/webauthn -run
-//       Fixtures mit FW_WEBAUTHN_FIXTURES=<Temp-Ordner> darüber laufen.
+//       Fixtures mit FW_WEBAUTHN_FIXTURES=<Temp-Ordner> (absoluter Pfad)
+//       darüber laufen.
 //       Unter testdata/ bleibt nichts.
 //
 // Der Proxy reicht jede Anfrage unverändert weiter und sieht nur zu: bei
@@ -94,16 +96,18 @@ function originOf(clientDataB64, type) {
   return { origin: cd.origin, rpId: url.hostname };
 }
 
-// Schreibt doc als <prefix>-<kind>-<n>.json mit der kleinsten freien Zahl –
-// nie über eine vorhandene Datei. Liefert den Pfad.
-function writeFixture(out, prefix, doc, keys) {
+// Schreibt doc als <prefix>-<alg>-<kind>-<n>.json mit der kleinsten freien
+// Zahl – nie über eine vorhandene Datei; ohne bekannten Algorithmus fehlt
+// <alg>-. Liefert den Pfad.
+function writeFixture(out, prefix, alg, doc, keys) {
   const ordered = Object.fromEntries(keys.map((k) => {
     if (!(k in doc)) throw new Error(`Prüf-Daten ohne ${k}`);
     return [k, doc[k]];
   }));
   const text = `${JSON.stringify(ordered, null, 2)}\n`;
+  const stem = ALG_NAMES[alg] ? `${prefix}-${ALG_NAMES[alg].toLowerCase()}-${doc.kind}` : `${prefix}-${doc.kind}`;
   for (let n = 1; n < 1000; n++) {
-    const path = join(out, `${prefix}-${doc.kind}-${n}.json`);
+    const path = join(out, `${stem}-${n}.json`);
     try {
       writeFileSync(path, text, { flag: 'wx' });
       return path;
@@ -111,7 +115,7 @@ function writeFixture(out, prefix, doc, keys) {
       if (error.code !== 'EEXIST') throw error;
     }
   }
-  throw new Error(`${out}: keine freie Nummer für ${prefix}-${doc.kind}`);
+  throw new Error(`${out}: keine freie Nummer für ${stem}`);
 }
 
 function registrationFixture(name, clientData, attestationObject) {
@@ -213,6 +217,16 @@ async function startRecorder({ prefix, out = TESTDATA, port = 0, log = console.l
   let backend = null;
   const servers = [];
 
+  // passkeys.json des Prüfstands; die Meldung von JSON.parse zitierte Teile
+  // der Datei, deshalb ein fester Text.
+  const stored = () => {
+    try {
+      return backend.files.read('passkeys.json');
+    } catch {
+      throw new Error('passkeys.json des Prüfstands nicht lesbar');
+    }
+  };
+
   // Prüf-Daten aus einer angenommenen Anfrage; Fehler dabei hält den Proxy nicht auf.
   const record = (seen, status, answer, before, ua) => {
     let json = null;
@@ -228,14 +242,13 @@ async function startRecorder({ prefix, out = TESTDATA, port = 0, log = console.l
       let path;
       let alg;
       if (seen.kind === 'registration') {
-        const doc = backend.files.read('passkeys.json');
-        alg = doc?.entries?.find((e) => e.id === json.id)?.alg;
-        path = writeFixture(out, prefix, registrationFixture(`${prefix}: ${device}, Anlage über den Mitschreiber`,
+        alg = stored()?.entries?.find((e) => e.id === json.id)?.alg;
+        path = writeFixture(out, prefix, alg, registrationFixture(`${prefix}: ${device}, Anlage über den Mitschreiber`,
           seen.fields.client_data, seen.fields.attestation_object), REGISTRATION_KEYS);
       } else {
         if (!before) throw new Error('Passkey stand vor der Anmeldung nicht in passkeys.json');
         alg = before.entry.alg;
-        path = writeFixture(out, prefix, assertionFixture(`${prefix}: ${device}, Anmeldung über den Mitschreiber`,
+        path = writeFixture(out, prefix, alg, assertionFixture(`${prefix}: ${device}, Anmeldung über den Mitschreiber`,
           seen.fields, before.entry, before.handle), ASSERTION_KEYS);
       }
       log(`${what} mitgeschrieben (${ALG_NAMES[alg] ?? `alg ${alg}`}): ${path}`);
@@ -256,13 +269,14 @@ async function startRecorder({ prefix, out = TESTDATA, port = 0, log = console.l
         seen = observed(req, body);
         if (seen?.kind === 'assertion') {
           // Der gespeicherte Stand VOR der Anmeldung (der Server zählt danach hoch).
-          const doc = backend.files.read('passkeys.json');
+          const doc = stored();
           const entry = doc?.entries?.find((e) => e.credential_id === seen.fields.id);
           const handleOf = entry && doc.accounts?.[entry.role]?.handle;
           if (entry && handleOf) before = { entry, handle: handleOf };
         }
-      } catch (error) {
-        log(`Mitschreiben: ${error.message}`);
+      } catch {
+        // Fester Text: Die Meldung könnte Teile der Anfrage oder der Datei zitieren.
+        log('Mitschreiben: Anfrage oder passkeys.json nicht lesbar – diese Anfrage wird nicht mitgeschrieben');
         seen = null;
       }
       const up = httpRequest({
@@ -304,7 +318,7 @@ async function startRecorder({ prefix, out = TESTDATA, port = 0, log = console.l
       servers.push(v6);
     } catch { /* kein ::1 auf diesem Rechner */ }
     const origin = `http://localhost:${proxyPort}`;
-    backend = await startBackend({ config: { offline_after_seconds: 30, public_base_url: origin } });
+    backend = await startBackend({ config: { public_base_url: origin } });
     backendPort = Number(new URL(backend.base).port);
     const health = await backend.health();
     if (!/passkey_rp=localhost\b/.test(health.text)) throw new Error('Prüfstand bietet keine Passkeys für localhost an');
@@ -346,7 +360,7 @@ function fromPasskeys(file, label, prefix, out = TESTDATA) {
   const [entry] = matches;
   const fixture = registrationFixture(`${prefix}: Anlage aus passkeys.json (Sicherung)`,
     entry.client_data_json, entry.attestation_object);
-  return writeFixture(out, prefix, fixture, REGISTRATION_KEYS);
+  return writeFixture(out, prefix, entry.alg, fixture, REGISTRATION_KEYS);
 }
 
 // ---- self-test ------------------------------------------------------------------
@@ -398,11 +412,11 @@ async function selfTest() {
     check((await passkeyLogin(bench, es, { counter: 2, origin: 'http://localhost:1' })).status === 401,
       'Anmeldung mit fremder Herkunft abgelehnt');
 
-    const want = ['selftest-assertion-1.json', 'selftest-assertion-2.json',
-      'selftest-registration-1.json', 'selftest-registration-2.json'];
+    const want = ['selftest-es256-assertion-1.json', 'selftest-es256-registration-1.json',
+      'selftest-rs256-assertion-1.json', 'selftest-rs256-registration-1.json'];
     check(JSON.stringify(readdirSync(dir).sort()) === JSON.stringify(want), `Dateien ${readdirSync(dir)}`);
     check(lines.filter((l) => l.includes('abgelehnt')).length === 2, `zwei Ablehnungen gemeldet: ${lines.join(' | ')}`);
-    const a1 = JSON.parse(readFileSync(join(dir, 'selftest-assertion-1.json'), 'utf8'));
+    const a1 = JSON.parse(readFileSync(join(dir, 'selftest-es256-assertion-1.json'), 'utf8'));
     check(a1.stored_sign_count === 0 && a1.alg === -7 && a1.credential_id === es.credentialId,
       'Anmeldung ES256 mit dem Stand VOR ihr (Zähler 0)');
     check(a1.rp_id === 'localhost' && a1.origin === rec.origin, 'RP und Herkunft der Aufnahme');
@@ -420,7 +434,7 @@ async function selfTest() {
     // from-passkeys aus der passkeys.json des Prüfstands.
     const stored = rec.backend.files.path('passkeys.json');
     const fromBackup = fromPasskeys(stored, 'Selbsttest RS256', 'selftest-backup', dir);
-    check(fromBackup.endsWith('selftest-backup-registration-1.json'), 'from-passkeys schreibt');
+    check(fromBackup.endsWith('selftest-backup-rs256-registration-1.json'), 'from-passkeys schreibt');
     try {
       fromPasskeys(stored, 'fehlt', 'selftest-backup', dir);
       check(false, 'from-passkeys ohne Treffer');
@@ -437,7 +451,7 @@ async function selfTest() {
       check(/2 Passkeys .* nicht eindeutig/.test(error.message), `from-passkeys: ${error.message}`);
     }
     // Die dritte Anlage schrieb der Proxy mit: weg damit, sie prüft nichts Neues.
-    rmSync(join(dir, 'selftest-registration-3.json'));
+    rmSync(join(dir, 'selftest-es256-registration-2.json'));
 
     await rec.stop();
     rec = null;
@@ -448,7 +462,7 @@ async function selfTest() {
     });
     const output = `${run.stdout || ''}${run.stderr || ''}`;
     check(run.status === 0, `go test:\n${output}`);
-    for (const f of [...want, 'selftest-backup-registration-1.json']) {
+    for (const f of [...want, 'selftest-backup-rs256-registration-1.json']) {
       check(output.includes(`--- PASS: TestRecordedFixtures/${f.replace(/\.json$/, '')} `), `go test prüfte ${f} nicht:\n${output}`);
     }
   } finally {
@@ -499,8 +513,15 @@ async function main(argv) {
     const shutdown = async () => {
       if (stopping) return;
       stopping = true;
-      await rec.stop();
-      process.exit(0);
+      let code = 0;
+      try {
+        await rec.stop();
+      } catch (error) {
+        console.error(`FEHLER beim Beenden: ${error.message}`);
+        code = 1;
+      } finally {
+        process.exit(code);
+      }
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);

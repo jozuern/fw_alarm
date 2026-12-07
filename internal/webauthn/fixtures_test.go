@@ -51,9 +51,10 @@ type fixture struct {
 }
 
 // fixturesEnv nennt einen weiteren Ordner mit Prüf-Daten (gleiches Format,
-// gleiche Regeln) – der Selbsttest des Mitschreibers
+// gleiche Regeln) als absoluten Pfad – der Selbsttest des Mitschreibers
 // tests/backend/record-passkey.mjs prüft so seine Aufnahmen, ohne etwas
-// unter testdata/ abzulegen.
+// unter testdata/ abzulegen. Ein relativer Pfad ist ein Fehler: go test
+// läuft in internal/webauthn, er zeigte still auf einen anderen Ordner.
 const fixturesEnv = "FW_WEBAUTHN_FIXTURES"
 
 // fixtureFiles liefert die Dateien unter testdata/ und, ist extraDir nicht
@@ -70,6 +71,9 @@ func fixtureFiles(extraDir string) ([]string, error) {
 	}
 	if extraDir == "" {
 		return paths, nil
+	}
+	if !filepath.IsAbs(extraDir) {
+		return nil, fmt.Errorf("%s=%s: kein absoluter Pfad", fixturesEnv, extraDir)
 	}
 	if fi, err := os.Stat(extraDir); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("%s=%s: kein Ordner", fixturesEnv, extraDir)
@@ -140,7 +144,7 @@ func recordedChallenge(t *testing.T, clientData []byte) func(string) bool {
 }
 
 // algOfName: Nennt der Dateiname einen Algorithmus (…-es256-…, …-rs256-…),
-// muss die Anlage genau ihn liefern.
+// muss die Anlage genau ihn liefern bzw. die Anmeldung genau ihn speichern.
 func algOfName(name string) (int, bool) {
 	switch {
 	case strings.Contains(name, "-es256-"):
@@ -210,6 +214,9 @@ func TestRecordedFixtures(t *testing.T) {
 			}
 			if f.Expect != "ok" && !slices.Contains(assertNames, f.Expect) {
 				t.Fatalf("expect %q ist weder ok noch eine Prüfung der Anmeldung", f.Expect)
+			}
+			if alg, ok := algOfName(file); ok && f.Alg != alg {
+				t.Fatalf("%s: alg %d, erwartet %d", f.Name, f.Alg, alg)
 			}
 			cd := b64(t, "client_data_json", f.ClientDataJSON)
 			credID := b64(t, "credential_id", f.CredentialID)
@@ -289,6 +296,9 @@ func TestFixtureFilesFromEnvDir(t *testing.T) {
 	}
 	if _, err := fixtureFiles(filepath.Join(extra, "fehlt")); err == nil {
 		t.Fatal("fehlender Ordner aus FW_WEBAUTHN_FIXTURES angenommen")
+	}
+	if _, err := fixtureFiles("testdata"); err == nil {
+		t.Fatal("relativer Pfad aus FW_WEBAUTHN_FIXTURES angenommen")
 	}
 
 	twin := t.TempDir()
