@@ -773,6 +773,59 @@ func TestPasskeyRegisterJournal(t *testing.T) {
 	}
 }
 
+// Ablehnungen der Anlage stehen höchstens einmal je Prüfung, Konto und
+// Minute im Journal (Core.WarnRarely) – wer im Takt kaputte Anlagen schickt,
+// füllt das Journal nicht. Die Antwort bleibt jedes Mal dieselbe.
+func TestPasskeyRegisterJournalRarely(t *testing.T) {
+	b := pkBench(t)
+	var journal bytes.Buffer
+	var mu sync.Mutex
+	b.c.Log = slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return journal.Write(p)
+	}), nil))
+	lines := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		var out []string
+		for l := range strings.SplitSeq(strings.TrimSpace(journal.String()), "\n") {
+			if strings.Contains(l, "Passkey-Anlage abgelehnt") {
+				out = append(out, l)
+			}
+		}
+		journal.Reset()
+		return out
+	}
+	broken := func(p person) pkAnswer {
+		return p.pkDo("action", "passkey_register", "label", "iPhone", "client_data", "a=", "attestation_object", "AA")
+	}
+	admin, reader := b.admin(), b.reader()
+	for range 3 {
+		wantCode(t, broken(admin), 400, "passkey_invalid")
+	}
+	if got := lines(); len(got) != 1 || !strings.Contains(got[0], "pruefung=formField konto=admin unterdrueckt=0") {
+		t.Errorf("drei gleiche Ablehnungen: %q", got)
+	}
+	// Ein anderes Konto und eine andere Prüfung haben ihre eigene Zeile.
+	wantCode(t, broken(reader), 400, "passkey_invalid")
+	_, pk := admin.pkOptions("iPhone", pkAdminPass)
+	wantCode(t, admin.pkRegister(webauthntest.New(webauthn.AlgES256), "iPhone", pk["challenge"].(string), func(p *webauthntest.Parts) {
+		p.ClientData["origin"] = "https://evil.example.org"
+	}), 400, "passkey_invalid")
+	got := lines()
+	if len(got) != 2 || !strings.Contains(got[0], "pruefung=formField konto=readonly unterdrueckt=0") ||
+		!strings.Contains(got[1], "pruefung=origin konto=admin unterdrueckt=0") {
+		t.Errorf("anderes Konto, andere Prüfung: %q", got)
+	}
+	// Eine Minute später wieder eine Zeile – mit der Zahl der weggefallenen.
+	b.clk.Advance(time.Minute)
+	wantCode(t, broken(admin), 400, "passkey_invalid")
+	if got := lines(); len(got) != 1 || !strings.Contains(got[0], "pruefung=formField konto=admin unterdrueckt=2") {
+		t.Errorf("nach einer Minute: %q", got)
+	}
+}
+
 type writerFunc func(p []byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

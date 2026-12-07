@@ -210,7 +210,8 @@ func accountFull(pks *model.Passkeys, role string) bool {
 //     EINE Fassung und EINEN Schnappschuss; die Challenge muss eine der
 //     Anlage für genau diese Sitzung sein. Gescheitert → 400 passkey_invalid
 //     (Credential-ID schon vergeben → 409 passkey_exists); das Journal nennt
-//     die Prüfung, nie Schlüssel oder Credential.
+//     Prüfung und Konto (höchstens eine Zeile je Prüfung, Konto und Minute),
+//     nie Schlüssel oder Credential.
 //  4. Challenge verbrauchen – schon verbraucht: 400 passkey_invalid.
 //  5. Erst sichern, dann gelten (model.Passkeys.Add prüft Credential und
 //     Höchstzahl noch einmal → 409 passkey_exists bzw. passkey_limit);
@@ -234,7 +235,9 @@ func handlePasskeyRegister(x *Ctx) {
 		return
 	}
 	refuse := func(check string) {
-		x.Core.Log.Warn("Passkey-Anlage abgelehnt", "pruefung", check, "konto", role)
+		// Höchstens eine Zeile je Prüfung, Konto und Minute – wer im Takt
+		// kaputte Anlagen schickt, füllt das Journal nicht.
+		c.WarnRarely("passkey-register:"+check+":"+role, "Passkey-Anlage abgelehnt", "pruefung", check, "konto", role)
 		if check == webauthn.CheckCredentialIDUnique {
 			passkeyRefused(x, http.StatusConflict, codePasskeyExists)
 			return
