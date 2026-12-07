@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -557,7 +558,10 @@ func TestPasskeyLoginLockout(t *testing.T) {
 // gesperrt → 429, keine Prüfung, keine Pause, nichts verbraucht. Der
 // Prüfstand schiebt die Versuche deterministisch ein: beim ersten Ablesen
 // der Uhr in PasskeyLogin – in throttleBlocked, nachdem es den Stand der
-// Bremse gelesen hat.
+// Bremse gelesen hat. Dass die 429 aus ThrottleHit kommt und nicht schon aus
+// throttleBlocked, zeigt der Stapel: Die anderen Versuche laufen in
+// throttleBlocked, danach liest ThrottleHit die Uhr (throttleBlocked
+// antwortete also „nicht gesperrt“).
 func TestPasskeyLoginBlockedWhileCounting(t *testing.T) {
 	b := passkeyBench(t, nil)
 	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 3; c.LoginLockoutWindowSeconds = 60 })
@@ -573,21 +577,29 @@ func TestPasskeyLoginBlockedWhileCounting(t *testing.T) {
 	if !ok {
 		t.Fatal("ParseForm")
 	}
-	fired := false
+	fired, counted := false, false
+	afterwards := func() { counted = inStack("fwalarm/internal/web.ThrottleHit") }
 	others := func() {
 		fired = true
+		if !inStack("fwalarm/internal/web.throttleBlocked") {
+			t.Error("die anderen Versuche liefen nicht in throttleBlocked")
+		}
 		if throttleBlocked(b.c, "login", ThrottleKey(ip), 3, time.Minute) {
 			t.Error("schon vor den anderen Versuchen gesperrt – die Probe prüft nichts")
 		}
 		for range 3 {
 			ThrottleHit(b.c, "login", ThrottleKey(ip), 3, time.Minute)
 		}
+		b.clk.onNow.Store(&afterwards) // das nächste Ablesen der Uhr in PasskeyLogin
 	}
 	start := b.clk.Fake.Now() // Fake: löst others nicht aus
 	b.clk.onNow.Store(&others)
 	SecurityHeaders(b.c, func(w http.ResponseWriter, r *http.Request) { PasskeyLogin(b.c, w, r, f) })(rec, r)
 	if !fired {
 		t.Fatal("die anderen Versuche liefen nicht")
+	}
+	if !counted {
+		t.Error("ThrottleHit lief nicht – die 429 kam schon aus throttleBlocked")
 	}
 	expectJSON(t, rec, 429, answerBlock)
 	noCookies(t, rec)
@@ -602,6 +614,22 @@ func TestPasskeyLoginBlockedWhileCounting(t *testing.T) {
 	}
 	if !challengesFor(b.c).valid(ch, purposeLogin, "", b.clk.Fake.Now()) {
 		t.Error("Challenge verbraucht")
+	}
+}
+
+// inStack: Die Funktion name (voller Name samt Paket) steht im Stapel des
+// Aufrufers.
+func inStack(name string) bool {
+	pcs := make([]uintptr, 64)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(1, pcs)])
+	for {
+		f, more := frames.Next()
+		if f.Function == name {
+			return true
+		}
+		if !more {
+			return false
+		}
 	}
 }
 

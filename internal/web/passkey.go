@@ -144,8 +144,9 @@ func PasskeyOptions(c *core.Core, w http.ResponseWriter, r *http.Request) {
 //     nebenher Zähler, backup_state und last_used_at sichern → 200
 //     {"ok":true,"redirect":"index.php"} samt Cookies.
 //  7. Fehlschlag: Journal mit dem Namen der Prüfung (nie id, Handle oder
-//     Schlüssel; höchstens eine Zeile je Prüfung und Minute); loginFailed (OnLockout an der Grenze, 1 s Pause); 401
-//     passkey – die Antwort nennt die Prüfung nie.
+//     Schlüssel; höchstens eine Zeile je Prüfung und Minute); loginFailed
+//     (OnLockout an der Grenze, 1 s Pause); 401 passkey – die Antwort
+//     nennt die Prüfung nie.
 //
 // Kein Platz aus den Passwort-Reihen: Die Prüfung kostet eine
 // Signaturprüfung, keine Argon2-Rechnung.

@@ -35,8 +35,13 @@ const (
 	checkBackupFlags          = "backupFlags"
 	checkAlgAllowed           = "algAllowed"
 	checkCredentialIDLength   = "credentialIDLength"
-	checkCredentialIDUnique   = "credentialIDUnique"
 )
+
+// CheckCredentialIDUnique ist der Name der Prüfung „Credential-ID noch
+// nirgends vergeben“ – exportiert, weil die Anlage im Dashboard sie (und
+// dieselbe Regel in model.Passkeys.Add) mit 409 passkey_exists statt 400
+// beantwortet.
+const CheckCredentialIDUnique = "credentialIDUnique"
 
 const (
 	// attestationObjectMaxLen ist die Grenze des Formularfelds
@@ -187,7 +192,7 @@ var registrationChecks = []check[regState]{
 	{name: checkCredentialIDLength, run: func(s *regState) error {
 		return pass(len(s.ad.credID) >= credIDMinLen && len(s.ad.credID) <= credIDMaxLen)
 	}},
-	{name: checkCredentialIDUnique, run: func(s *regState) error {
+	{name: CheckCredentialIDUnique, run: func(s *regState) error {
 		return pass(s.exp.CredentialTaken != nil && !s.exp.CredentialTaken(bytes.Clone(s.ad.credID)))
 	}},
 }

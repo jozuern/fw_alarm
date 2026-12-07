@@ -10,14 +10,17 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
+	"fwalarm/internal/clock"
 	"fwalarm/internal/config"
 	"fwalarm/internal/model"
 	"fwalarm/internal/store/storetest"
@@ -467,6 +470,62 @@ func TestPasskeyRegister(t *testing.T) {
 	}
 }
 
+// Dieselbe Anlage zweimal zugleich abgeschickt (je mit eigener Challenge):
+// Die zweite nahm ihren Schnappschuss, bevor die erste gesichert war – ihre
+// Prüfung findet die Credential-ID also noch nicht. model.Passkeys.Add fängt
+// sie in der Änderung ab → 409 passkey_exists, ein Eintrag gespeichert.
+func TestPasskeyRegisterConcurrentDouble(t *testing.T) {
+	b := pkBench(t)
+	admin := b.admin()
+	auth := webauthntest.New(webauthn.AlgES256)
+	_, pk1 := admin.pkOptions("iPhone", pkAdminPass)
+	_, pk2 := admin.pkOptions("iPhone", pkAdminPass)
+	clk := &callerClock{Fake: b.clk, caller: "fwalarm/internal/dashapi.handlePasskeyRegister"}
+	b.c.Clock = clk
+	// Die erste Anlage läuft ganz durch, wenn die zweite die Uhr für
+	// created_at abliest: nach Schnappschuss, Prüfung und Verbrauch ihrer
+	// Challenge, vor ihrer Änderung.
+	var first pkAnswer
+	run := func() { first = admin.pkRegister(auth, "iPhone", pk1["challenge"].(string)) }
+	clk.fn.Store(&run)
+	second := admin.pkRegister(auth, "iPhone 2", pk2["challenge"].(string))
+	if clk.fn.Load() != nil {
+		t.Fatal("die erste Anlage lief nicht dazwischen")
+	}
+	if first.code != 200 || first.v["ok"] != true {
+		t.Fatalf("erste Anlage: %d %s", first.code, first.raw)
+	}
+	wantCode(t, second, 409, "passkey_exists")
+	if st := b.stored(); len(st) != 1 || st[0].ID != first.str("id") {
+		t.Errorf("gespeichert: %+v", st)
+	}
+	// Die zweite kam wirklich bis in die Änderung: Ihre Challenge ist
+	// verbraucht (eine Ablehnung schon in der Prüfung ließe sie gültig).
+	a := admin.pkRegister(webauthntest.New(webauthn.AlgES256), "iPad", pk2["challenge"].(string))
+	wantCode(t, a, 400, "passkey_invalid")
+}
+
+// callerClock: die gestellte Uhr, die einmal fn ausführt, sobald die
+// Funktion caller sie unmittelbar abliest – so schiebt ein Test etwas genau
+// an diese Stelle.
+type callerClock struct {
+	*clock.Fake
+	caller string
+	fn     atomic.Pointer[func()]
+}
+
+func (k *callerClock) Now() time.Time {
+	pcs := make([]uintptr, 1)
+	if runtime.Callers(2, pcs) == 1 {
+		if f, _ := runtime.CallersFrames(pcs).Next(); f.Function == k.caller {
+			if fn := k.fn.Swap(nil); fn != nil {
+				(*fn)()
+			}
+		}
+	}
+	return k.Fake.Now()
+}
+
 func jsonInt(n int64) string {
 	raw, _ := json.Marshal(n)
 	return string(raw)
@@ -651,7 +710,9 @@ func TestPasskeyActionsStoreOff(t *testing.T) {
 }
 
 // Notbetrieb: Die Liste bleibt lesbar; anlegen und löschen gehen nicht –
-// die Antwort ist die bekannte des Notbetriebs, kein Versuch gezählt.
+// die Antwort ist die bekannte des Notbetriebs plus code emergency
+// (Passkey-Spec §5.5), kein Versuch gezählt. Die übrigen Aktionen antworten
+// im Notbetrieb weiter ohne code.
 func TestPasskeyActionsEmergency(t *testing.T) {
 	f := storetest.New()
 	f.Put(filepath.Join(benchDir, "state.json"), []byte("{kaputt"))
@@ -663,7 +724,7 @@ func TestPasskeyActionsEmergency(t *testing.T) {
 	if a := admin.pkList(); a.raw != `{"ok":true,"enabled":true,"limit":20,"passkeys":[]}` {
 		t.Errorf("Liste: %s", a.raw)
 	}
-	emergency := phpText(`{"ok":false,"message":"Fehler: Notbetrieb – die Empfängerliste ist nicht lesbar, Änderungen sind gerade nicht möglich. Ausweg: Sicherung zurückspielen (server/README.md)."}`)
+	emergency := phpText(`{"ok":false,"code":"emergency","message":"Fehler: Notbetrieb – die Empfängerliste ist nicht lesbar, Änderungen sind gerade nicht möglich. Ausweg: Sicherung zurückspielen (server/README.md)."}`)
 	for _, a := range []pkAnswer{
 		admin.pkDo("action", "passkey_register_options", "label", "iPhone", "password", pkAdminPass),
 		admin.pkRegister(webauthntest.New(webauthn.AlgES256), "iPhone", strings.Repeat("A", 56)),
@@ -675,6 +736,10 @@ func TestPasskeyActionsEmergency(t *testing.T) {
 	}
 	if b.loginTries() != 0 {
 		t.Errorf("%d gezählt", b.loginTries())
+	}
+	other := admin.pkDo("action", "keys_rename", "id", "1", "label", "Anna B.")
+	if other.code != 200 || other.v["ok"] != false || other.v["code"] != nil || other.str("message") == "" {
+		t.Errorf("andere Aktion im Notbetrieb: %d %s", other.code, other.raw)
 	}
 }
 

@@ -50,10 +50,6 @@ const (
 	checkFormField     = "formField"     // ein Feld fehlt, ist kein kanonisches base64url oder zu lang
 	checkChallengeUsed = "challengeUsed" // die Challenge war inzwischen verbraucht
 	checkNoHandle      = "accountHandle" // das Konto hat keinen Handle (die Optionen legen ihn an)
-	// checkUnique: der Name der Prüfung in webauthn (Credential-ID schon
-	// vergeben) – sie und dieselbe Regel in model.Passkeys.Add antworten
-	// 409 passkey_exists statt 400.
-	checkUnique = "credentialIDUnique"
 )
 
 // errNotMine: Den Passkey gibt es nicht – oder er gehört einem Konto, das
@@ -69,14 +65,18 @@ func passkeyRefused(x *Ctx, status int, code string) {
 }
 
 // passkeyStoreError beantwortet einen Fehler von Store.UpdatePasskeys:
-// Passkeys aus → 409 passkey_off; sonst die bekannten Antworten zu
-// Notbetrieb und Sichern (web.StorageError).
+// Passkeys aus → 409 passkey_off; Notbetrieb → die bekannte Antwort plus
+// code emergency (web.EmergencyError); sonst die bekannten Antworten zum
+// Sichern (web.StorageError).
 func passkeyStoreError(x *Ctx, err error) {
-	if errors.Is(err, store.ErrPasskeysOff) {
+	switch {
+	case errors.Is(err, store.ErrPasskeysOff):
 		passkeyRefused(x, http.StatusConflict, codePasskeyOff)
-		return
+	case errors.Is(err, store.ErrEmergency):
+		web.EmergencyError(x.W)
+	default:
+		web.StorageError(x.W, err, true)
 	}
-	web.StorageError(x.W, err, true)
 }
 
 // mayManage: Die Sitzung darf den Passkey e sehen und löschen – der Admin
@@ -123,7 +123,8 @@ func handlePasskeyList(x *Ctx) {
 // Anlage für das Konto der Sitzung. In dieser Reihenfolge – alles, was
 // nichts kostet, vor dem Passwort, damit es keinen Versuch verbraucht:
 //
-//  1. Passkeys aus → 409 passkey_off; Notbetrieb → die bekannte Antwort.
+//  1. Passkeys aus → 409 passkey_off; Notbetrieb → die bekannte Antwort
+//     plus code emergency.
 //  2. Name ungültig → 400 label.
 //  3. Konto voll (20, gültige und ungültige) → 409 passkey_limit (die
 //     Anlage prüft es noch einmal).
@@ -143,7 +144,7 @@ func handlePasskeyRegisterOptions(x *Ctx) {
 		passkeyRefused(x, http.StatusConflict, codePasskeyOff)
 		return
 	case c.Store.Emergency():
-		web.StorageError(x.W, store.ErrEmergency, true)
+		web.EmergencyError(x.W)
 		return
 	}
 	role := x.Sess.Role
@@ -200,7 +201,8 @@ func accountFull(pks *model.Passkeys, role string) bool {
 // handlePasskeyRegister (POST, label, client_data, attestation_object): die
 // Anlage für das Konto der Sitzung.
 //
-//  1. Passkeys aus → 409 passkey_off; Notbetrieb → die bekannte Antwort.
+//  1. Passkeys aus → 409 passkey_off; Notbetrieb → die bekannte Antwort
+//     plus code emergency.
 //  2. Name ungültig → 400 label.
 //  3. Felder streng lesen, prüfen (webauthn.VerifyRegistration, §6.1) gegen
 //     EINE Fassung und EINEN Schnappschuss; die Challenge muss eine der
@@ -221,7 +223,7 @@ func handlePasskeyRegister(x *Ctx) {
 		passkeyRefused(x, http.StatusConflict, codePasskeyOff)
 		return
 	case c.Store.Emergency():
-		web.StorageError(x.W, store.ErrEmergency, true)
+		web.EmergencyError(x.W)
 		return
 	}
 	role, label := x.Sess.Role, model.TrimPHP(x.Form.Get("label"))
@@ -231,7 +233,7 @@ func handlePasskeyRegister(x *Ctx) {
 	}
 	refuse := func(check string) {
 		x.Core.Log.Warn("Passkey-Anlage abgelehnt", "pruefung", check, "konto", role)
-		if check == checkUnique {
+		if check == webauthn.CheckCredentialIDUnique {
 			passkeyRefused(x, http.StatusConflict, codePasskeyExists)
 			return
 		}
@@ -285,7 +287,7 @@ func handlePasskeyRegister(x *Ctx) {
 	case err == nil:
 		web.JSON(x.W, http.StatusOK, web.Object{{Key: "ok", Value: true}, {Key: "id", Value: entry.ID}})
 	case errors.Is(err, model.ErrPasskeyExists):
-		refuse(checkUnique)
+		refuse(webauthn.CheckCredentialIDUnique)
 	case errors.Is(err, model.ErrPasskeyLimit):
 		passkeyRefused(x, http.StatusConflict, codePasskeyLimit)
 	case errors.Is(err, errNoHandle):

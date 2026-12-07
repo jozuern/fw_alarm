@@ -65,3 +65,12 @@ func StorageError(w http.ResponseWriter, err error, jsonAPI bool) {
 	}
 	JSON(w, status, Object{{"ok", false}, {"code", code}, {"message", sentence}})
 }
+
+// EmergencyError beantwortet eine im Notbetrieb abgelehnte Änderung für
+// Aktionen, deren Ablehnungen immer einen code tragen (Passkeys,
+// Passkey-Spec §5.5): wie StorageError bei store.ErrEmergency (Status 200,
+// ok=false, der Satz zum Notbetrieb) plus code "emergency". Die übrigen
+// Aktionen antworten weiter wie PHP ohne code.
+func EmergencyError(w http.ResponseWriter) {
+	JSON(w, http.StatusOK, Object{{"ok", false}, {"code", "emergency"}, {"message", sentenceEmergency}})
+}
