@@ -122,6 +122,32 @@ func TestPasskeyTouchInFlightUntilLanded(t *testing.T) {
 	}
 }
 
+// Endet das Sichern der Nutzung mit einem Laufzeitfehler, gilt es danach
+// nicht mehr als unterwegs: Die nächste Anmeldung sichert wieder.
+func TestPasskeyTouchPanicClears(t *testing.T) {
+	b := passkeyBench(t, nil)
+	key := b.addPasskey("readonly")
+	const ip = "192.0.2.65"
+	t.Cleanup(func() { saveTouchFunc = saveTouch })
+	saveTouchFunc = func(*core.Core, string, touchValues) { panic("Test") }
+	expectJSON(t, b.post(ip, assertion(key, b.challenge(ip))), 200, answerOK)
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Arbeit nebenher endet nicht")
+	}
+	if touchBusyFor(b.c, key.id) {
+		t.Fatal("nach dem Laufzeitfehler noch unterwegs")
+	}
+	saveTouchFunc = saveTouch
+	b.clk.Advance(2 * time.Minute)
+	expectJSON(t, b.post(ip, assertion(key, b.challenge(ip))), 200, answerOK)
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Arbeit nebenher endet nicht")
+	}
+	if e := b.storedEntry(key.id); e.LastUsedAt != b.clk.Now().Unix() {
+		t.Errorf("last_used_at %d, erwartet %d", e.LastUsedAt, b.clk.Now().Unix())
+	}
+}
+
 // Zwei Anmeldungen desselben Passkeys mit demselben Zähler gegen denselben
 // alten Stand: Nur die erste, die ihren Zähler einträgt, gilt – die zweite
 // scheitert an signCount, obwohl ihre Prüfung bestand.

@@ -236,13 +236,22 @@ func touchPasskey(c *core.Core, id string, a webauthn.Assertion, at int64) {
 	u.mu.Unlock()
 
 	c.Bg.Go("Passkey: Nutzung sichern", func() {
+		done := false
+		defer func() {
+			if !done { // Laufzeitfehler (Bg fängt ihn): nicht ewig „unterwegs“
+				u.mu.Lock()
+				delete(u.touch, id)
+				u.mu.Unlock()
+			}
+		}()
 		for {
-			saveTouch(c, id, v)
+			saveTouchFunc(c, id, v)
 			u.mu.Lock()
 			q := u.touch[id]
 			if q.next == nil {
 				delete(u.touch, id)
 				u.mu.Unlock()
+				done = true
 				return
 			}
 			v, q.next = *q.next, nil
@@ -253,6 +262,9 @@ func touchPasskey(c *core.Core, id string, a webauthn.Assertion, at int64) {
 
 // saveTouch schreibt die Nutzung v des Passkeys id und wartet, bis das
 // Sichern gelandet oder gescheitert ist (ohne Frist; touchPasskey).
+// saveTouchFunc: saveTouch, im Test austauschbar.
+var saveTouchFunc = saveTouch
+
 func saveTouch(c *core.Core, id string, v touchValues) {
 	err := c.Store.UpdatePasskeys(context.Background(), func(d *model.Passkeys) error {
 		if !d.Touch(id, v.signCount, v.backupState, v.at) {
