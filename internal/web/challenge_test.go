@@ -176,7 +176,17 @@ func TestChallengeOtherKey(t *testing.T) {
 // einmal vorlegen.
 func TestChallengeMalformed(t *testing.T) {
 	ch := newTestChallenges()
-	tok := ch.issue(purposeLogin, "", challengeNow)
+	// Ein Token mit „-“ oder „_“, damit es im Standard-Alphabet anders
+	// aussieht (je Token zu rund 83 %).
+	var tok string
+	for range 100 {
+		if tok = ch.issue(purposeLogin, "", challengeNow); strings.ContainsAny(tok, "-_") {
+			break
+		}
+	}
+	if !strings.ContainsAny(tok, "-_") {
+		t.Fatal("100 Tokens ohne „-“ und „_“")
+	}
 	raw := rawChallenge(t, tok)
 	std := base64.StdEncoding.EncodeToString(raw)
 	for _, tc := range []struct{ name, tok string }{
@@ -191,9 +201,6 @@ func TestChallengeMalformed(t *testing.T) {
 		{"Zeilenumbruch am Ende", tok + "\n"},
 		{"Leerzeichen am Ende", tok + " "},
 	} {
-		if tc.tok == tok {
-			continue // das Standard-Alphabet kann zufällig gleich aussehen
-		}
 		if ch.valid(tc.tok, purposeLogin, "", challengeNow) || ch.consume(tc.tok, purposeLogin, "", challengeNow) {
 			t.Errorf("%s (%q): angenommen", tc.name, tc.tok)
 		}
@@ -275,6 +282,39 @@ func TestChallengeConsumedPruned(t *testing.T) {
 	}
 	if ch.valid(young, purposeLogin, "", afterFirst) {
 		t.Error("das junge Token ist nach dem Aufräumen wieder gültig")
+	}
+}
+
+// TestChallengeClockStepBack: Springt die Uhr zurück, nachdem ein
+// verbrauchtes Token aus der Menge geräumt wurde, gilt es trotzdem nicht
+// wieder – sonst ließe sich eine aufgezeichnete Anmeldung erneut senden
+// (iCloud zählt nicht, die Challenge ist dann die einzige Sperre).
+func TestChallengeClockStepBack(t *testing.T) {
+	ch := newTestChallenges()
+	a := ch.issue(purposeLogin, "", challengeNow)
+	if !ch.consume(a, purposeLogin, "", challengeNow) {
+		t.Fatal("A nicht verbraucht")
+	}
+	// Nach dem Ablauf von A räumt das Verbrauchen von B es weg.
+	afterA := challengeNow.Add(challengeTTL + time.Second)
+	if !ch.consume(ch.issue(purposeLogin, "", afterA), purposeLogin, "", afterA) {
+		t.Fatal("B nicht verbraucht")
+	}
+	if n := consumedLen(ch); n != 1 {
+		t.Fatalf("%d Einträge, erwartet 1 (A geräumt)", n)
+	}
+	// Die Uhr springt zurück, A wäre seinem Ablauf nach noch gültig.
+	back := challengeNow.Add(challengeTTL - time.Second)
+	if ch.valid(a, purposeLogin, "", back) {
+		t.Error("A nach dem Rücksprung gültig")
+	}
+	if ch.consume(a, purposeLogin, "", back) {
+		t.Error("A nach dem Rücksprung erneut verbraucht")
+	}
+	// Ein danach ausgegebenes Token geht.
+	fresh := ch.issue(purposeLogin, "", afterA)
+	if !ch.valid(fresh, purposeLogin, "", afterA) || !ch.consume(fresh, purposeLogin, "", afterA) {
+		t.Error("ein neues Token nach dem Aufräumen gilt nicht")
 	}
 }
 

@@ -27,7 +27,9 @@ import (
 //
 // Einmalig: Verbraucht wird erst nach der geprüften Anlage bzw. Anmeldung
 // (consume); die Menge „verbraucht“ hält je Zufallsteil den Ablauf und
-// räumt beim Eintragen Abgelaufenes weg. Ab maxConsumed Einträgen wird
+// räumt beim Eintragen Abgelaufenes weg (ein Token, das nicht später
+// abläuft als das späteste weggeräumte, gilt danach nie mehr – auch nach
+// einem Rücksprung der Uhr nicht). Ab maxConsumed Einträgen wird
 // nichts mehr verbraucht – jeder Erfolg scheitert dann (Fehlschlag in die
 // sichere Richtung; füllen kann die Menge nur, wer gültige Passkeys hat).
 // Kein Zustand je ausgegebenem Token: Wer nur Optionen abruft, füllt nichts.
@@ -64,6 +66,13 @@ type challenges struct {
 
 	mu       sync.Mutex
 	consumed map[[challengeNonceLen]byte]time.Time // Zufallsteil → Ablauf
+	// prunedUpTo: der späteste Ablauf aller weggeräumten Einträge. Ein
+	// Token, das nicht später abläuft, gilt nie mehr – es könnte ein
+	// weggeräumtes, verbrauchtes sein, das nach einem Rücksprung der Uhr
+	// wieder gültig aussähe. Preis: Nach einem Rücksprung um mehr als
+	// challengeTTL scheitern Passkeys, bis die Uhr aufgeholt hat (sichere
+	// Richtung; das Passwort geht weiter).
+	prunedUpTo time.Time
 }
 
 // challengesByCore: eine Menge je Core (im Programm gibt es genau einen; in
@@ -103,14 +112,23 @@ func (ch *challenges) issue(p challengePurpose, binding string, now time.Time) s
 // MAC über Bindung binding), noch nicht abgelaufen (now < Ablauf) und noch
 // nicht verbraucht. Verbraucht nichts.
 func (ch *challenges) valid(token string, p challengePurpose, binding string, now time.Time) bool {
-	nonce, _, ok := ch.open(token, p, binding, now)
+	nonce, expiry, ok := ch.open(token, p, binding, now)
 	if !ok {
 		return false
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
+	return !ch.usedLocked(nonce, expiry)
+}
+
+// usedLocked: das Token mit Zufallsteil nonce und Ablauf expiry ist
+// verbraucht – in der Menge oder womöglich schon weggeräumt (unter mu).
+func (ch *challenges) usedLocked(nonce [challengeNonceLen]byte, expiry time.Time) bool {
+	if !expiry.After(ch.prunedUpTo) {
+		return true
+	}
 	_, used := ch.consumed[nonce]
-	return !used
+	return used
 }
 
 // consume verbraucht token – erst nach der geprüften Anlage bzw.
@@ -125,14 +143,18 @@ func (ch *challenges) consume(token string, p challengePurpose, binding string, 
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	if _, used := ch.consumed[nonce]; used {
+	if ch.usedLocked(nonce, expiry) {
 		return false
 	}
 	// Abgelaufene Einträge sind ohnehin ungültig (open prüft den Ablauf
-	// vor der Menge) – weg damit. Höchstens maxConsumed Schritte.
+	// vor der Menge) – weg damit, ihr Ablauf hebt prunedUpTo. Höchstens
+	// maxConsumed Schritte.
 	for n, exp := range ch.consumed {
 		if !now.Before(exp) {
 			delete(ch.consumed, n)
+			if exp.After(ch.prunedUpTo) {
+				ch.prunedUpTo = exp
+			}
 		}
 	}
 	if len(ch.consumed) >= maxConsumed {
