@@ -2062,3 +2062,68 @@ test('Passkey anlegen: Ablehnungen – Passwort falsch, Abbruch im Browser, Serv
   await settle();
   assert.equal(h.gets('passkey_list').length, before + 1, 'Server-Ablehnung: Liste neu');
 });
+
+test('Passkey anlegen: Liste neu nur nach Ablehnungen, die sie geändert haben können', async () => {
+  const att = { rawId: Uint8Array.of(1).buffer, response: { clientDataJSON: Uint8Array.of(1).buffer, attestationObject: Uint8Array.of(2).buffer } };
+  const wa = webauthnGlobals(() => Promise.resolve(att));
+  const h = passkeyHarness({ globals: wa.globals });
+  h.store.init(ADMIN);
+  // Schritt 1: Passwort, Sperre, beschäftigt, Name - die Liste ist dieselbe.
+  for (const [status, code] of [[403, 'password'], [429, 'blocked'], [503, 'busy'], [400, 'label']]) {
+    h.routes.passkey_register_options = () => reply(status, { ok: false, code });
+    const before = h.gets('passkey_list').length;
+    const r = await h.store.preparePasskey('iPhone', 'x');
+    assert.equal(r.code, code);
+    await settle();
+    assert.equal(h.gets('passkey_list').length, before, `${code}: kein Nachladen`);
+  }
+  // Höchstzahl, schon vorhanden, aus: nachladen.
+  for (const code of ['passkey_limit', 'passkey_exists', 'passkey_off']) {
+    h.routes.passkey_register_options = () => reply(409, { ok: false, code });
+    const before = h.gets('passkey_list').length;
+    await h.store.preparePasskey('iPhone', 'x');
+    await settle();
+    assert.equal(h.gets('passkey_list').length, before + 1, `${code}: nachladen`);
+  }
+  // Schritt 2: Der Browser hat schon angelegt - jede Ablehnung lädt neu.
+  h.routes.passkey_register = () => reply(400, { ok: false, code: 'passkey_invalid' });
+  const before = h.gets('passkey_list').length;
+  const r = await h.store.createPasskey(CREATE_OPTIONS, 'iPhone');
+  assert.equal(r.code, 'passkey_invalid');
+  await settle();
+  assert.equal(h.gets('passkey_list').length, before + 1);
+});
+
+test('Passkey löschen: Satz des Servers vor dem Satz zum code, ohne JSON der HTTP-Fehler mit Status', async () => {
+  const h = passkeyHarness();
+  h.store.init(ADMIN);
+  await h.store.loadPasskeys();
+  for (const [answer, text] of [
+    // Dieselbe Reihenfolge mit ok:false (200) und als HTTP-Fehler.
+    [[200, { ok: false, code: 'not_found', message: 'Satz des Servers.' }], 'Satz des Servers.'],
+    [[404, { ok: false, code: 'not_found', message: 'Satz des Servers.' }], 'Satz des Servers.'],
+    [[200, { ok: false, code: 'not_found' }], 'Diesen Passkey gibt es nicht mehr.'],
+    [[404, { ok: false, code: 'not_found' }], 'Diesen Passkey gibt es nicht mehr.'],
+    [[200, { ok: false, code: 'unbekannt' }], 'Fehler.'],
+    [[502, 'Bad gateway'], 'Fehler (HTTP 502): Bad gateway'],
+    [[500, { ok: false, code: 'unbekannt' }], 'Fehler (HTTP 500).']
+  ]) {
+    h.routes.passkey_delete = () => reply(answer[0], answer[1]);
+    const r = await h.store.confirmNow(h.store.deletePasskey('pk2'));
+    assert.deepEqual(plain(r), { ok: false, text, kind: 'error' }, JSON.stringify(answer));
+  }
+});
+
+test('Passkey löschen: Der Eintrag verschwindet sofort aus der Liste, auch ohne Nachladen', async () => {
+  const h = passkeyHarness();
+  h.store.init(ADMIN);
+  h.store.start();
+  await h.store.loadPasskeys();
+  h.routes.passkey_delete = () => reply(200, { ok: true, ended_own_session: true });
+  const before = h.gets('passkey_list').length;
+  const res = await h.store.confirmNow(h.store.deletePasskey('pk1'));
+  assert.equal(res.ok, true);
+  await settle();
+  assert.equal(h.gets('passkey_list').length, before, 'abgemeldet: kein Nachladen');
+  assert.deepEqual(plain(h.s().passkeys.list.map((e) => e.id)), ['pk2']);
+});

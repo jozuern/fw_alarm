@@ -1229,16 +1229,22 @@
     passkey_off: 'Passkeys sind auf diesem Server gerade nicht möglich.'
   };
 
+  // Ablehnungen, nach denen sich die Liste geändert haben kann (Höchstzahl,
+  // schon vorhanden, aus) - dann nachladen. Nach password/blocked/busy/label
+  // ist die Liste dieselbe.
+  const PASSKEY_RELOAD_CODES = ['passkey_limit', 'passkey_exists', 'passkey_off'];
+
   // Ergebnis von FW.passkey.prepare/create als {ok, text, kind, code}. Ein
-  // Abbruch im Browser ist kein Fehler (kind info). Hat der Server
-  // abgelehnt, kann sich die Liste geändert haben (Höchstzahl, aus) -
-  // nachladen.
-  function passkeyOutcome(res, okText) {
+  // Abbruch im Browser ist kein Fehler (kind info). afterCreate: Der Browser
+  // hat schon angelegt - jede Antwort außer Abbruch und Abmeldung (auch eine
+  // unklare) kann die Liste geändert haben.
+  function passkeyOutcome(res, okText, afterCreate) {
     if (res && res.ok) return outcome(true, okText, 'ok');
     const code = res && typeof res.code === 'string' ? res.code : 'error';
     const kind = code === 'browser' && res.error === 'NotAllowedError' ? 'info'
       : (code === 'timeout' || code === 'network' ? 'warn' : 'error');
-    if (code !== 'browser' && code !== 'auth') loadPasskeys();
+    const reload = afterCreate ? (code !== 'browser' && code !== 'auth') : PASSKEY_RELOAD_CODES.includes(code);
+    if (reload) loadPasskeys();
     return Object.assign(outcome(false, (res && res.message) || 'Fehler.', kind), { code });
   }
 
@@ -1259,7 +1265,7 @@
     if (!FW.passkey) return Promise.resolve(passkeyMissing());
     const name = String(label || '').trim();
     return FW.passkey.create(publicKey, name).then((res) => {
-      const out = passkeyOutcome(res, `Passkey „${name}“ angelegt.`);
+      const out = passkeyOutcome(res, `Passkey „${name}“ angelegt.`, true);
       if (out.ok) {
         loadPasskeys();
         refreshLog();
@@ -1287,24 +1293,35 @@
     return openConfirm({ title: q.title, text: q.text, confirmLabel: 'Ja, löschen', hold: false, onConfirm: run });
   }
 
+  // Satz zu einer Ablehnung des Löschens: der des Servers, sonst der zum
+  // code; '' = keiner (dann der allgemeine Text).
+  function deleteRefusalText(data) {
+    if (!data || typeof data !== 'object') return '';
+    const message = typeof data.message === 'string' ? data.message : '';
+    const code = typeof data.code === 'string' ? data.code : '';
+    return message || PASSKEY_DELETE_TEXT[code] || '';
+  }
+
   async function removePasskey(entry) {
     let failed = true;
     busyUp();
     try {
       const data = await api.post({ action: 'passkey_delete', id: String(entry.id) });
-      if (!data.ok) return outcome(false, data.message || PASSKEY_DELETE_TEXT[data.code] || 'Fehler.', 'error');
+      if (!data.ok) return outcome(false, deleteRefusalText(data) || 'Fehler.', 'error');
       failed = false;
+      // Gleich aus der Liste - auch wenn danach kein Nachladen folgt
+      // (eigene Sitzung beendet).
+      if (Array.isArray(state.passkeys.list)) {
+        setPasskeys({ list: state.passkeys.list.filter((e) => !(e && String(e.id) === String(entry.id))) });
+      }
       if (data.ended_own_session === true) {
         handleAuthLoss();
         return outcome(true, `Passkey „${entry.label}“ gelöscht – du bist abgemeldet.`, 'ok');
       }
       return outcome(true, `Passkey „${entry.label}“ gelöscht.`, 'ok');
     } catch (err) {
-      const data = err instanceof api.ApiError ? err.data : null;
-      const code = data && typeof data.code === 'string' ? data.code : '';
-      if (err instanceof api.ApiError && err.kind === 'http' && (PASSKEY_DELETE_TEXT[code] || err.message)) {
-        return outcome(false, PASSKEY_DELETE_TEXT[code] || err.message, 'error');
-      }
+      const text = err instanceof api.ApiError && err.kind === 'http' ? deleteRefusalText(err.data) : '';
+      if (text) return outcome(false, text, 'error');
       return outcome(false, api.errorText(err), api.errorKind(err));
     } finally {
       busyDown();

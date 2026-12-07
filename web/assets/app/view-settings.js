@@ -249,19 +249,11 @@
     </${ui.Group}>`;
   }
 
-  // Wert der Zeile „Passkeys“: Anzahl der sichtbaren (beim Admin beider
-  // Konten), „aus“, solange der Server keine Passkeys anbietet.
-  function passkeyCount(p) {
-    if (p.enabled === false) return 'aus';
-    if (!Array.isArray(p.list)) return p.error ? 'nicht geladen' : '…';
-    return String(p.list.length);
-  }
-
   // Abmelden: während eines Versands abgelehnt (ui.logout) - der Grund steht an der Zeile.
   function AccountGroup() {
     const user = store.useStore((s) => s.user);
     const readOnly = store.useStore((s) => s.readOnly);
-    const passkeys = store.useStore((s) => passkeyCount(s.passkeys));
+    const passkeys = L.passkeyCount(store.useStore((s) => s.passkeys));
     const [msg, setMsg] = useState(null);
     const show = useShow(setMsg);
     const out = () => {
@@ -270,7 +262,7 @@
     };
     return html`<${ui.Group} header="Konto" class="set-g-account">
       <${ui.Row} id="set-account" label="Angemeldet als" value=${`${user || '–'} · ${readOnly ? 'nur lesen' : 'Admin'}`}/>
-      <${ui.Row} id="set-passkeys" label="Passkeys" value=${passkeys} href="#/einstellungen/passkeys"/>
+      <${ui.Row} id="set-passkeys" label="Passkeys" value=${passkeys.text} tone=${passkeys.tone} href="#/einstellungen/passkeys"/>
       <${ui.Row} id="set-logout" class="set-action" label="Abmelden" chevron=${false} onClick=${out}>
         <${ui.Msg} msg=${msg} class="set-msg"/>
       </${ui.Row}>

@@ -329,3 +329,27 @@ test('Box-Details: verworfene Auslösungen nur, wenn es welche gab - grau, kein 
     keysSummary: null, keysCorrupt: '', demoOn: false, deviceHint: '', mismatchMs: 0, readOnly: false });
   assert.deepEqual(plain(h), []);
 });
+
+test('Passkeys: Datum, Zeilen der Liste, Anzahl in „Passkeys“', () => {
+  // 2026-12-07 10:15 UTC = 11:15 Berlin; 23:30 UTC = 00:30 am Folgetag in Berlin.
+  const e = Date.UTC(2026, 11, 7, 10, 15) / 1000;
+  assert.equal(L.fmtDate(e), '07.12.2026');
+  assert.equal(L.fmtDate(Date.UTC(2026, 11, 7, 23, 30) / 1000), '08.12.2026');
+  assert.deepEqual(plain(L.passkeyDates({ created_at: e, last_used_at: e }, e + 60)),
+    { created: 'angelegt am 07.12.2026', used: 'zuletzt benutzt heute 11:15 Uhr' });
+  assert.equal(L.passkeyDates({ created_at: e, last_used_at: e }, e + 86400).used, 'zuletzt benutzt gestern 11:15 Uhr');
+  assert.equal(L.passkeyDates({ created_at: e, last_used_at: e }, e + 3 * 86400).used, 'zuletzt benutzt 07.12. 11:15 Uhr');
+  assert.deepEqual(plain(L.passkeyDates({ created_at: 0, last_used_at: 0 }, e)),
+    { created: 'angelegt: unbekannt', used: 'noch nie benutzt' });
+  assert.deepEqual(plain(L.passkeyDates({}, e)), { created: 'angelegt: unbekannt', used: 'noch nie benutzt' });
+
+  const two = [{ id: 'a' }, { id: 'b' }];
+  assert.deepEqual(plain(L.passkeyCount({ list: null, enabled: null, error: '' })), { text: '…', tone: '' });
+  assert.deepEqual(plain(L.passkeyCount({ list: null, enabled: null, error: 'x' })), { text: 'nicht geladen', tone: 'unknown' });
+  assert.deepEqual(plain(L.passkeyCount({ list: two, enabled: true, error: '' })), { text: '2', tone: '' });
+  assert.deepEqual(plain(L.passkeyCount({ list: [], enabled: true, error: '' })), { text: '0', tone: '' });
+  // Nachladen gescheitert: der alte Stand grau, nie wie ein frischer Wert.
+  assert.deepEqual(plain(L.passkeyCount({ list: two, enabled: true, error: 'x' })), { text: '2 (nicht aktualisiert)', tone: 'unknown' });
+  assert.deepEqual(plain(L.passkeyCount({ list: [], enabled: false, error: '' })), { text: 'aus', tone: '' });
+  assert.deepEqual(plain(L.passkeyCount(null)), { text: '…', tone: '' });
+});

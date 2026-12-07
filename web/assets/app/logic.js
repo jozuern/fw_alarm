@@ -1374,6 +1374,18 @@
     return { created, used };
   }
 
+  // Wert der Zeile „Passkeys“ (Einstellungen → Konto) als {text, tone}:
+  // Anzahl der sichtbaren (beim Admin beider Konten), „aus“, solange der
+  // Server keine Passkeys anbietet. Scheiterte das letzte Laden, steht eine
+  // alte Liste grau als „nicht aktualisiert“ da – nie wie ein frischer Wert.
+  function passkeyCount(p) {
+    const s = p || {};
+    if (s.enabled === false) return { text: 'aus', tone: '' };
+    if (!Array.isArray(s.list)) return s.error ? { text: 'nicht geladen', tone: 'unknown' } : { text: '…', tone: '' };
+    if (s.error) return { text: `${s.list.length} (nicht aktualisiert)`, tone: 'unknown' };
+    return { text: String(s.list.length), tone: '' };
+  }
+
   // Frage vor dem Löschen. showAccount: der Admin (sieht beide Konten). Der
   // Passkey dieser Sitzung: Das Löschen meldet ab.
   function passkeyDeleteQuestion(e, showAccount) {
@@ -1437,6 +1449,6 @@
     failReason, whatOf, UNREACHED_MAX_AGE_MS, validateUnreached, validateSendMarker, sendMarkerNote, buildUnreached,
     durationLabel, volWords, recipientView, muteQuestion, alarmQuestion, muteShortenImpact, muteShortenQuestion, armTimeoutFor, expectDemoOf,
     browserAlertFor,
-    fmtDate, passkeyAccount, passkeyDates, passkeyDeleteQuestion
+    fmtDate, passkeyAccount, passkeyDates, passkeyCount, passkeyDeleteQuestion
   };
 })(typeof window !== 'undefined' ? window : globalThis);
