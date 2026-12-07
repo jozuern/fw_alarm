@@ -1165,3 +1165,28 @@ func TestPasskeyRPHint(t *testing.T) {
 		t.Errorf("brauchbar: %d Hinweise", n)
 	}
 }
+
+// Der Hinweis zu einer unbrauchbaren public_base_url nennt die Adresse – als
+// eine Zeile (textde.OneLine): Er landet im Journal, in check-config und als
+// hint= in health, die root im Terminal liest. Steuer- und Bidi-Zeichen
+// werden Leerzeichen.
+func TestPasskeyRPHintOneLine(t *testing.T) {
+	c := mustParse(t, tomlFile(map[string]string{"public_base_url": `"http://a\u001b[2J\nb‮c\u0085.example "`}))
+	var hint string
+	for _, w := range c.Warnings() {
+		if strings.Contains(w, "Passkeys") {
+			hint = w
+		}
+	}
+	if hint == "" {
+		t.Fatal("kein Hinweis")
+	}
+	if want := "public_base_url „http://a [2J b c .example “ taugt nicht"; !strings.Contains(hint, want) {
+		t.Errorf("Hinweis %q, erwartet darin %q", hint, want)
+	}
+	for _, r := range hint {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == 0x2028 || r == 0x202e {
+			t.Errorf("Hinweis enthält %U: %q", r, hint)
+		}
+	}
+}

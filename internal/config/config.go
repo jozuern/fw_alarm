@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"fwalarm/internal/model"
+	"fwalarm/internal/textde"
 )
 
 // Config hält einen geladenen Stand. Er wird nach dem Laden nicht mehr
@@ -404,9 +405,11 @@ func (c *Config) PasskeyRP() (PasskeyRP, bool) {
 }
 
 // Warnings nennt, was an der Datei nicht stimmt, ohne sie fehlerhaft zu
-// machen – ohne einen Wert, nur Schlüssel (kein Hash, kein Token, kein Key).
-// Die Probe-Sperre wird am Zeitpunkt des Ladens gemessen. Leer = nichts zu
-// melden.
+// machen – nie einen geheimen Wert (kein Hash, kein Token, kein Key), nur
+// Schlüssel, Zahlen und die Adresse public_base_url; diese als eine Zeile
+// (textde.OneLine), denn die Hinweise landen im Journal, in check-config
+// und als hint= in health. Die Probe-Sperre wird am Zeitpunkt des Ladens
+// gemessen. Leer = nichts zu melden.
 func (c *Config) Warnings() []string {
 	at := c.loadedAt
 	if at.IsZero() {
@@ -458,7 +461,7 @@ func (c *Config) Warnings() []string {
 	}
 	if c.PublicBaseURL != "" {
 		if _, ok := c.PasskeyRP(); !ok {
-			w = append(w, fmt.Sprintf("public_base_url „%s“ taugt nicht für Passkeys (nur https://<Name> oder http://localhost) – Anmelden mit Passkey ist aus", c.PublicBaseURL))
+			w = append(w, fmt.Sprintf("public_base_url „%s“ taugt nicht für Passkeys (nur https://<Name> oder http://localhost) – Anmelden mit Passkey ist aus", textde.OneLine(c.PublicBaseURL)))
 		}
 	}
 	if !path.IsAbs(c.StateDir) && !filepath.IsAbs(c.StateDir) {
