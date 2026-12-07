@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"fwalarm/internal/textde"
 )
 
 // b64n: base64url (ohne Füllzeichen) von n Bytes, alle gleich seed – für
@@ -408,5 +410,34 @@ func TestMaskCredential(t *testing.T) {
 		if got := MaskCredential(in); got != want {
 			t.Errorf("MaskCredential(%q) = %q, erwartet %q", in, got, want)
 		}
+	}
+}
+
+// Namen neuer Passkeys (Sicherheits-Durchsicht C-I1): wie ValidLabel, aber
+// ohne Zeichen, die die Anzeige verdrehen oder unsichtbar sind – sie kommen
+// vom Lese-Konto und stehen beim Admin roh in der Liste. ValidLabel selbst
+// (Prüfung gespeicherter Dateien) bleibt, wie es ist.
+func TestValidPasskeyLabel(t *testing.T) {
+	for _, ok := range []string{"iPhone", "iPad von Jürgen", "PC (Wache 2)", "Handy 🚒", strings.Repeat("ä", 40)} {
+		if !ValidPasskeyLabel(ok) {
+			t.Errorf("%q abgelehnt", ok)
+		}
+	}
+	for _, bad := range []string{
+		"", strings.Repeat("a", 41), "a\x00b", "a\tb", "a\x7fb", "a\u0085b", "\xff",
+		"iPhone\u202e", "\u202dPC", "a\u2066b\u2069", "a\u061cb", "a\u200eb", "a\u200fb", // Bidi_Control
+		"a\u200bb", "a\u200cb", "a\u200db", "a\ufeffb", // unsichtbar
+		"a\u2028b", "a\u2029b", // Zeilen- und Absatztrenner
+	} {
+		if ValidPasskeyLabel(bad) {
+			t.Errorf("%q angenommen", bad)
+		}
+		if bad != "" && bad != strings.Repeat("a", 41) && bad != "\xff" && textde.OneLine(bad) == bad && !strings.ContainsAny(bad, "\u200b\u200c\u200d\ufeff") {
+			t.Errorf("%q: OneLine ließe es stehen – nicht dieselbe Menge", bad)
+		}
+	}
+	// Was ValidLabel schon nahm, bleibt für gespeicherte Dateien gültig.
+	if !ValidLabel("iPhone\u202e") {
+		t.Error("ValidLabel verschärft – gespeicherte Dateien würden ungültig")
 	}
 }

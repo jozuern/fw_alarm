@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"fwalarm/internal/textde"
 )
 
 // Target ist ein Empfänger, an den JETZT alarmiert würde (PHP: ein Eintrag
@@ -55,6 +57,29 @@ func ValidLabel(s string) bool {
 		n++
 	}
 	return n >= 1 && n <= 40
+}
+
+// ValidPasskeyLabel: Name eines NEUEN Passkeys (Sicherheits-Durchsicht
+// C-I1) – ValidLabel und dazu keines der Zeichen, die textde.OneLine
+// ersetzt (C0, DEL, C1, U+2028/U+2029, Bidi_Control wie U+202E), und keine
+// unsichtbaren Zeichen der Breite null (U+200B–U+200D, U+FEFF): Der Name
+// kommt auch vom Lese-Konto und steht beim Admin roh in der Liste und im
+// Verlauf – er darf nichts verdrehen oder verstecken. Damit sind auch
+// Emoji-Folgen mit Verbinder (U+200D) ausgeschlossen; einzelne Emoji gehen.
+// Nur für die Eingabe (dashboard_api.php): Gespeicherte Dateien prüft
+// weiter ValidLabel – sonst würde ein früher angenommener Name eine
+// vorhandene passkeys.json ungültig machen. Empfängernamen bleiben bei
+// ValidLabel: Sie gibt nur der Admin ein, und state.json prüft sie ebenso.
+func ValidPasskeyLabel(s string) bool {
+	if !ValidLabel(s) {
+		return false
+	}
+	for _, r := range s {
+		if textde.Unsafe(r) || r >= 0x200b && r <= 0x200d || r == 0xfeff {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalizePhone: Telefonnummer eines Empfängers (nur Anzeige). Liefert die

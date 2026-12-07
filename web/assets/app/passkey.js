@@ -51,7 +51,7 @@
     password: 'Passwort falsch.',
     blocked: TEXT.blocked,
     busy: 'Gerade zu viele Anmeldungen gleichzeitig – bitte in ein paar Sekunden noch einmal versuchen.',
-    label: 'Name ungültig – 1 bis 40 Zeichen.',
+    label: 'Name ungültig – 1 bis 40 Zeichen, ohne Steuer- und unsichtbare Zeichen.',
     passkey_limit: 'Höchstzahl erreicht – erst einen Passkey löschen.',
     passkey_exists: 'Diesen Passkey gibt es schon.',
     passkey_invalid: 'Der Server hat den Passkey nicht angenommen – nichts angelegt.',

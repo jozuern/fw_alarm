@@ -55,9 +55,16 @@ func OutageDuration(minutes int) string {
 func OneLine(s string) string { return strings.Map(terminalSafe, s) }
 
 func terminalSafe(r rune) rune {
-	switch {
-	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f, r == 0x2028, r == 0x2029, unicode.Is(unicode.Bidi_Control, r):
+	if Unsafe(r) {
 		return ' '
 	}
 	return r
+}
+
+// Unsafe: r ist eines der Zeichen, die OneLine ersetzt – C0, DEL, C1,
+// U+2028/U+2029 und alle unicode.Bidi_Control-Zeichen. Auch die Prüfung
+// der Namen neuer Passkeys lehnt sie ab (model.ValidPasskeyLabel).
+func Unsafe(r rune) bool {
+	return r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f || r == 0x2028 || r == 0x2029 ||
+		unicode.Is(unicode.Bidi_Control, r)
 }

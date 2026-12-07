@@ -431,7 +431,7 @@ for (const [answer, code, message] of [
   [[403, { ok: false, code: 'password' }], 'password', 'Passwort falsch.'],
   [[429, { ok: false, code: 'blocked' }], 'blocked', 'Zu viele Fehlversuche von dieser Adresse – bitte später erneut versuchen.'],
   [[503, { ok: false, code: 'busy' }], 'busy', 'Gerade zu viele Anmeldungen gleichzeitig – bitte in ein paar Sekunden noch einmal versuchen.'],
-  [[400, { ok: false, code: 'label' }], 'label', 'Name ungültig – 1 bis 40 Zeichen.'],
+  [[400, { ok: false, code: 'label' }], 'label', 'Name ungültig – 1 bis 40 Zeichen, ohne Steuer- und unsichtbare Zeichen.'],
   [[409, { ok: false, code: 'passkey_limit' }], 'passkey_limit', 'Höchstzahl erreicht – erst einen Passkey löschen.'],
   [[409, { ok: false, code: 'passkey_off' }], 'passkey_off', 'Passkeys sind auf diesem Server gerade nicht möglich.'],
   [[429, { ok: false, code: 'too_many' }], 'too_many', 'Zu viele neue Passkeys von dieser Adresse in der letzten Stunde – bitte später noch einmal versuchen.'],

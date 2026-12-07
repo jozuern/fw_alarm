@@ -949,3 +949,21 @@ func TestPasskeyRegisterCap(t *testing.T) {
 		t.Errorf("%d Einträge im Verlauf, erwartet %d", n, 2*passkeyRegisterCap+1)
 	}
 }
+
+// Namen neuer Passkeys ohne Zeichen, die die Anzeige verdrehen oder
+// unsichtbar sind (Sicherheits-Durchsicht C-I1, model.ValidPasskeyLabel):
+// 400 label bei den Optionen und bei der Anlage, nichts angelegt.
+func TestPasskeyLabelCharacters(t *testing.T) {
+	b := pkBench(t)
+	reader := b.reader()
+	for _, label := range []string{"iPhone\u202e", "a\u200bb", "a\u2028b"} {
+		a, _ := reader.pkOptions(label, pkReaderPass)
+		wantCode(t, a, 400, codeLabel)
+	}
+	_, pk := reader.pkOptions("iPhone", pkReaderPass)
+	wantCode(t, reader.pkRegister(webauthntest.New(webauthn.AlgES256), "iPhone\u202e", pk["challenge"].(string)), 400, codeLabel)
+	if n := len(b.stored()); n != 0 {
+		t.Errorf("%d gespeichert", n)
+	}
+	reader.pkAdd("Handy 🚒", pkReaderPass)
+}

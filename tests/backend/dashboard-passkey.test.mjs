@@ -216,6 +216,17 @@ describe('Anmelden mit Passkey – abgelehnt', () => {
   });
 });
 
+describe('Name eines Passkeys', () => {
+  it('Zeichen, die die Anzeige verdrehen oder unsichtbar sind: 400 label, nichts angelegt', async () => {
+    for (const label of ['iPhone\u202e', 'a\u200bb', 'a\u2028b']) {
+      assert.deepEqual(await admin.post({ action: 'passkey_register_options', label, password: ADMIN.password }),
+        { ok: false, code: 'label', http: 400 }, JSON.stringify(label));
+    }
+    assert.deepEqual(await listOf(admin), []);
+    await registered(admin, 'Handy 🚒');
+  });
+});
+
 describe('Passwortwechsel', () => {
   it('entwertet die Passkeys des Kontos: Anmeldung 401, Liste valid:false, excludeCredentials nur mit gültigen', async () => {
     const old = await registered(admin);

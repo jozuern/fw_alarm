@@ -171,7 +171,7 @@ func handlePasskeyRegisterOptions(x *Ctx) {
 		return
 	}
 	role := x.Sess.Role
-	if !model.ValidLabel(model.TrimPHP(x.Form.Get("label"))) {
+	if !model.ValidPasskeyLabel(model.TrimPHP(x.Form.Get("label"))) {
 		passkeyRefused(x, http.StatusBadRequest, codeLabel)
 		return
 	}
@@ -279,7 +279,7 @@ func handlePasskeyRegister(x *Ctx) {
 		return
 	}
 	role, label := x.Sess.Role, model.TrimPHP(x.Form.Get("label"))
-	if !model.ValidLabel(label) {
+	if !model.ValidPasskeyLabel(label) {
 		passkeyRefused(x, http.StatusBadRequest, codeLabel)
 		return
 	}
