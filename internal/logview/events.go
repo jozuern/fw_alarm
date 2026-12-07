@@ -180,5 +180,6 @@ var Events = map[string]Event{
 func passkey() Event {
 	return Event{Cat: catSystem, Admin: true, Fields: []Field{
 		fieldBy, str("account", "account"), fieldLabel, str("credential", "credential"),
+		optional(str("ip", "ip")), // Adresse des Absenders – seit der Sicherheits-Durchsicht (C-L2)
 	}}
 }

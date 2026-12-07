@@ -38,6 +38,12 @@ test('Passkey angelegt und entfernt', () => {
   assert.equal(d({ event: 'passkey_removed', by: 'admin', account: 'admin', label: 'PC' }).text,
     'Passkey „PC“ des Admins entfernt (von admin)');
   assert.ok(L.logMatches({ event: 'passkey_added', account: 'admin', label: 'iPhone', by: 'admin' }, 'iphone'));
+  // Seit der Sicherheits-Durchsicht mit der Adresse des Absenders.
+  assert.equal(d({ event: 'passkey_added', by: 'leser', ip: '198.51.100.7', account: 'readonly', label: 'Handy' }).text,
+    'Passkey „Handy“ für das Lese-Konto angelegt (von leser, 198.51.100.7)');
+  assert.equal(d({ event: 'passkey_removed', by: 'admin', ip: '2001:db8::1', account: 'readonly', label: 'Handy' }).text,
+    'Passkey „Handy“ des Lese-Kontos entfernt (von admin, 2001:db8::1)');
+  assert.ok(L.logMatches({ event: 'passkey_added', account: 'readonly', label: 'Handy', by: 'leser', ip: '198.51.100.7' }, '198.51.100.7'));
 });
 
 // Zwei Ereignisse schreibt nur der Go-Server (die Texte stimmen für beide

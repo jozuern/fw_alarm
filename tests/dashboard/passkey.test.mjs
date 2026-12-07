@@ -434,6 +434,7 @@ for (const [answer, code, message] of [
   [[400, { ok: false, code: 'label' }], 'label', 'Name ungültig – 1 bis 40 Zeichen.'],
   [[409, { ok: false, code: 'passkey_limit' }], 'passkey_limit', 'Höchstzahl erreicht – erst einen Passkey löschen.'],
   [[409, { ok: false, code: 'passkey_off' }], 'passkey_off', 'Passkeys sind auf diesem Server gerade nicht möglich.'],
+  [[429, { ok: false, code: 'too_many' }], 'too_many', 'Zu viele neue Passkeys von dieser Adresse in der letzten Stunde – bitte später noch einmal versuchen.'],
   [[200, { ok: false, code: 'emergency', message: 'Fehler: Notbetrieb – X.' }], 'emergency', 'Fehler: Notbetrieb – X.'],
 ]) {
   test(`prepare abgelehnt: ${code}`, async () => {
@@ -483,11 +484,12 @@ test('create: null vom Browser = abgebrochen, nichts gesendet', async () => {
   assert.equal(calls.length, 0);
 });
 
-test('create: Server lehnt ab (passkey_exists, passkey_invalid)', async () => {
+test('create: Server lehnt ab (passkey_exists, passkey_invalid, too_many)', async () => {
   const att = { rawId: bytes(1), response: { clientDataJSON: bytes(1), attestationObject: bytes(2) } };
-  for (const [code, message] of [['passkey_exists', 'Diesen Passkey gibt es schon.'],
-    ['passkey_invalid', 'Der Server hat den Passkey nicht angenommen – nichts angelegt.']]) {
-    const { P } = bench({ answers: { passkey_register: [[code === 'passkey_exists' ? 409 : 400, { ok: false, code }]] }, create: () => Promise.resolve(att) });
+  for (const [code, message, status] of [['passkey_exists', 'Diesen Passkey gibt es schon.', 409],
+    ['passkey_invalid', 'Der Server hat den Passkey nicht angenommen – nichts angelegt.', 400],
+    ['too_many', 'Zu viele neue Passkeys von dieser Adresse in der letzten Stunde – nichts angelegt; bitte später noch einmal versuchen.', 429]]) {
+    const { P } = bench({ answers: { passkey_register: [[status, { ok: false, code }]] }, create: () => Promise.resolve(att) });
     assert.deepEqual(plain(await P.create(REGISTER_OPTIONS, 'iPhone')), { ok: false, code, message });
   }
 });

@@ -360,11 +360,11 @@ describe('Meldungen und Verlauf', () => {
     return r.fields.body.replace(STAMP, '');
   };
 
-  it('passkey_changed beim Anlegen und Löschen, login_success (eingeschaltet) mit "per Passkey"', async () => {
+  it('passkey_changed beim Anlegen, login_success (eingeschaltet) mit "per Passkey"', async () => {
     let mark = backend.bark.mark();
-    const { auth, id } = await registered(admin);
+    const { auth } = await registered(admin);
     let sent = await waitFor(() => toStatus(mark, 'Dashboard: Passkey')[0], 'Meldung "angelegt"');
-    assert.equal(bodyOf(sent), "Passkey 'iPhone' fuer Admin angelegt (von admin).");
+    assert.equal(bodyOf(sent), "Passkey 'iPhone' fuer Admin angelegt (von admin, 127.0.0.1).");
 
     assert.equal((await admin.post({ action: 'notify_set', type: 'login_success', key: 'enabled', value: '1' })).ok, true);
     mark = backend.bark.mark();
@@ -376,18 +376,45 @@ describe('Meldungen und Verlauf', () => {
     const reader = await session(backend, READER);
     sent = await waitFor(() => toStatus(mark, 'Dashboard: Anmeldung')[0], 'Meldung "Anmeldung" mit Passwort');
     assert.equal(bodyOf(sent), "Lese-Benutzer 'leser' hat sich angemeldet (von 127.0.0.1).", 'ohne "per Passkey"');
-    const theirs = await registered(reader, 'iPad', { password: READER.password });
+    await registered(reader, 'iPad', { password: READER.password });
     sent = await waitFor(() => toStatus(mark, 'Dashboard: Passkey')[0], 'Meldung "angelegt" (Lese-Konto)');
-    assert.equal(bodyOf(sent), "Passkey 'iPad' fuer Lese-Konto angelegt (von leser).");
+    assert.equal(bodyOf(sent), "Passkey 'iPad' fuer Lese-Konto angelegt (von leser, 127.0.0.1).");
+  });
 
-    mark = backend.bark.mark();
+  it('passkey_changed beim Löschen – je Konto sofort, solange in den letzten 10 min nichts gemeldet wurde', async () => {
+    const set = async (value) =>
+      assert.equal((await admin.post({ action: 'notify_set', type: 'passkey_changed', key: 'enabled', value })).ok, true);
+    await set('0'); // angelegt ohne Meldung: kein Fenster offen
+    const mine = await registered(admin);
+    const reader = await session(backend, READER);
+    const theirs = await registered(reader, 'iPad', { password: READER.password });
+    await settle();
+    await set('1');
+    const mark = backend.bark.mark();
     assert.equal((await admin.post({ action: 'passkey_delete', id: theirs.id })).ok, true);
-    assert.equal((await admin.post({ action: 'passkey_delete', id })).ok, true);
+    assert.equal((await admin.post({ action: 'passkey_delete', id: mine.id })).ok, true);
     await waitFor(() => toStatus(mark, 'Dashboard: Passkey').length === 2, 'zwei Meldungen "entfernt"');
     assert.deepEqual(toStatus(mark, 'Dashboard: Passkey').map(bodyOf).sort(), [
-      "Passkey 'iPad' fuer Lese-Konto entfernt (von admin).",
-      "Passkey 'iPhone' fuer Admin entfernt (von admin).",
+      "Passkey 'iPad' fuer Lese-Konto entfernt (von admin, 127.0.0.1).",
+      "Passkey 'iPhone' fuer Admin entfernt (von admin, 127.0.0.1).",
     ]);
+  });
+
+  it('das Lese-Konto legt zehnmal an und löscht: eine Meldung, alle 20 Einträge im Verlauf mit Adresse; der elfte neue Passkey 429 too_many', async () => {
+    const reader = await session(backend, READER);
+    const mark = backend.bark.mark();
+    for (let i = 0; i < 10; i += 1) {
+      const { id } = await registered(reader, 'iPad', { password: READER.password });
+      assert.equal((await reader.post({ action: 'passkey_delete', id })).ok, true);
+    }
+    assert.deepEqual(await reader.post({ action: 'passkey_register_options', label: 'iPad', password: READER.password }),
+      { ok: false, code: 'too_many', http: 429 });
+    await settle();
+    assert.equal(toStatus(mark, 'Dashboard: Passkey').length, 1, 'je Konto eine Meldung in 10 min');
+    const entries = (await admin.log('system')).filter((e) => e.event.startsWith('passkey_'));
+    assert.equal(entries.length, 20);
+    assert.ok(entries.every((e) => e.ip === '127.0.0.1' && e.by === 'leser'), JSON.stringify(entries[0]));
+    await registered(admin); // das Konto des Admins: frei
   });
 
   it('passkey_added und passkey_removed im Verlauf – nur für den Admin, Credential-ID gekürzt', async () => {
@@ -399,9 +426,9 @@ describe('Meldungen und Verlauf', () => {
     const short = (auth) => `${auth.credentialId.slice(0, 6)}…`;
     const entries = (await admin.log('system')).filter((e) => e.event.startsWith('passkey_'));
     assert.deepEqual(entries.map((e) => ({ ...e, at: 0 })).reverse(), [
-      { at: 0, event: 'passkey_added', by: 'admin', account: 'admin', label: 'iPhone', credential: short(mine.auth) },
-      { at: 0, event: 'passkey_added', by: 'leser', account: 'readonly', label: 'iPad', credential: short(theirs.auth) },
-      { at: 0, event: 'passkey_removed', by: 'admin', account: 'readonly', label: 'iPad', credential: short(theirs.auth) },
+      { at: 0, event: 'passkey_added', by: 'admin', account: 'admin', label: 'iPhone', credential: short(mine.auth), ip: '127.0.0.1' },
+      { at: 0, event: 'passkey_added', by: 'leser', account: 'readonly', label: 'iPad', credential: short(theirs.auth), ip: '127.0.0.1' },
+      { at: 0, event: 'passkey_removed', by: 'admin', account: 'readonly', label: 'iPad', credential: short(theirs.auth), ip: '127.0.0.1' },
     ]);
     const all = JSON.stringify(await admin.log('all'));
     for (const auth of [mine.auth, theirs.auth]) assert.equal(all.includes(auth.credentialId), false, 'nie die ganze Credential-ID');

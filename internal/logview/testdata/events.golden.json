@@ -1012,6 +1012,13 @@
         "path": "credential",
         "optional": false,
         "default": null
+      },
+      {
+        "name": "ip",
+        "type": "str",
+        "path": "ip",
+        "optional": true,
+        "default": null
       }
     ]
   },
@@ -1047,6 +1054,13 @@
         "type": "str",
         "path": "credential",
         "optional": false,
+        "default": null
+      },
+      {
+        "name": "ip",
+        "type": "str",
+        "path": "ip",
+        "optional": true,
         "default": null
       }
     ]

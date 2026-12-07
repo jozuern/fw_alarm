@@ -431,7 +431,7 @@ func TestPasskeyRegister(t *testing.T) {
 
 	ev := b.events(model.EvPasskeyAdded)
 	if len(ev) != 1 || ev[0].Str("by") != "admin" || ev[0].Str("account") != "admin" || ev[0].Str("label") != "iPhone" ||
-		ev[0].Str("credential") != cred[:6]+"…" {
+		ev[0].Str("credential") != cred[:6]+"…" || ev[0].Str("ip") != "192.0.2.1" {
 		t.Errorf("Verlauf: %v", ev)
 	}
 	for _, e := range ev {
@@ -446,7 +446,8 @@ func TestPasskeyRegister(t *testing.T) {
 	logOf := func(p person) string {
 		return b.serve(req("GET", "action=log_view&filter=system", nil, p.cookie)).Body.String()
 	}
-	if got := logOf(admin); !strings.Contains(got, `"event":"passkey_added"`) || !strings.Contains(got, `"credential":"`+cred[:6]) {
+	if got := logOf(admin); !strings.Contains(got, `"event":"passkey_added"`) || !strings.Contains(got, `"credential":"`+cred[:6]) ||
+		!strings.Contains(got, `"ip":"192.0.2.1"`) {
 		t.Errorf("Verlauf des Admins: %s", got)
 	}
 	if got := logOf(b.reader()); strings.Contains(got, "passkey_") {
@@ -455,7 +456,7 @@ func TestPasskeyRegister(t *testing.T) {
 
 	reqs := b.barkTake()
 	if len(reqs) != 1 || reqs[0].Key != "statuskey01" ||
-		!strings.HasSuffix(reqs[0].Fields.Get("body"), "Passkey 'iPhone' fuer Admin angelegt (von admin).") ||
+		!strings.HasSuffix(reqs[0].Fields.Get("body"), "Passkey 'iPhone' fuer Admin angelegt (von admin, 192.0.2.1).") ||
 		reqs[0].Fields.Get("level") != "passive" {
 		t.Errorf("Bark: %+v", reqs)
 	}
@@ -633,6 +634,7 @@ func TestPasskeyScope(t *testing.T) {
 	if got := session.pkListed(); len(got) != 1 || got[0]["current"] != true {
 		t.Errorf("current: %v", got)
 	}
+	b.clk.Advance(10 * time.Minute) // die Meldung zur Anlage ist länger her (notify: je Konto eine in 10 min)
 	a := admin.pkDo("action", "passkey_delete", "id", theirs.id)
 	if a.code != 200 || a.raw != `{"ok":true,"ended_own_session":false}` {
 		t.Errorf("Löschen: %d %s", a.code, a.raw)
@@ -648,11 +650,11 @@ func TestPasskeyScope(t *testing.T) {
 	}
 	ev := b.events(model.EvPasskeyRemoved)
 	if len(ev) != 1 || ev[0].Str("by") != "admin" || ev[0].Str("account") != "readonly" || ev[0].Str("label") != "Handy" ||
-		ev[0].Str("credential") != b64.EncodeToString(theirs.auth.CredentialID())[:6]+"…" {
+		ev[0].Str("credential") != b64.EncodeToString(theirs.auth.CredentialID())[:6]+"…" || ev[0].Str("ip") != "192.0.2.1" {
 		t.Errorf("Verlauf: %v", ev)
 	}
 	if reqs := b.barkTake(); len(reqs) != 1 ||
-		!strings.HasSuffix(reqs[0].Fields.Get("body"), "Passkey 'Handy' fuer Lese-Konto entfernt (von admin).") {
+		!strings.HasSuffix(reqs[0].Fields.Get("body"), "Passkey 'Handy' fuer Lese-Konto entfernt (von admin, 192.0.2.1).") {
 		t.Errorf("Bark: %+v", reqs)
 	}
 	wantCode(t, admin.pkDo("action", "passkey_delete", "id", theirs.id), 404, "not_found")
@@ -907,3 +909,43 @@ func TestPasskeyRegisterJournalRarely(t *testing.T) {
 type writerFunc func(p []byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// Höchstens passkeyRegisterCap neue Passkeys je Absender und Konto in
+// passkeyRegisterCapWindow (Sicherheits-Durchsicht C-L2): darüber 429
+// too_many – bei den Optionen vor dem Passwort (kein Versuch verbraucht)
+// und bei der Anlage vor der Prüfung. Das andere Konto desselben Absenders
+// trifft es nicht; nach einer Stunde geht es wieder. Gezählt wird nur, was
+// angelegt wurde; Löschen bleibt frei.
+func TestPasskeyRegisterCap(t *testing.T) {
+	b := pkBench(t)
+	admin, reader := b.admin(), b.reader()
+	for range passkeyRegisterCap - 1 {
+		k := reader.pkAdd("Handy", pkReaderPass)
+		if a := reader.pkDo("action", "passkey_delete", "id", k.id); a.code != 200 {
+			t.Fatalf("Löschen: %d %s", a.code, a.raw)
+		}
+	}
+	_, early := reader.pkOptions("Handy 2", pkReaderPass) // noch unter der Grenze
+	reader.pkAdd("Handy", pkReaderPass)                   // die letzte erlaubte
+	// Optionen von vorher, Anlage jetzt: abgelehnt, nichts angelegt.
+	wantCode(t, reader.pkRegister(webauthntest.New(webauthn.AlgES256), "Handy 2", early["challenge"].(string)), 429, codeTooMany)
+	if n := len(b.stored()); n != 1 {
+		t.Errorf("%d gespeichert, erwartet 1", n)
+	}
+	tries := b.loginTries()
+	a, _ := reader.pkOptions("Handy 3", "falsch")
+	wantCode(t, a, 429, codeTooMany)
+	if b.loginTries() != tries {
+		t.Error("Passwort geprüft")
+	}
+	admin.pkAdd("iPhone", pkAdminPass) // das andere Konto: frei
+	b.clk.Advance(passkeyRegisterCapWindow)
+	reader.pkAdd("Handy 4", pkReaderPass) // nach einer Stunde wieder
+
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Meldungen enden nicht")
+	}
+	if n := len(b.events(model.EvPasskeyAdded)) + len(b.events(model.EvPasskeyRemoved)); n != 2*passkeyRegisterCap+1 {
+		t.Errorf("%d Einträge im Verlauf, erwartet %d", n, 2*passkeyRegisterCap+1)
+	}
+}

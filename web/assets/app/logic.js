@@ -1005,9 +1005,10 @@
       case 'passkey_removed': {
         // Passkeys zum Anmelden (nur der Admin sieht sie im Verlauf); account
         // ist das Konto, dem der Passkey gehört, by wer ihn angelegt bzw.
-        // gelöscht hat.
+        // gelöscht hat, ip von welcher Adresse (fehlt in älteren Einträgen).
         const admin = entry.account === 'admin';
-        const by = entry.by ? ` (von ${entry.by})` : '';
+        const from = [entry.by, entry.ip].filter(Boolean).join(', ');
+        const by = from ? ` (von ${from})` : '';
         return entry.event === 'passkey_added'
           ? mk(`Passkey „${entry.label}“ für ${admin ? 'Admin' : 'das Lese-Konto'} angelegt${by}`, 'ok', 'add')
           : mk(`Passkey „${entry.label}“ ${admin ? 'des Admins' : 'des Lese-Kontos'} entfernt${by}`, '', 'remove');

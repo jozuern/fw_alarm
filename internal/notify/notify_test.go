@@ -782,3 +782,78 @@ func TestSettingsInEmergency(t *testing.T) {
 		}
 	})
 }
+
+// Meldungen zu Passkeys (Sicherheits-Durchsicht C-L2): je Konto höchstens
+// eine in passkeyNoticeWindow – die erste sofort, was danach kommt, gesammelt
+// mit FlushPasskeyNotices, sobald das Fenster vorbei ist (der Minutentakt
+// ruft es). Das andere Konto hat sein eigenes Fenster.
+func TestPasskeyNoticesCoalesced(t *testing.T) {
+	b := newBench(t)
+	bodies := func() []string {
+		var out []string
+		for _, r := range b.take() {
+			if r.Key != statusKey || r.Fields.Get("title") != "Dashboard: Passkey" || r.Fields.Get("level") != "passive" {
+				t.Errorf("Meldung: %v", r.Fields)
+			}
+			out = append(out, r.Fields.Get("body"))
+		}
+		return out
+	}
+	want := func(step string, got []string, exp ...string) {
+		t.Helper()
+		if strings.Join(got, "\n") != strings.Join(exp, "\n") {
+			t.Errorf("%s:\n%q\nerwartet\n%q", step, got, exp)
+		}
+	}
+
+	PasskeyNotice(b.c, true, "readonly", "iPad", "leser", "198.51.100.7")
+	want("erste", bodies(), "[17.11.2026 11:00] Passkey 'iPad' fuer Lese-Konto angelegt (von leser, 198.51.100.7).")
+	for i := range 9 {
+		b.clk.Advance(time.Minute)
+		PasskeyNotice(b.c, i%2 == 1, "readonly", "iPad", "leser", "198.51.100.7")
+	}
+	FlushPasskeyNotices(b.c)
+	want("im Fenster", bodies())
+	PasskeyNotice(b.c, false, "admin", "Mac", "admin", "2001:db8::1")
+	want("anderes Konto", bodies(), "[17.11.2026 11:09] Passkey 'Mac' fuer Admin entfernt (von admin, 2001:db8::1).")
+
+	b.clk.Advance(time.Minute) // 11:10: das Fenster des Lese-Kontos ist vorbei
+	FlushPasskeyNotices(b.c)
+	want("gesammelt", bodies(),
+		"[17.11.2026 11:10] 9 weitere Passkey-Aenderungen fuer Lese-Konto seit 11:00 (zuletzt: Passkey 'iPad' entfernt von leser, 198.51.100.7).")
+	FlushPasskeyNotices(b.c)
+	want("nichts mehr offen", bodies())
+
+	// Die gesammelte Meldung öffnet ein neues Fenster.
+	b.clk.Advance(time.Minute)
+	PasskeyNotice(b.c, true, "readonly", "Handy", "leser", "198.51.100.8")
+	want("nach der Sammelmeldung", bodies())
+	b.clk.Advance(9 * time.Minute) // 11:20
+	FlushPasskeyNotices(b.c)
+	want("eine weitere", bodies(),
+		"[17.11.2026 11:20] 1 weitere Passkey-Aenderung fuer Lese-Konto seit 11:10 (zuletzt: Passkey 'Handy' angelegt von leser, 198.51.100.8).")
+
+	// Ist das Fenster ohne weitere Änderung vorbei, geht die nächste sofort.
+	b.clk.Advance(10 * time.Minute)
+	FlushPasskeyNotices(b.c)
+	want("leeres Fenster", bodies())
+	PasskeyNotice(b.c, false, "readonly", "Handy", "admin", "198.51.100.9")
+	want("wieder sofort", bodies(), "[17.11.2026 11:30] Passkey 'Handy' fuer Lese-Konto entfernt (von admin, 198.51.100.9).")
+
+	// Abgeschaltet: nichts gemeldet und kein Fenster geöffnet – nach dem
+	// Einschalten meldet sich die nächste Änderung sofort.
+	b.clk.Advance(10 * time.Minute)
+	FlushPasskeyNotices(b.c)
+	b.stored(KindPasskeyChanged, map[string]string{"enabled": "0"})
+	PasskeyNotice(b.c, true, "admin", "PC", "admin", "2001:db8::1")
+	want("abgeschaltet", bodies())
+	b.stored(KindPasskeyChanged, map[string]string{"enabled": "1"})
+	PasskeyNotice(b.c, false, "admin", "PC", "admin", "2001:db8::1")
+	want("wieder an", bodies(), "[17.11.2026 11:40] Passkey 'PC' fuer Admin entfernt (von admin, 2001:db8::1).")
+
+	// Springt die Uhr zurück, hält das alte Fenster nie länger als
+	// passkeyNoticeWindow auf.
+	b.clk.Set(t0.Add(-time.Hour))
+	PasskeyNotice(b.c, true, "readonly", "iPad", "leser", "198.51.100.7")
+	want("Uhr zurück", bodies(), "[17.11.2026 10:00] Passkey 'iPad' fuer Lese-Konto angelegt (von leser, 198.51.100.7).")
+}

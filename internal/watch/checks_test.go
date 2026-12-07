@@ -10,6 +10,7 @@ import (
 
 	"fwalarm/internal/config"
 	"fwalarm/internal/model"
+	"fwalarm/internal/notify"
 )
 
 // Die Zeile eines vollen Laufs: dieselben Abschnitte in derselben
@@ -147,6 +148,26 @@ func TestMinuteTickOnlyBoxOffline(t *testing.T) {
 	w.RunMinute(context.Background())
 	if got := b.titles(mark); len(got) != 2 || got[1] != "Alarm-Box wieder ONLINE" {
 		t.Fatalf("Meldungen %q", got)
+	}
+}
+
+// Der Minutentakt schickt die gesammelten Meldungen zu Passkeys, sobald
+// das Fenster des Kontos abgelaufen ist (notify.FlushPasskeyNotices).
+func TestMinuteTickPasskeyNotices(t *testing.T) {
+	b, w, _ := newChecked(t)
+	mark := b.mark()
+	notify.PasskeyNotice(b.c, true, "readonly", "iPad", "leser", "198.51.100.7")
+	notify.PasskeyNotice(b.c, false, "readonly", "iPad", "leser", "198.51.100.7")
+	w.RunMinute(context.Background())
+	if got := b.titles(mark); len(got) != 1 {
+		t.Fatalf("vor Ablauf: %q", got)
+	}
+	b.clk.Advance(10 * time.Minute)
+	w.RunMinute(context.Background())
+	msgs := b.msgsSince(mark)
+	if len(msgs) != 2 || msgs[1].Fields["title"] != "Dashboard: Passkey" ||
+		!strings.Contains(msgs[1].Fields["body"], "1 weitere Passkey-Aenderung fuer Lese-Konto") {
+		t.Fatalf("Meldungen %v", msgs)
 	}
 }
 

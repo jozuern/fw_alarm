@@ -268,9 +268,10 @@ func typesFor(cfg *config.Config) []TypeDef {
 		// Neu, aber ab Werk an (Passkey-Spec §11): selten, und genau das,
 		// was ein Admin erfahren will.
 		{
-			Key:            KindPasskeyChanged,
-			Label:          "Passkey angelegt oder entfernt",
-			Hint:           "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird.",
+			Key:   KindPasskeyChanged,
+			Label: "Passkey angelegt oder entfernt",
+			Hint: "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird. " +
+				"Je Konto höchstens eine Meldung in 10 Minuten – weitere Änderungen kommen danach gesammelt.",
 			DefaultEnabled: true,
 		},
 		// ---- ab hier: neue, zunächst abgeschaltete Arten --------------------

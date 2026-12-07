@@ -20,8 +20,9 @@ import (
 // Demo-Modus → Stumme (täglich) → dauerhaft Stumme (wöchentlich) →
 // Auffälligkeiten an der Box → Wochenbericht → Außen-Wächter → Störungen des
 // Servers selbst (ownfaults.go); danach die Aufräumarbeiten des Watchers. Der
-// Minutentakt prüft "Box offline/wieder da" und versucht die Meldungen über
-// Störungen des Servers selbst (Notbetrieb, Konfiguration, vorgemerkte).
+// Minutentakt prüft "Box offline/wieder da", versucht die Meldungen über
+// Störungen des Servers selbst (Notbetrieb, Konfiguration, vorgemerkte) und
+// schickt gesammelte Meldungen zu Passkeys.
 //
 // Die drei Ausfall-Abläufe (Speicher, Box, Außen-Wächter) folgen denselben
 // Regeln (CLAUDE.md, "Meldungen an den Admin"): erste Meldung nur bei
@@ -76,6 +77,16 @@ func (k *Checks) Register(w *Watcher) {
 	}
 	w.AddMinute(k.minute)
 	w.AddMinute(ownFaultsMinute)
+	w.AddMinute(passkeyNotices)
+}
+
+// passkeyNotices: die gesammelten Meldungen zu Passkeys, deren Fenster
+// abgelaufen ist (notify.FlushPasskeyNotices; je Konto höchstens eine
+// Meldung in 10 min). Überspringt der Minutentakt eine Minute (ein voller
+// Lauf läuft), kommen sie eine Minute später.
+func passkeyNotices(_ context.Context, w *Watcher, _ time.Time) string {
+	notify.FlushPasskeyNotices(w.c)
+	return ""
 }
 
 // pass ist der Zustand eines Laufs: was für alle Abschnitte gilt und welche

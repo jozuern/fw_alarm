@@ -55,14 +55,18 @@
     passkey_limit: 'Höchstzahl erreicht – erst einen Passkey löschen.',
     passkey_exists: 'Diesen Passkey gibt es schon.',
     passkey_invalid: 'Der Server hat den Passkey nicht angenommen – nichts angelegt.',
-    passkey_off: 'Passkeys sind auf diesem Server gerade nicht möglich.'
+    passkey_off: 'Passkeys sind auf diesem Server gerade nicht möglich.',
+    // 429 too_many: höchstens 10 neue Passkeys je Adresse und Konto in einer
+    // Stunde (Sicherheits-Durchsicht C-L2).
+    too_many: 'Zu viele neue Passkeys von dieser Adresse in der letzten Stunde – bitte später noch einmal versuchen.'
   });
 
   // Antworten des zweiten Schritts (create): busy heißt dort nicht „kein
   // Platz für die Passwortprüfung“ (Sekunden), sondern „Menge der
   // verbrauchten Challenges voll“ (bis zu 5 Minuten).
   const CREATE_TEXT = Object.freeze(Object.assign({}, CODE_TEXT, {
-    busy: 'Gerade zu viele Anmeldungen mit Passkey – nichts angelegt; bitte in ein paar Minuten noch einmal versuchen.'
+    busy: 'Gerade zu viele Anmeldungen mit Passkey – nichts angelegt; bitte in ein paar Minuten noch einmal versuchen.',
+    too_many: 'Zu viele neue Passkeys von dieser Adresse in der letzten Stunde – nichts angelegt; bitte später noch einmal versuchen.'
   }));
 
   // ==== base64url (ohne Auffüllung, '-' und '_') ===========================

@@ -143,7 +143,9 @@ func handlePasskeyList(x *Ctx) {
 //     Resume geändert) → 401 {"ok":false} wie ohne Sitzung (sessionStale).
 //  1. Passkeys aus → 409 passkey_off; Notbetrieb → die bekannte Antwort
 //     plus code emergency.
-//  2. Name ungültig → 400 label.
+//  2. Name ungültig → 400 label. Hat der Absender für dieses Konto in der
+//     letzten Stunde schon passkeyRegisterCap Passkeys angelegt → 429
+//     too_many (passkeyrate.go).
 //  3. Konto voll (20, gültige und ungültige) → 409 passkey_limit (die
 //     Anlage prüft es noch einmal).
 //  4. Passwort des eigenen Kontos über denselben Weg wie die Anmeldung
@@ -171,6 +173,9 @@ func handlePasskeyRegisterOptions(x *Ctx) {
 	role := x.Sess.Role
 	if !model.ValidLabel(model.TrimPHP(x.Form.Get("label"))) {
 		passkeyRefused(x, http.StatusBadRequest, codeLabel)
+		return
+	}
+	if registrationsCapped(x, web.ThrottleKey(web.ClientIP(c, x.R)), role) {
 		return
 	}
 	if accountFull(pks, role) {
@@ -208,6 +213,20 @@ func handlePasskeyRegisterOptions(x *Ctx) {
 		{Key: "publicKey", Value: web.RegisterOptions(c, cfg, x.Sess, pks, rp, handle)}})
 }
 
+// registrationsCapped: Hat der Absender who für das Konto role die Grenze
+// der Anlagen erreicht (passkeyrate.go), antwortet es 429 too_many – mit
+// höchstens einer Zeile im Journal je Konto und Minute.
+func registrationsCapped(x *Ctx, who, role string) bool {
+	c := x.Core
+	if !registrationsFor(c).capped(who, role, c.Clock.Now()) {
+		return false
+	}
+	c.WarnRarely("passkey-register-cap:"+role, "Passkey-Anlage abgewiesen: zu viele neue Passkeys von diesem Absender "+
+		"in einer Stunde – 429 too_many", "konto", role)
+	passkeyRefused(x, http.StatusTooManyRequests, codeTooMany)
+	return true
+}
+
 // accountFull: Das Konto role hat schon die Höchstzahl an Passkeys.
 func accountFull(pks *model.Passkeys, role string) bool {
 	n := 0
@@ -240,6 +259,10 @@ func accountFull(pks *model.Passkeys, role string) bool {
 //     auth_stamp aus derselben Fassung – nach Schritt 0 der, gegen den die
 //     Sitzung geprüft wurde.
 //  6. Danach Verlauf passkey_added und Meldung passkey_changed → {ok, id}.
+//
+// Nach 2, wie bei den Optionen: Hat der Absender für dieses Konto in der
+// letzten Stunde schon passkeyRegisterCap Passkeys angelegt → 429 too_many
+// (passkeyrate.go).
 func handlePasskeyRegister(x *Ctx) {
 	c := x.Core
 	cfg := c.Cfg() // eine Fassung für RP, Benutzer und auth_stamp
@@ -258,6 +281,11 @@ func handlePasskeyRegister(x *Ctx) {
 	role, label := x.Sess.Role, model.TrimPHP(x.Form.Get("label"))
 	if !model.ValidLabel(label) {
 		passkeyRefused(x, http.StatusBadRequest, codeLabel)
+		return
+	}
+	ip := web.ClientIP(c, x.R)
+	who := web.ThrottleKey(ip)
+	if registrationsCapped(x, who, role) {
 		return
 	}
 	refuse := func(check string) {
@@ -318,7 +346,10 @@ func handlePasskeyRegister(x *Ctx) {
 			return errNoHandle
 		}
 		return d.Add(entry)
-	}, func(*model.Passkeys) { passkeyChanged(c, true, entry, by) })
+	}, func(*model.Passkeys) {
+		registrationsFor(c).note(who, role, c.Clock.Now())
+		passkeyChanged(c, true, entry, by, ip)
+	})
 	switch {
 	case err == nil:
 		web.JSON(x.W, http.StatusOK, web.Object{{Key: "ok", Value: true}, {Key: "id", Value: entry.ID}})
@@ -347,7 +378,7 @@ func handlePasskeyDelete(x *Ctx) {
 		passkeyRefused(x, http.StatusConflict, codePasskeyOff)
 		return
 	}
-	id, by := x.Form.Get("id"), x.Sess.User
+	id, by, ip := x.Form.Get("id"), x.Sess.User, web.ClientIP(c, x.R)
 	ctx, cancel := web.Budget(web.BudgetUI)
 	defer cancel()
 	var removed model.Passkey
@@ -361,7 +392,7 @@ func handlePasskeyDelete(x *Ctx) {
 		return err
 	}, func(*model.Passkeys) {
 		web.EndPasskeySessions(c, removed.ID)
-		passkeyChanged(c, false, removed, by)
+		passkeyChanged(c, false, removed, by, ip)
 	})
 	switch {
 	case err == nil:
@@ -376,16 +407,18 @@ func handlePasskeyDelete(x *Ctx) {
 
 // passkeyChanged: nach dem Sichern (after von UpdatePasskeys) – der
 // Verlaufseintrag (nur für den Admin; Credential-ID maskiert, nie Handle
-// oder Schlüssel) und nebenher die Meldung an den Admin. Kehrt sofort
+// oder Schlüssel; mit der Adresse ip des Absenders, denn by ist beim
+// Lese-Konto ein geteilter Name) und nebenher die Meldung an den Admin
+// (je Konto höchstens eine in 10 min, notify.PasskeyNotice). Kehrt sofort
 // zurück; läuft auch, wenn das Sichern erst nach der Frist landet (die
 // Anfrage ist dann schon beantwortet).
-func passkeyChanged(c *core.Core, added bool, e model.Passkey, by string) {
+func passkeyChanged(c *core.Core, added bool, e model.Passkey, by, ip string) {
 	event := model.EvPasskeyRemoved
 	if added {
 		event = model.EvPasskeyAdded
 	}
 	c.Store.Log(model.NewEntry(event, c.Clock.Now(), map[string]any{
-		"by": by, "account": e.Role, "label": e.Label, "credential": model.MaskCredential(e.CredentialID),
+		"by": by, "ip": ip, "account": e.Role, "label": e.Label, "credential": model.MaskCredential(e.CredentialID),
 	}))
-	c.Bg.Go("Meldung: Passkey", func() { notify.PasskeyNotice(c, added, e.Role, e.Label, by) })
+	c.Bg.Go("Meldung: Passkey", func() { notify.PasskeyNotice(c, added, e.Role, e.Label, by, ip) })
 }

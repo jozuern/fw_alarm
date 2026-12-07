@@ -609,7 +609,7 @@
    {
     "key": "passkey_changed",
     "label": "Passkey angelegt oder entfernt",
-    "hint": "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird.",
+    "hint": "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird. Je Konto höchstens eine Meldung in 10 Minuten – weitere Änderungen kommen danach gesammelt.",
     "important": false,
     "default_enabled": true,
     "options": [
@@ -1970,7 +1970,7 @@
    {
     "key": "passkey_changed",
     "label": "Passkey angelegt oder entfernt",
-    "hint": "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird.",
+    "hint": "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird. Je Konto höchstens eine Meldung in 10 Minuten – weitere Änderungen kommen danach gesammelt.",
     "important": false,
     "default_enabled": true,
     "options": [
@@ -3323,7 +3323,7 @@
    {
     "key": "passkey_changed",
     "label": "Passkey angelegt oder entfernt",
-    "hint": "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird.",
+    "hint": "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird. Je Konto höchstens eine Meldung in 10 Minuten – weitere Änderungen kommen danach gesammelt.",
     "important": false,
     "default_enabled": true,
     "options": [
