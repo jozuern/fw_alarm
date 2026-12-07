@@ -118,7 +118,7 @@ export default async function ({ browser, base, backend, assert, shot }) {
   // Zeichnen), dann die App in fester Reihenfolge, alle defer; alle mit
   // ?v=<Dateizeit>.
   const scripts = await page.eval(`JSON.stringify(Array.from(document.scripts).map((s) => [s.getAttribute('src'), s.defer, s.parentNode === document.head]))`);
-  const order = ['vendor/htm-preact-3.1.1.umd.js', 'app/logic.js', 'app/api.js', 'app/store.js', 'app/ui.js',
+  const order = ['vendor/htm-preact-3.1.1.umd.js', 'app/logic.js', 'app/api.js', 'app/passkey.js', 'app/store.js', 'app/ui.js',
     'app/view-overview.js', 'app/view-recipients.js', 'app/view-log.js', 'app/view-settings.js', 'app/main.js'];
   const got = JSON.parse(scripts);
   const [boot, ...app] = got;

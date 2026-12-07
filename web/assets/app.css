@@ -3144,6 +3144,37 @@ a.band-inner:focus-visible {
   margin-top: 20px;
 }
 
+/* Passkey (passkey.js): der Knopf „Mit Passkey anmelden“ über dem Formular,
+   darunter die Meldungszeile (leer ohne Höhe und Abstand – bleibt aber für
+   aria-live im Baum) und „oder mit Passwort“ zwischen zwei Haarlinien. Bis
+   passkey.js sie zeigt, sind Knopf und Zeile versteckt (.is-hidden): Ohne
+   JavaScript oder WebAuthn sieht die Seite aus wie ohne Passkeys. */
+.login-passkey-msg {
+  margin: 12px 4px 0;
+  font-size: 15px;
+}
+
+.login-passkey-msg:empty {
+  margin: 0;
+}
+
+.login-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 4px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.login-or::before,
+.login-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--separator);
+}
+
 .login-foot {
   margin: 24px 4px 0;
   color: var(--text-2);

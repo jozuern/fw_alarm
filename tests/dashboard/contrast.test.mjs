@@ -231,6 +231,12 @@ function pairs() {
     add(theme, 'page', 'Anmeldung: Fehler', '--crit-text', ['--bg']);
     add(theme, 'page', 'Anmeldung: Anmelden (19 px fett)', '#ffffff', ['--bg', '--alarm'], LARGE);
     add(theme, 'page', 'Anmeldung: Fokusring ums Feld', '--info', ['--bg', '--surface'], LARGE);
+    // Passkey: Knopf (.btn auf der Seite), „oder mit Passwort“, Meldungszeile.
+    add(theme, 'page', 'Anmeldung: Mit Passkey anmelden', '--accent-text', CARD('page'));
+    add(theme, 'page', 'Anmeldung: oder mit Passwort', '--text-2', ['--bg']);
+    for (const [name, fg] of [['Fehler', '--crit-text'], ['bitte noch einmal', '--warn-text'], ['Abgebrochen', '--text-2']]) {
+      add(theme, 'page', `Anmeldung: Passkey-Meldung ${name}`, fg, ['--bg']);
+    }
     // Bestätigungsseite der Kurzbefehl-Links (api/mute.php).
     for (const [name, fg] of [['grün', '--ok-text'], ['orange', '--warn-text'], ['rot', '--crit-text'], ['Text', '--text']]) {
       add(theme, 'page', `Kurzbefehl-Seite: ${name}`, fg, ['--bg', '--surface']);

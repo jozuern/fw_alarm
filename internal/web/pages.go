@@ -41,6 +41,7 @@ var appScripts = []string{
 	"assets/vendor/htm-preact-3.1.1.umd.js",
 	"assets/app/logic.js",
 	"assets/app/api.js",
+	"assets/app/passkey.js",
 	"assets/app/store.js",
 	"assets/app/ui.js",
 	"assets/app/view-overview.js",
