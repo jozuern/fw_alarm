@@ -19,7 +19,8 @@ import (
 // dass eine spätere ins Leere greift (TestEveryCheckIsLoadBearing) – Leser
 // lassen sich nicht abschalten.
 
-// Namen der Prüfungen (Entwurf §6.1); die der Leser stehen in checks.go.
+// Namen der Prüfungen (Entwurf §6.1); die der Leser clientDataParse,
+// authDataParse und attestedData stehen in checks.go bei ihren Lesern.
 const (
 	checkClientDataType       = "clientDataType"
 	checkChallenge            = "challenge"

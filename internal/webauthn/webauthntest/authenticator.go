@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"slices"
 
 	"fwalarm/internal/webauthn"
 	"fwalarm/internal/webauthn/cbortest"
@@ -78,8 +79,10 @@ func (a *Authenticator) PublicKey() crypto.PublicKey { return a.key.Public() }
 // Parts sind die Teile einer Antwort, bevor sie zu Bytes werden. Eine
 // Mutation ändert genau einen davon; Register setzt sie danach zusammen.
 type Parts struct {
-	// clientDataJSON: ClientData wird mit encoding/json geschrieben (ein
-	// fehlender Eintrag: delete). Ist ClientDataJSON nicht nil, steht es
+	// clientDataJSON: ClientData wird wie von Chrome geschrieben – type,
+	// challenge, origin, crossOrigin, topOrigin in dieser Reihenfolge, dann
+	// die übrigen Einträge nach Namen; ein fehlender Eintrag: delete (Safari
+	// schreibt kein crossOrigin). Ist ClientDataJSON nicht nil, steht es
 	// stattdessen unverändert da.
 	ClientData     map[string]any
 	ClientDataJSON []byte
@@ -96,10 +99,14 @@ type Parts struct {
 	AuthData  []byte
 
 	// attestationObject: {"fmt": Fmt, "attStmt": AttStmt, "authData": …},
-	// dahinter die Paare aus AttExtra.
-	Fmt      string
-	AttStmt  any
-	AttExtra cbortest.Map
+	// dahinter die Paare aus AttExtra. AttEdit ändert die fertige Map
+	// (Schlüssel umbenennen, Art eines Werts ändern), AttTrailing steht
+	// hinter dem CBOR.
+	Fmt         string
+	AttStmt     any
+	AttExtra    cbortest.Map
+	AttEdit     func(cbortest.Map) cbortest.Map
+	AttTrailing []byte
 }
 
 // Mutation ändert die Teile einer Antwort, bevor sie zusammengesetzt wird.
@@ -112,9 +119,10 @@ func (a *Authenticator) Register(rp webauthn.RP, challenge string, mut ...Mutati
 	hash := sha256.Sum256([]byte(rp.ID))
 	p := &Parts{
 		ClientData: map[string]any{
-			"type":      "webauthn.create",
-			"challenge": challenge,
-			"origin":    rp.Origin,
+			"type":        "webauthn.create",
+			"challenge":   challenge,
+			"origin":      rp.Origin,
+			"crossOrigin": false,
 		},
 		RPIDHash:  hash[:],
 		Flags:     a.flags | FlagAT,
@@ -130,10 +138,7 @@ func (a *Authenticator) Register(rp webauthn.RP, challenge string, mut ...Mutati
 
 	cdj := p.ClientDataJSON
 	if cdj == nil {
-		var err error
-		if cdj, err = json.Marshal(p.ClientData); err != nil {
-			panic(err)
-		}
+		cdj = clientDataJSON(p.ClientData)
 	}
 	ad := p.AuthData
 	if ad == nil {
@@ -149,7 +154,47 @@ func (a *Authenticator) Register(rp webauthn.RP, challenge string, mut ...Mutati
 	}
 	att := cbortest.Map{{"fmt", p.Fmt}, {"attStmt", p.AttStmt}, {"authData", ad}}
 	att = append(att, p.AttExtra...)
-	return webauthn.RegistrationInput{ClientDataJSON: cdj, AttestationObject: cbortest.Encode(att)}
+	if p.AttEdit != nil {
+		att = p.AttEdit(att)
+	}
+	attObj := append(cbortest.Encode(att), p.AttTrailing...)
+	return webauthn.RegistrationInput{ClientDataJSON: cdj, AttestationObject: attObj}
+}
+
+// clientDataJSON schreibt die Einträge in der Reihenfolge von Chrome:
+// erst die bekannten, dann die übrigen nach Namen.
+func clientDataJSON(m map[string]any) []byte {
+	keys := []string{}
+	for _, k := range []string{"type", "challenge", "origin", "crossOrigin", "topOrigin"} {
+		if _, ok := m[k]; ok {
+			keys = append(keys, k)
+		}
+	}
+	var rest []string
+	for k := range m {
+		if !slices.Contains(keys, k) {
+			rest = append(rest, k)
+		}
+	}
+	slices.Sort(rest)
+	out := []byte{'{'}
+	for i, k := range append(keys, rest...) {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = append(out, marshal(k)...)
+		out = append(out, ':')
+		out = append(out, marshal(m[k])...)
+	}
+	return append(out, '}')
+}
+
+func marshal(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
 
 // coseKey ist der öffentliche Schlüssel als COSE-Map, wie Authenticatoren

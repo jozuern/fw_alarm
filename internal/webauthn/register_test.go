@@ -60,7 +60,11 @@ func TestRegistrationOK(t *testing.T) {
 		mut  webauthntest.Mutation // nil = unverändert
 	}{
 		{"wie erzeugt", nil},
-		{"crossOrigin false", func(p *webauthntest.Parts) { p.ClientData["crossOrigin"] = false }},
+		{"crossOrigin fehlt (Safari)", func(p *webauthntest.Parts) { delete(p.ClientData, "crossOrigin") }},
+		{"mit Extensions", func(p *webauthntest.Parts) {
+			p.Flags |= webauthntest.FlagED
+			p.Trailing = cbortest.Encode(cbortest.Map{{"credProtect", 2}})
+		}},
 		{"unbekannter Eintrag im clientData", func(p *webauthntest.Parts) {
 			p.ClientData["other_keys_can_be_added_here"] = "do not compare clientDataJSON against a template"
 		}},
@@ -155,6 +159,20 @@ type dropT struct{}
 
 func drop(v any) bool { _, ok := v.(dropT); return ok }
 
+// attEdit ändert im attestationObject den Wert zu key.
+func attEdit(key string, f func(any) any) webauthntest.Mutation {
+	return func(p *webauthntest.Parts) {
+		p.AttEdit = func(m cbortest.Map) cbortest.Map {
+			for i, kv := range m {
+				if kv[0] == key {
+					m[i][1] = f(kv[1])
+				}
+			}
+			return m
+		}
+	}
+}
+
 func coseKey(m cbortest.Map) webauthntest.Mutation {
 	return func(p *webauthntest.Parts) { p.COSEKey = m }
 }
@@ -177,6 +195,29 @@ var rejectCases = sync.OnceValue(func() []rejectCase {
 			mut: func(p *webauthntest.Parts) { p.AttExtra = cbortest.Map{{"x", 1}} }},
 		{name: "attStmt keine Map", check: "attestationParse",
 			mut: func(p *webauthntest.Parts) { p.AttStmt = []byte{} }},
+		{name: "fmt als Bytes", check: "attestationParse",
+			mut: attEdit("fmt", func(v any) any { return []byte(v.(string)) })},
+		{name: "authData als Text", check: "attestationParse",
+			mut: attEdit("authData", func(any) any { return "authData" })},
+		{name: "authData umbenannt, drei Schlüssel", check: "attestationParse",
+			mut: func(p *webauthntest.Parts) {
+				p.AttEdit = func(m cbortest.Map) cbortest.Map {
+					for i, kv := range m {
+						if kv[0] == "authData" {
+							m[i][0] = "authDatx"
+						}
+					}
+					return m
+				}
+			}},
+		{name: "Byte hinter dem attestationObject", check: "attestationParse",
+			mut: func(p *webauthntest.Parts) { p.AttTrailing = []byte{0} }},
+		{name: "attestationObject über 8192 Bytes", check: "attestationParse",
+			mut: func(p *webauthntest.Parts) {
+				// Sonst gültig: Extensions-Map mit 8 KB Bytes.
+				p.Flags |= webauthntest.FlagED
+				p.Trailing = cbortest.Encode(cbortest.Map{{"x", make([]byte, 8192)}})
+			}},
 		{name: "authData 36 Bytes", check: "authDataParse",
 			mut: func(p *webauthntest.Parts) { p.AuthData = make([]byte, 36) }},
 		{name: "authData ohne AT", check: "attestedData",
