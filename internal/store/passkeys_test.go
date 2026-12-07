@@ -571,3 +571,36 @@ func TestPasskeysResaveLeavesOffAlone(t *testing.T) {
 		t.Error("Resave schreibt passkeys.json trotz abgeschalteter Passkeys")
 	}
 }
+
+// Ein Laufzeitfehler beim Sichern von passkeys.json gilt wie bei state.json
+// als gescheitertes Sichern: nichts gilt (ErrStorage), SaveHealth meldet
+// passkeys.json als nicht gesichert, der Schreiber ist wieder frei, und
+// Resave holt es nach.
+func TestPasskeysSavePanicMarksUnsaved(t *testing.T) {
+	f := storetest.New()
+	s, _ := openLogged(t, f)
+	if err := updatePasskeys(t, s, addPasskey(1)); err != nil {
+		t.Fatalf("UpdatePasskeys: %v", err)
+	}
+	f.Mangle(at("passkeys.json.tmp"), func([]byte) []byte { panic("Platte explodiert") })
+	if err := updatePasskeys(t, s, addPasskey(2)); !errors.Is(err, store.ErrStorage) {
+		t.Fatalf("UpdatePasskeys mit Laufzeitfehler: %v", err)
+	}
+	f.Mangle(at("passkeys.json.tmp"), nil)
+	if h := s.SaveHealth(); h.Passkeys || !h.Durable {
+		t.Errorf("SaveHealth nach dem Laufzeitfehler: %+v", h)
+	}
+	if st := s.SelfTest(); st.OK || st.Step != "save" {
+		t.Errorf("Selbsttest: %+v, erwartet save", st)
+	}
+	if p, _ := s.Passkeys(); hasPasskey(p, 2) || !hasPasskey(p, 1) {
+		t.Error("die Änderung mit Laufzeitfehler gilt, oder der Stand ging verloren")
+	}
+	s.Resave(bounded(t))
+	if !s.SaveHealth().Passkeys {
+		t.Error("Resave holt das Sichern nicht nach")
+	}
+	if err := updatePasskeys(t, s, addPasskey(3)); err != nil {
+		t.Errorf("Schreiber nach dem Laufzeitfehler nicht frei: %v", err)
+	}
+}

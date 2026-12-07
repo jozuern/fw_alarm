@@ -99,7 +99,9 @@ func (s *Store) passkeysChange(fn func(d *model.Passkeys) error, d *model.Passke
 }
 
 // savePasskeysThen sichert den Entwurf und setzt danach den Zeiger auf das
-// Gelesene um; Ablauf, Freigabe von pkSlot und after: saveThen.
+// Gelesene um; Ablauf, Freigabe von pkSlot und after: saveThen. Ein
+// Laufzeitfehler beim Sichern meldet passkeys.json wie bei state.json als
+// nicht gesichert (SaveHealth, Selbsttest „save“); Resave holt es nach.
 func (s *Store) savePasskeysThen(draft *model.Passkeys, done chan<- error, after func(p *model.Passkeys)) {
 	var doc *model.Passkeys
 	save := func() error {
@@ -115,7 +117,7 @@ func (s *Store) savePasskeysThen(draft *model.Passkeys, done chan<- error, after
 	if after != nil {
 		then = func() { after(doc) }
 	}
-	s.saveThen("Sichern der Passkeys", s.pkSlot, save, func() {}, done, then)
+	s.saveThen("Sichern der Passkeys", s.pkSlot, save, func() { s.saved.passkeys.Store(false) }, done, then)
 }
 
 // savePasskeys schreibt passkeys.json (writeDoc) und liefert das Dokument,
