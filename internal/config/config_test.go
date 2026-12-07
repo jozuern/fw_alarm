@@ -1171,7 +1171,10 @@ func TestPasskeyRPHint(t *testing.T) {
 // hint= in health, die root im Terminal liest. Steuer- und Bidi-Zeichen
 // werden Leerzeichen.
 func TestPasskeyRPHintOneLine(t *testing.T) {
-	c := mustParse(t, tomlFile(map[string]string{"public_base_url": `"http://a\u001b[2J\nb‮c\u0085.example "`}))
+	// Die Zeichen als Escapes von TOML (\uXXXX, \n) im Wert der Datei.
+	const esc = `\`
+	value := `"http://a` + esc + `u001b[2J` + esc + `nb` + esc + `u202ec` + esc + `u0085.example` + esc + `u2028"`
+	c := mustParse(t, tomlFile(map[string]string{"public_base_url": value}))
 	var hint string
 	for _, w := range c.Warnings() {
 		if strings.Contains(w, "Passkeys") {
