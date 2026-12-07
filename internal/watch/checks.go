@@ -58,7 +58,7 @@ func NewChecks() *Checks { return &Checks{selfTestWait: 10 * time.Second} }
 // Register hängt die Abschnitte an w – in der Reihenfolge von
 // check_offline.php, danach die Meldungen über Störungen des Servers
 // selbst – und "Box offline/wieder da" sowie diese Meldungen an den
-// Minutentakt.
+// Minutentakt; die gesammelten Meldungen zu Passkeys laufen jede Minute.
 func (k *Checks) Register(w *Watcher) {
 	for _, s := range []Section{
 		k.begin,
@@ -77,13 +77,14 @@ func (k *Checks) Register(w *Watcher) {
 	}
 	w.AddMinute(k.minute)
 	w.AddMinute(ownFaultsMinute)
-	w.AddMinute(passkeyNotices)
+	w.AddEveryMinute(passkeyNotices)
 }
 
 // passkeyNotices: die gesammelten Meldungen zu Passkeys, deren Fenster
 // abgelaufen ist (notify.FlushPasskeyNotices; je Konto höchstens eine
-// Meldung in 10 min). Überspringt der Minutentakt eine Minute (ein voller
-// Lauf läuft), kommen sie eine Minute später.
+// Meldung in 10 min) – jede Minute, auch im vollen Lauf und bei
+// check_interval_seconds = 0 (AddEveryMinute): Gesammeltes bleibt so nie
+// liegen.
 func passkeyNotices(_ context.Context, w *Watcher, _ time.Time) string {
 	notify.FlushPasskeyNotices(w.c)
 	return ""

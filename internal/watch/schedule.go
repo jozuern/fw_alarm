@@ -10,7 +10,8 @@ import (
 // check_interval_seconds –, beim Start und beim Beenden noch eins. Der erste
 // volle Lauf 60 s nach dem Start, danach alle check_interval_seconds; jede
 // Minute dazwischen der Minutentakt. check_interval_seconds = 0: keine
-// selbsttätigen Läufe (beide Takte), nur das Lebenszeichen.
+// selbsttätigen Läufe (beide Takte), nur das Lebenszeichen und die
+// Abschnitte für jede Minute (AddEveryMinute).
 //
 // Vergangene Zeit misst allein Clock.After – nie ein Vergleich zweier
 // Uhrzeiten: Springt die Wanduhr (NTP, von Hand), verschiebt das keinen
@@ -100,7 +101,8 @@ func (w *Watcher) schedule(ctx context.Context) {
 		for nextTick <= elapsed {
 			nextTick += tick
 		}
-		if w.c.Cfg().CheckInterval() <= 0 { // inzwischen abgeschaltet
+		if w.c.Cfg().CheckInterval() <= 0 { // abgeschaltet: nur, was jede Minute läuft
+			w.runEveryMinute(ctx)
 			continue
 		}
 		if fullDue >= 0 && elapsed >= fullDue {

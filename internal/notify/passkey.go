@@ -22,7 +22,10 @@ const KindPasskeyChanged = "passkey_changed"
 // Stellvertreter fluten (und Bark/APNs drosselten dann womöglich auch
 // „Box OFFLINE“ an denselben Key). Die erste Änderung meldet sich sofort,
 // was danach im Fenster kommt, gesammelt, sobald es vorbei ist
-// (FlushPasskeyNotices im Minutentakt des Prüf-Laufs).
+// (FlushPasskeyNotices jede Minute im Prüf-Lauf, auch bei
+// check_interval_seconds = 0) – oder, falls die nächste Änderung früher
+// kommt, in deren Meldung („Davor …“). Nur ein Beenden des Servers
+// verliert Gesammeltes (es liegt nur im Speicher).
 const passkeyNoticeWindow = 10 * time.Minute
 
 // passkeyNotices: je Konto das laufende Fenster.
@@ -88,18 +91,26 @@ func PasskeyNotice(c *core.Core, added bool, account, label, by, ip string) {
 		n.mu.Unlock()
 		return
 	}
+	text := "Passkey '" + label + "' fuer " + accountName(account) + " " + what + " (von " + from + ")."
+	if w := n.accounts[account]; w != nil && w.pending > 0 {
+		// Das Fenster ist vorbei, gesammelt hat noch niemand: mit dieser
+		// Meldung hinaus, nie still verloren.
+		text += " Davor " + w.summary(account, c.Cfg().Location())
+	}
 	n.accounts[account] = &passkeyWindow{from: now, until: now.Add(passkeyNoticeWindow)}
 	n.mu.Unlock()
-	sendPasskeyNotice(c, now, "Passkey '"+label+"' fuer "+accountName(account)+" "+what+" (von "+from+").")
+	sendPasskeyNotice(c, now, text)
 }
 
 // FlushPasskeyNotices meldet je Konto gesammelt, was in einem abgelaufenen
 // Fenster noch nicht gemeldet ist, und öffnet damit ein neues Fenster; ein
-// abgelaufenes Fenster ohne Offenes fällt weg. Für den Minutentakt des
-// Prüf-Laufs.
+// abgelaufenes Fenster ohne Offenes fällt weg, ebenso eines, solange die
+// Art abgeschaltet ist (dann wird nichts gemeldet und kein Fenster hält
+// die nächste Änderung auf). Für den Prüf-Lauf, jede Minute.
 func FlushPasskeyNotices(c *core.Core) {
 	now := c.Clock.Now()
-	cfg := c.Cfg()
+	loc := c.Cfg().Location()
+	on := passkeyNoticesOn(c)
 	n := passkeyNoticesFor(c)
 	var texts []string
 	n.mu.Lock()
@@ -108,22 +119,26 @@ func FlushPasskeyNotices(c *core.Core) {
 		switch {
 		case w == nil || w.open(now):
 			continue
-		case w.pending == 0:
+		case w.pending == 0 || !on: // abgeschaltet: verworfen, kein neues Fenster
 			delete(n.accounts, account)
 			continue
 		}
-		what := strconv.Itoa(w.pending) + " weitere Passkey-Aenderungen"
-		if w.pending == 1 {
-			what = "1 weitere Passkey-Aenderung"
-		}
-		texts = append(texts, what+" fuer "+accountName(account)+" seit "+
-			w.from.In(cfg.Location()).Format("15:04")+" (zuletzt: "+w.last+").")
+		texts = append(texts, w.summary(account, loc))
 		n.accounts[account] = &passkeyWindow{from: now, until: now.Add(passkeyNoticeWindow)}
 	}
 	n.mu.Unlock()
 	for _, text := range texts {
 		sendPasskeyNotice(c, now, text)
 	}
+}
+
+// summary: das Gesammelte eines Fensters (pending > 0) als Satz.
+func (w *passkeyWindow) summary(account string, loc *time.Location) string {
+	what := strconv.Itoa(w.pending) + " weitere Passkey-Aenderungen"
+	if w.pending == 1 {
+		what = "1 weitere Passkey-Aenderung"
+	}
+	return what + " fuer " + accountName(account) + " seit " + w.from.In(loc).Format("15:04") + " (zuletzt: " + w.last + ")."
 }
 
 // passkeyNoticesOn: Die Art ist eingeschaltet und ein Status-Key

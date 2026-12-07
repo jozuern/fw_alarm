@@ -857,3 +857,59 @@ func TestPasskeyNoticesCoalesced(t *testing.T) {
 	PasskeyNotice(b.c, true, "readonly", "iPad", "leser", "198.51.100.7")
 	want("Uhr zurück", bodies(), "[17.11.2026 10:00] Passkey 'iPad' fuer Lese-Konto angelegt (von leser, 198.51.100.7).")
 }
+
+// Ist das Fenster vorbei, ohne dass jemand gesammelt hat (der Minutentakt
+// kam nicht dazu), geht das Gesammelte mit der nächsten Änderung hinaus –
+// in derselben Meldung, nie still verloren.
+func TestPasskeyNoticeExpiredWindowNotLost(t *testing.T) {
+	b := newBench(t)
+	bodies := func() (out []string) {
+		for _, r := range b.take() {
+			out = append(out, r.Fields.Get("body"))
+		}
+		return out
+	}
+	PasskeyNotice(b.c, true, "readonly", "iPad", "leser", "198.51.100.7")
+	b.clk.Advance(time.Minute)
+	PasskeyNotice(b.c, false, "readonly", "iPad", "leser", "198.51.100.7")
+	b.clk.Advance(2 * time.Minute)
+	PasskeyNotice(b.c, true, "readonly", "Handy", "leser", "198.51.100.8")
+	_ = bodies()
+	b.clk.Advance(20 * time.Minute) // 11:23, ohne FlushPasskeyNotices
+	PasskeyNotice(b.c, false, "readonly", "Handy", "admin", "2001:db8::1")
+	got := strings.Join(bodies(), "\n")
+	want := "[17.11.2026 11:23] Passkey 'Handy' fuer Lese-Konto entfernt (von admin, 2001:db8::1)." +
+		" Davor 2 weitere Passkey-Aenderungen fuer Lese-Konto seit 11:00 (zuletzt: Passkey 'Handy' angelegt von leser, 198.51.100.8)."
+	if got != want {
+		t.Fatalf("Meldung:\n%q\nerwartet\n%q", got, want)
+	}
+	// Die Meldung öffnet ein neues Fenster; danach ist nichts mehr offen.
+	b.clk.Advance(10 * time.Minute)
+	FlushPasskeyNotices(b.c)
+	if got := bodies(); len(got) != 0 {
+		t.Errorf("danach noch: %q", got)
+	}
+}
+
+// Ist die Art beim Sammeln abgeschaltet, öffnet das kein neues Fenster:
+// Nach dem Einschalten meldet sich die nächste Änderung sofort.
+func TestPasskeyFlushWhileOff(t *testing.T) {
+	b := newBench(t)
+	PasskeyNotice(b.c, true, "admin", "PC", "admin", "2001:db8::1")
+	b.clk.Advance(time.Minute)
+	PasskeyNotice(b.c, false, "admin", "PC", "admin", "2001:db8::1")
+	b.take()
+	b.stored(KindPasskeyChanged, map[string]string{"enabled": "0"})
+	b.clk.Advance(10 * time.Minute)
+	FlushPasskeyNotices(b.c)
+	if got := b.take(); len(got) != 0 {
+		t.Fatalf("abgeschaltet gemeldet: %v", got)
+	}
+	b.stored(KindPasskeyChanged, map[string]string{"enabled": "1"})
+	b.clk.Advance(time.Minute)
+	PasskeyNotice(b.c, true, "admin", "Mac", "admin", "2001:db8::1")
+	got := b.take()
+	if len(got) != 1 || got[0].Fields.Get("body") != "[17.11.2026 11:12] Passkey 'Mac' fuer Admin angelegt (von admin, 2001:db8::1)." {
+		t.Fatalf("nach dem Einschalten: %v", got)
+	}
+}

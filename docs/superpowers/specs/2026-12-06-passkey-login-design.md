@@ -598,9 +598,12 @@ hängen: Wer sie ändert, entwertet alle Passkeys (andere RP-ID).
   und Stellvertreter): die erste sofort, was danach im Fenster kommt,
   gesammelt, sobald es abgelaufen ist („N weitere Passkey-Aenderungen fuer
   Lese-Konto seit HH:MM (zuletzt: Passkey 'iPad' entfernt von leser,
-  198.51.100.7).“, Minutentakt des Prüf-Laufs, `notify.FlushPasskeyNotices`);
-  die Sammelmeldung öffnet das nächste Fenster. Ist die Art abgeschaltet,
-  öffnet eine Änderung kein Fenster. Der Verlauf bekommt jede Änderung.
+  198.51.100.7).“, jede Minute im Prüf-Lauf – auch bei
+  `check_interval_seconds = 0` –, `notify.FlushPasskeyNotices`; kommt die
+  nächste Änderung, bevor gesammelt wurde, hängt das Gesammelte an ihre
+  Meldung an: „… Davor N weitere …“); die Sammelmeldung öffnet das nächste
+  Fenster. Ist die Art abgeschaltet, öffnet weder eine Änderung noch das
+  Sammeln ein Fenster. Der Verlauf bekommt jede Änderung.
 - `login_success`: Bei einer Passkey-Anmeldung endet der Text auf
   „… hat sich per Passkey angemeldet (von <ip>).“.
 

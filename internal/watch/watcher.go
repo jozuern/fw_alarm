@@ -56,6 +56,7 @@ type Watcher struct {
 	mu      sync.Mutex
 	full    []Section // Abschnitte des vollen Laufs, in der Reihenfolge von AddFull
 	minute  []Section // Abschnitte des Minutentakts
+	every   []Section // Abschnitte für jede Minute (AddEveryMinute)
 	current *flight   // der laufende volle Lauf (nil = keiner)
 	// startCause: die Ursache eines Notbetriebs aus store.Open (OnStart).
 	startCause string
@@ -93,6 +94,17 @@ func (w *Watcher) AddMinute(s Section) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.minute = append(w.minute, s)
+}
+
+// AddEveryMinute hängt einen Abschnitt an, der jede Minute läuft: im
+// Minutentakt, im vollen Lauf (nach dessen Abschnitten, vor den
+// Aufräumarbeiten) und auch bei check_interval_seconds = 0, wenn sonst
+// nichts selbsttätig läuft. Für Arbeit, die nie liegen bleiben darf, auch
+// wenn der Admin die Prüfungen abgeschaltet hat.
+func (w *Watcher) AddEveryMinute(s Section) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.every = append(w.every, s)
 }
 
 // RunFull führt einen vollen Lauf aus und liefert seine Zeile (die
@@ -154,16 +166,33 @@ func (w *Watcher) fly(f *flight) {
 	f.line, f.err = w.runSections(w.life, w.fullSections(), true)
 }
 
-// RunMinute führt die Abschnitte des Minutentakts aus. Läuft gerade ein
-// voller Lauf (oder ein anderer Minutentakt), entfällt er: Der volle Lauf
-// enthält alles, was der Minutentakt prüft.
+// RunMinute führt die Abschnitte des Minutentakts aus, danach die für jede
+// Minute. Läuft gerade ein voller Lauf (oder ein anderer Minutentakt),
+// entfällt er: Box offline/wieder da und die Störungen des Servers prüft
+// der volle Lauf in eigenen Abschnitten (boxOffline, ownFaultsFull), die
+// Abschnitte für jede Minute führt er selbst aus; was dabei ausfällt, holt
+// die nächste Minute nach.
 func (w *Watcher) RunMinute(ctx context.Context) {
+	w.runTick(ctx, true)
+}
+
+// runEveryMinute: nur die Abschnitte für jede Minute (der Zeitplan bei
+// check_interval_seconds = 0).
+func (w *Watcher) runEveryMinute(ctx context.Context) {
+	w.runTick(ctx, false)
+}
+
+func (w *Watcher) runTick(ctx context.Context, withMinute bool) {
 	if !w.runMu.TryLock() {
 		return
 	}
 	defer w.runMu.Unlock()
 	w.mu.Lock()
-	sections := append([]Section(nil), w.minute...)
+	var sections []Section
+	if withMinute {
+		sections = append(sections, w.minute...)
+	}
+	sections = append(sections, w.every...)
 	w.mu.Unlock()
 	if len(sections) == 0 {
 		return
@@ -171,11 +200,13 @@ func (w *Watcher) RunMinute(ctx context.Context) {
 	_, _ = w.runSections(ctx, sections, false) // die Zeile des Minutentakts geht nirgendwohin
 }
 
-// fullSections: die angehängten Abschnitte, danach die Aufräumarbeiten.
+// fullSections: die angehängten Abschnitte, die für jede Minute, danach die
+// Aufräumarbeiten.
 func (w *Watcher) fullSections() []Section {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := append([]Section(nil), w.full...)
+	out = append(out, w.every...)
 	return append(out, expireMutes, expireCommands, sweepSessions)
 }
 

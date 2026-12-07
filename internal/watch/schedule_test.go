@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -256,5 +257,36 @@ func TestHugeIntervalDoesNotSpin(t *testing.T) {
 	}
 	if full.get() != 1 || minute.get() != 4 {
 		t.Errorf("voll %d, Minute %d", full.get(), minute.get())
+	}
+}
+
+// Ein Abschnitt für jede Minute (AddEveryMinute) läuft jede Minute: im
+// Minutentakt, im vollen Lauf und auch bei check_interval_seconds = 0, wo
+// sonst nichts läuft.
+func TestEveryMinuteSections(t *testing.T) {
+	for _, interval := range []int{300, 0} {
+		t.Run(strconv.Itoa(interval), func(t *testing.T) {
+			b := newBench(t)
+			b.configure(func(c *config.Config) { c.CheckIntervalSeconds = interval })
+			w := New(b.c, t0)
+			var full, minute, every counter
+			w.AddFull(full.section("VOLL"))
+			w.AddMinute(minute.section("MINUTE"))
+			w.AddEveryMinute(every.section(""))
+			b.startRun(w)
+			for i := 1; i <= 7; i++ {
+				b.step(time.Minute)
+				if every.get() != i {
+					t.Fatalf("Minute %d: %d-mal gelaufen", i, every.get())
+				}
+			}
+			wantFull, wantMinute := 2, 5 // 60 s und 360 s voll
+			if interval == 0 {
+				wantFull, wantMinute = 0, 0
+			}
+			if full.get() != wantFull || minute.get() != wantMinute {
+				t.Errorf("voll %d, Minute %d", full.get(), minute.get())
+			}
+		})
 	}
 }

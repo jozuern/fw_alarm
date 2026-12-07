@@ -345,8 +345,10 @@ Go-Code.
   `label`, `credential` maskiert), Meldungsart `passkey_changed`
   (`notify.PasskeyNotice`, ab Werk an, leise; mit Adresse; je Konto
   höchstens eine in 10 min – die erste sofort, weitere gesammelt über
-  `notify.FlushPasskeyNotices` im Minutentakt des Prüf-Laufs; abgeschaltet
-  öffnet keine Änderung ein Fenster).
+  `notify.FlushPasskeyNotices` jede Minute im Prüf-Lauf (`AddEveryMinute`:
+  auch im vollen Lauf und bei `check_interval_seconds = 0`) oder, kommt
+  die nächste Änderung früher, in deren Meldung („Davor …“); abgeschaltet
+  öffnet weder eine Änderung noch das Sammeln ein Fenster).
 - Prüf-Lauf im Server (`internal/watch`, früher `cron/check_offline.php`
   per Timer): voller Lauf 60 s nach dem Start, dann alle
   `check_interval_seconds` (900) und bei `fw-alarm check` – Abschnitte in
@@ -359,8 +361,10 @@ Go-Code.
   stabil – die tägliche Prüfung, `server/README.md` („Betrieb“) und
   `tests/backend/go-watch.test.mjs` suchen danach; die drei Ausfall-Abläufe
   getrennt in `selfcheck.go`/`offline.go`/`outside.go`; jede Minute „Box
-  offline/wieder da“, die Meldungen über Störungen des Servers selbst und
-  gesammelte Meldungen zu Passkeys (`notify.FlushPasskeyNotices`);
+  offline/wieder da“ und die Meldungen über Störungen des Servers selbst
+  (Minutentakt), gesammelte Meldungen zu Passkeys
+  (`notify.FlushPasskeyNotices`) jede Minute auch bei
+  `check_interval_seconds = 0` (`Watcher.AddEveryMinute`);
   `cron_age_s` (für den Außen-Wächter) = Alter des letzten vollen Laufs;
   nach einer Auszeit des Servers (Auszeit-Regel, `silence_from`) zählt ein
   Lauf von davor erst ab dem Wiederanlauf – ein bloßer Neustart setzt die

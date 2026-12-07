@@ -169,6 +169,23 @@ func TestMinuteTickPasskeyNotices(t *testing.T) {
 		!strings.Contains(msgs[1].Fields["body"], "1 weitere Passkey-Aenderung fuer Lese-Konto") {
 		t.Fatalf("Meldungen %v", msgs)
 	}
+	// Auch der volle Lauf und die Minute bei check_interval_seconds = 0
+	// (nur die Abschnitte für jede Minute) sammeln.
+	for _, run := range []func(){
+		func() { b.full(w) },
+		func() { w.runEveryMinute(context.Background()) },
+	} {
+		notify.PasskeyNotice(b.c, true, "readonly", "Handy", "leser", "198.51.100.7")
+		notify.PasskeyNotice(b.c, false, "readonly", "Handy", "leser", "198.51.100.7")
+		b.clk.Advance(10 * time.Minute)
+		mark := b.mark()
+		run()
+		if msgs := b.msgsSince(mark); len(msgs) != 1 || !strings.Contains(msgs[0].Fields["body"], " weitere Passkey-Aenderung") {
+			t.Fatalf("Meldungen %v", msgs)
+		}
+		b.clk.Advance(10 * time.Minute)
+		run() // das Fenster der Sammelmeldung endet leer
+	}
 }
 
 // Ohne Status-Key tut auch der Minutentakt nichts.
