@@ -150,15 +150,21 @@ describe('Anmelden mit Passkey – abgelehnt', () => {
     await loggedIn(auth);
   });
 
-  it('ein gesicherter Passkey (BE und BS, etwa im Schlüsselbund): Anmeldung geht; BE wechselt oder BS ohne BE: 401', async () => {
+  it('ein gesicherter Passkey (BE und BS, etwa im Schlüsselbund): Anmeldung geht; BE fällt weg: 401', async () => {
     const synced = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS;
     const auth = device();
     const options = await admin.post({ action: 'passkey_register_options', label: 'iPhone', password: ADMIN.password });
     const res = await admin.post({ action: 'passkey_register', label: 'iPhone', ...auth.register(options.publicKey, { flags: synced | FLAG_AT }) });
     assert.equal(res.ok, true, JSON.stringify(res));
-    for (const flags of [FLAG_UP | FLAG_UV, FLAG_UP | FLAG_UV | FLAG_BS]) refused(await passkeyLogin(backend, auth, { flags }));
+    refused(await passkeyLogin(backend, auth, { flags: FLAG_UP | FLAG_UV }));
     await loggedIn(auth, { flags: synced });
     await loggedIn(auth, { flags: FLAG_UP | FLAG_UV | FLAG_BE }); // gerade nicht gesichert: BE bleibt
+  });
+
+  it('BS ohne BE bei der Anmeldung: 401, auch wenn BE wie bei der Anlage fehlt', async () => {
+    const { auth } = await registered(admin); // ohne BE angelegt
+    refused(await passkeyLogin(backend, auth, { flags: FLAG_UP | FLAG_UV | FLAG_BS }));
+    await loggedIn(auth, { flags: FLAG_UP | FLAG_UV });
   });
 
   it('unbekannter Passkey und der Handle eines anderen Kontos: 401', async () => {

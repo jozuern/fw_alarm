@@ -272,6 +272,9 @@ for (const [what, answer, kind, text] of [
   ['403', [403, { ok: false, code: 'forbidden' }], 'error', 'Anmeldung nur direkt über diese Seite möglich.'],
   ['404 (Passkeys inzwischen aus)', [404, { ok: false, code: 'passkey_off' }], 'error',
     'Anmeldung mit Passkey fehlgeschlagen – bitte mit Passwort anmelden.'],
+  ['403 ohne JSON (etwa Cloudflare)', [403, '<html>Forbidden</html>'], 'error', 'Server nicht erreichbar – bitte noch einmal versuchen.'],
+  ['429 ohne JSON (etwa Cloudflare)', [429, '<html>Too Many Requests</html>'], 'error', 'Server nicht erreichbar – bitte noch einmal versuchen.'],
+  ['403 mit fremdem code', [403, { ok: false, code: 'csrf' }], 'error', 'Server nicht erreichbar – bitte noch einmal versuchen.'],
   ['500', [500, 'kaputt'], 'error', 'Server nicht erreichbar – bitte noch einmal versuchen.'],
   ['Netz', 'network', 'error', 'Server nicht erreichbar – bitte noch einmal versuchen.'],
 ]) {
@@ -375,6 +378,15 @@ test('Vorab-Holen gescheitert (429): der Klick holt neu und sagt es', async () =
   assert.equal(doc.msg.textContent, '✕Zu viele Fehlversuche von dieser Adresse – bitte später erneut versuchen.');
 });
 
+test('Vorab-Holen mit 429 ohne JSON: kein Satz der Sperre, sondern „Server nicht erreichbar“', async () => {
+  const { P } = bench({ answers: { passkey_options: [[429, '<html>Too Many Requests</html>']] } });
+  const doc = loginDoc();
+  P.initLoginPage(doc);
+  await flush();
+  await doc.click();
+  assert.equal(doc.msg.textContent, '✕Server nicht erreichbar – bitte noch einmal versuchen.');
+});
+
 test('ein zweiter Klick während des Versuchs tut nichts', async () => {
   let release;
   const { P, creds } = bench({ answers: { passkey_options: [[200, LOGIN_OPTIONS()]] }, get: () => new Promise((r) => { release = r; }) });
@@ -451,7 +463,7 @@ test('create: create() noch im Aufruf, dann label, client_data, attestation_obje
 });
 
 for (const [name, message] of [
-  ['NotAllowedError', 'Abgebrochen.'],
+  ['NotAllowedError', 'Abgebrochen – nichts angelegt.'],
   ['InvalidStateError', 'Auf diesem Gerät gibt es schon einen Passkey für dieses Konto.'],
 ]) {
   test(`create: ${name} im Browser – nichts gesendet`, async () => {
@@ -460,6 +472,13 @@ for (const [name, message] of [
     assert.equal(calls.length, 0);
   });
 }
+
+test('create: null vom Browser = abgebrochen, nichts gesendet', async () => {
+  const { P, calls } = bench({ create: () => Promise.resolve(null) });
+  assert.deepEqual(plain(await P.create(REGISTER_OPTIONS, 'iPhone')),
+    { ok: false, code: 'browser', error: 'NotAllowedError', message: 'Abgebrochen – nichts angelegt.' });
+  assert.equal(calls.length, 0);
+});
 
 test('create: Server lehnt ab (passkey_exists, passkey_invalid)', async () => {
   const att = { rawId: bytes(1), response: { clientDataJSON: bytes(1), attestationObject: bytes(2) } };

@@ -32,6 +32,8 @@
   // Passwort-Anmeldung, internal/web/pages.go).
   const TEXT = Object.freeze({
     cancelled: 'Abgebrochen.',
+    // Abbruch bei der Anlage (Einstellungen): sagt, dass nichts entstand.
+    createCancelled: 'Abgebrochen – nichts angelegt.',
     existsHere: 'Auf diesem Gerät gibt es schon einen Passkey für dieses Konto.',
     failed: 'Anmeldung mit Passkey fehlgeschlagen – bitte mit Passwort anmelden.',
     blocked: 'Zu viele Fehlversuche von dieser Adresse – bitte später erneut versuchen.',
@@ -206,9 +208,12 @@
   }
 
   // Satz zu einer abgelehnten Antwort von index.php (Passkey-Spec §12).
-  function loginText(status) {
-    if (status === 429) return TEXT.blocked;
-    if (status === 403) return TEXT.forbidden;
+  // 429 und 403 gelten nur mit dem code des Servers als Sperre bzw. fremde
+  // Seite – ohne JSON (etwa von Cloudflare) sind sie ein HTTP-Fehler.
+  function loginText(status, json) {
+    const code = json && typeof json.code === 'string' ? json.code : '';
+    if (status === 429 && code === 'blocked') return TEXT.blocked;
+    if (status === 403 && code === 'forbidden') return TEXT.forbidden;
     if (status === 401 || status === 404 || status === 200) return TEXT.failed;
     return TEXT.unreachable;
   }
@@ -261,7 +266,7 @@
           options = fresh ? { publicKey: fresh, at: now() } : null;
           loading = null;
           // 200 ohne brauchbare Optionen zählt wie keine Antwort.
-          return fresh ? { ok: true } : { ok: false, status: res.status === 200 ? 0 : res.status };
+          return fresh ? { ok: true } : { ok: false, status: res.status === 200 ? 0 : res.status, json: res.json };
         });
       }
       return loading;
@@ -282,7 +287,7 @@
           root.location.href = 'index.php';
           return true;
         }
-        say('error', loginText(res.status));
+        say('error', loginText(res.status, res.json));
         load();
         return false;
       }, (err) => {
@@ -309,7 +314,7 @@
         options = null;
         run = load().then((res) => {
           if (!res.ok) {
-            say('error', loginText(res.status));
+            say('error', loginText(res.status, res.json));
             return false;
           }
           return attempt(options.publicKey, true);
@@ -366,7 +371,8 @@
   }
 
   // Schritt 2: MUSS direkt im Klick aufgerufen werden – create() läuft
-  // sofort, danach geht die Antwort mit dem Namen an den Server.
+  // sofort, danach geht die Antwort mit dem Namen an den Server. Ein
+  // Abbruch heißt hier „Abgebrochen – nichts angelegt.“ (Passkey-Spec §12).
   function create(publicKey, label) {
     let pending;
     try {
@@ -375,7 +381,7 @@
       pending = Promise.reject(err);
     }
     return pending.then(async (cred) => {
-      if (!cred) return { ok: false, code: 'browser', error: 'NotAllowedError', message: TEXT.cancelled };
+      if (!cred) return { ok: false, code: 'browser', error: 'NotAllowedError', message: TEXT.createCancelled };
       let fields;
       try {
         fields = encodeAttestation(cred);
@@ -389,9 +395,10 @@
       } catch (err) {
         return apiRefusal(err);
       }
-    }, (err) => ({
-      ok: false, code: 'browser', error: err && typeof err.name === 'string' ? err.name : '', message: errorText(err)
-    }));
+    }, (err) => {
+      const name = err && typeof err.name === 'string' ? err.name : '';
+      return { ok: false, code: 'browser', error: name, message: name === 'NotAllowedError' ? TEXT.createCancelled : errorText(err) };
+    });
   }
 
   FW.passkey = {
