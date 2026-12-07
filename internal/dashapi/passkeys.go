@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	"fwalarm/internal/config"
 	"fwalarm/internal/core"
 	"fwalarm/internal/model"
 	"fwalarm/internal/notify"
@@ -81,6 +82,19 @@ func passkeyStoreError(x *Ctx, err error) {
 	}
 }
 
+// sessionStale: Die Sitzung gilt mit der Fassung cfg nicht mehr – das
+// Passwort ihres Kontos wurde nach Resume geändert. Dann antwortet es wie
+// eine abgelaufene Sitzung (401 {"ok":false}, wie Handler ohne Sitzung)
+// und true: Nichts darf den Stempel des NEUEN Passworts bekommen, nichts
+// wird gezählt.
+func sessionStale(x *Ctx, cfg *config.Config) bool {
+	if x.Sess.StampCurrent(cfg) {
+		return false
+	}
+	web.JSON(x.W, http.StatusUnauthorized, answerNotAuthed)
+	return true
+}
+
 // mayManage: Die Sitzung darf den Passkey e sehen und löschen – der Admin
 // alle, das Lese-Konto nur die des Lese-Kontos.
 func mayManage(s *web.Session, e model.Passkey) bool {
@@ -125,6 +139,8 @@ func handlePasskeyList(x *Ctx) {
 // Anlage für das Konto der Sitzung. In dieser Reihenfolge – alles, was
 // nichts kostet, vor dem Passwort, damit es keinen Versuch verbraucht:
 //
+//  0. Gilt die Sitzung mit der gelesenen Fassung nicht mehr (Passwort nach
+//     Resume geändert) → 401 {"ok":false} wie ohne Sitzung (sessionStale).
 //  1. Passkeys aus → 409 passkey_off; Notbetrieb → die bekannte Antwort
 //     plus code emergency.
 //  2. Name ungültig → 400 label.
@@ -140,6 +156,9 @@ func handlePasskeyList(x *Ctx) {
 func handlePasskeyRegisterOptions(x *Ctx) {
 	c := x.Core
 	cfg := c.Cfg() // eine Fassung für RP, Benutzer und Gültigkeit
+	if sessionStale(x, cfg) {
+		return
+	}
 	rp, pks, on := web.PasskeysOn(c, cfg)
 	switch {
 	case !on:
@@ -203,6 +222,8 @@ func accountFull(pks *model.Passkeys, role string) bool {
 // handlePasskeyRegister (POST, label, client_data, attestation_object): die
 // Anlage für das Konto der Sitzung.
 //
+//  0. Gilt die Sitzung mit der gelesenen Fassung nicht mehr (Passwort nach
+//     Resume geändert) → 401 {"ok":false} wie ohne Sitzung (sessionStale).
 //  1. Passkeys aus → 409 passkey_off; Notbetrieb → die bekannte Antwort
 //     plus code emergency.
 //  2. Name ungültig → 400 label.
@@ -216,11 +237,15 @@ func accountFull(pks *model.Passkeys, role string) bool {
 //     Menge „verbraucht“ ist voll: 503 busy (web.ChallengesFull).
 //  5. Erst sichern, dann gelten (model.Passkeys.Add prüft Credential und
 //     Höchstzahl noch einmal → 409 passkey_exists bzw. passkey_limit);
-//     auth_stamp aus derselben Fassung.
+//     auth_stamp aus derselben Fassung – nach Schritt 0 der, gegen den die
+//     Sitzung geprüft wurde.
 //  6. Danach Verlauf passkey_added und Meldung passkey_changed → {ok, id}.
 func handlePasskeyRegister(x *Ctx) {
 	c := x.Core
 	cfg := c.Cfg() // eine Fassung für RP, Benutzer und auth_stamp
+	if sessionStale(x, cfg) {
+		return
+	}
 	rp, pks, on := web.PasskeysOn(c, cfg)
 	switch {
 	case !on:

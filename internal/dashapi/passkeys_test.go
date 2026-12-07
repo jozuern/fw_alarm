@@ -773,6 +773,53 @@ func TestPasskeyRegisterJournal(t *testing.T) {
 	}
 }
 
+// Ändert sich das Passwort zwischen der Prüfung der Sitzung (web.Resume)
+// und dem Lesen der Konfiguration im Handler, gilt die Sitzung mit der
+// neuen Fassung nicht mehr: Optionen und Anlage antworten wie eine
+// abgelaufene Sitzung (401 {"ok":false}) – kein Passkey mit dem Stempel des
+// NEUEN Passworts, kein Versuch gezählt, kein Handle angelegt.
+func TestPasskeyRegisterStampChanged(t *testing.T) {
+	b := pkBench(t)
+	admin := b.admin()
+	_, pk := admin.pkOptions("iPhone", pkAdminPass)
+	if pk == nil {
+		t.Fatal("keine Optionen")
+	}
+	_, readerHash := pkHashes()
+	changePassword := func() {
+		b.setCfg(func(c *config.Config) { c.DashboardPasswordHash = readerHash })
+	}
+	withHandle(t, "passkey_register", func(x *Ctx) {
+		changePassword()
+		handlePasskeyRegister(x)
+	})
+	a := admin.pkRegister(webauthntest.New(webauthn.AlgES256), "iPhone", pk["challenge"].(string))
+	if a.code != 401 || a.raw != `{"ok":false}` {
+		t.Errorf("Anlage: %d %s, erwartet 401 {\"ok\":false}", a.code, a.raw)
+	}
+	if got := b.stored(); len(got) != 0 {
+		t.Errorf("angelegt: %+v", got)
+	}
+
+	// Die Optionen ebenso – vor der Passwortprüfung, nichts gezählt.
+	b2 := pkBench(t)
+	other := b2.admin()
+	withHandle(t, "passkey_register_options", func(x *Ctx) {
+		b2.setCfg(func(c *config.Config) { c.DashboardPasswordHash = readerHash })
+		handlePasskeyRegisterOptions(x)
+	})
+	a, _ = other.pkOptions("iPhone", pkAdminPass)
+	if a.code != 401 || a.raw != `{"ok":false}` {
+		t.Errorf("Optionen: %d %s, erwartet 401 {\"ok\":false}", a.code, a.raw)
+	}
+	if n := b2.loginTries(); n != 0 {
+		t.Errorf("%d gezählt", n)
+	}
+	if pks, _ := b2.c.Store.Passkeys(); len(pks.Accounts) != 0 {
+		t.Errorf("Handle angelegt: %+v", pks.Accounts)
+	}
+}
+
 // Ablehnungen der Anlage stehen höchstens einmal je Prüfung, Konto und
 // Minute im Journal (Core.WarnRarely) – wer im Takt kaputte Anlagen schickt,
 // füllt das Journal nicht. Die Antwort bleibt jedes Mal dieselbe.

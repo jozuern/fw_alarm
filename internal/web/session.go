@@ -59,6 +59,25 @@ type Session struct {
 	// PasskeyID: der Passkey, mit dem sich die Sitzung angemeldet hat; ""
 	// = mit Passwort.
 	PasskeyID string
+	// AuthStamp: der Stempel der Zugangsdaten, gegen den Resume (bzw. Begin)
+	// die Sitzung geprüft hat (cfg.AuthStamp ihrer Rolle in DER Fassung).
+	// Wer danach eine eigene Fassung liest, prüft mit StampCurrent, dass
+	// sie noch dazu passt.
+	AuthStamp string
+}
+
+// StampCurrent: Die Sitzung gilt auch mit den Zugangsdaten aus cfg – ihr
+// Stempel ist der ihrer Rolle in cfg. Ein Handler, der nach Resume eine
+// eigene Fassung liest (c.Cfg()), prüft das, bevor er aus ihr etwas an die
+// Sitzung bindet: Wurde das Passwort dazwischen geändert, gilt die Sitzung
+// nicht mehr (die nächste Anfrage bekäme 401) – nichts darf dann den
+// Stempel des NEUEN Passworts bekommen.
+func (s *Session) StampCurrent(cfg *config.Config) bool {
+	if s == nil || s.AuthStamp == "" {
+		return false
+	}
+	stamp := cfg.AuthStamp(sessionRole(s.Role))
+	return stamp != "" && subtle.ConstantTimeCompare([]byte(stamp), []byte(s.AuthStamp)) == 1
 }
 
 // CSRFMatches sagt, ob sent das CSRF-Token dieser Sitzung ist – in konstanter
@@ -124,7 +143,8 @@ func Resume(c *core.Core, w http.ResponseWriter, r *http.Request) (*Session, boo
 		})
 	}
 	setSessionCookie(c, w, r, value)
-	return &Session{User: s.User, Role: sessionRole(s.Role), CSRF: s.CSRF, Key: key, PasskeyID: s.PasskeyID}, true
+	return &Session{User: s.User, Role: sessionRole(s.Role), CSRF: s.CSRF, Key: key, PasskeyID: s.PasskeyID,
+		AuthStamp: s.AuthStamp}, true
 }
 
 // Begin legt nach einer erfolgreichen Anmeldung eine neue Sitzung an (PHP:
@@ -161,7 +181,7 @@ func begin(c *core.Core, w http.ResponseWriter, r *http.Request, cfg *config.Con
 		d.TrimPerAccount(model.MaxSessionsPerAccount, key)
 	})
 	setSessionCookie(c, w, r, value)
-	return &Session{User: user, Role: role, CSRF: csrf, Key: key, PasskeyID: passkeyID}
+	return &Session{User: user, Role: role, CSRF: csrf, Key: key, PasskeyID: passkeyID, AuthStamp: s.AuthStamp}
 }
 
 // End meldet ab (PHP: end_dashboard_session). Vorher hat der Aufrufer

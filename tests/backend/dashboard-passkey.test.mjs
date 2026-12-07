@@ -215,6 +215,18 @@ describe('Passwortwechsel', () => {
     assert.deepEqual(await excluded(fresh, OTHER.password), [{ type: 'public-key', id: renewed.auth.credentialId }]);
     await loggedIn(renewed.auth);
   });
+
+  it('zwischen Optionen und Anlage: Anlage 401 wie ohne Sitzung, nichts angelegt – auch kein Passkey mit dem neuen Passwort', async () => {
+    const options = await admin.post({ action: 'passkey_register_options', label: 'iPhone', password: ADMIN.password });
+    assert.equal(options.ok, true, JSON.stringify(options));
+    await backend.configure({ dashboard_password_hash: OTHER_PASSWORD_HASH });
+    const auth = device();
+    assert.deepEqual(await admin.post({ action: 'passkey_register', label: 'iPhone', ...auth.register(options.publicKey) }),
+      { ok: false, http: 401 });
+    const fresh = await session(backend, OTHER);
+    assert.deepEqual(await listOf(fresh), []);
+    refused(await passkeyLogin(backend, auth));
+  });
 });
 
 describe('Löschen und wer was sieht', () => {

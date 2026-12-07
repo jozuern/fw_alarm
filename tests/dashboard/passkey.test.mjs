@@ -492,6 +492,17 @@ test('create: Server lehnt ab (passkey_exists, passkey_invalid)', async () => {
   }
 });
 
+// Wurde das Passwort mitten in der Anlage geändert, gilt die Sitzung nicht
+// mehr: Der Server antwortet wie einer abgelaufenen Sitzung (401) – die
+// Seite sagt das und lädt die Anmeldung (FW.api), nichts angelegt.
+test('create: 401 (Passwort inzwischen geändert) – Sitzung abgelaufen', async () => {
+  const att = { rawId: bytes(1), response: { clientDataJSON: bytes(1), attestationObject: bytes(2) } };
+  const { P } = bench({ answers: { passkey_register: [[401, { ok: false }]] }, create: () => Promise.resolve(att) });
+  assert.deepEqual(plain(await P.create(REGISTER_OPTIONS, 'iPhone')), {
+    ok: false, code: 'auth', message: 'Sitzung abgelaufen – die Anmeldeseite wird geladen…',
+  });
+});
+
 // Die Anlage scheitert an der Last des Servers (Menge der verbrauchten
 // Challenges voll): ein eigener Satz – nicht der der Passwortprüfung
 // („ein paar Sekunden“), denn das kann bis zu 5 Minuten dauern.
