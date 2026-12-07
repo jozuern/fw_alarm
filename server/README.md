@@ -439,6 +439,16 @@ offenes Dashboard fragt alle paar Sekunden, sie läuft dann nie ab).
   grep "Challenges voll"`. Kommt es wieder: in der Liste der Passkeys
   nachsehen, welcher gerade benutzt wurde („zuletzt benutzt“), und ihn
   löschen.
+- **Anmeldeseite sagt dasselbe, aber nur für ein Konto und eine
+  Adresse:** Von dieser Adresse gab es mit diesem Konto in einer Minute
+  über 20 gelungene Anmeldungen mit Passkey – ebenfalls nur ein Skript.
+  Nichts gezählt, niemand gesperrt, das Passwort geht, nach einer Minute
+  geht es wieder; das Admin-Konto ist davon nie betroffen. Im Journal:
+  `journalctl -u fw-alarm | grep "zu viele gelungene Anmeldungen"`.
+- **Beim Anlegen „Zu viele neue Passkeys von dieser Adresse“:** Höchstens
+  10 neue Passkeys je Adresse und Konto in einer Stunde (gezählt wird nur
+  im Speicher, ein Neustart beginnt von vorn). Kam das unerwartet, im
+  Verlauf (System) nachsehen, wer von welcher Adresse anlegt und löscht.
 - **Uhr der VM:** Lief die Uhr der VM einmal weit vor und wurde in der Zeit
   ein Passkey benutzt, kann das Anmelden mit Passkey danach scheitern, bis
   die Uhr diesen Zeitpunkt wieder erreicht. Abhilfe:
@@ -453,7 +463,7 @@ offenes Dashboard fragt alle paar Sekunden, sie läuft dann nie ab).
 | „Dashboard: Stand zurueckgesetzt“ | Nach einem Rückfall auf `state.prev.json` oder einem Zurückspielen: Empfänger und Stumm/Laut im Dashboard prüfen. Kam sie unerwartet: `journalctl -u fw-alarm` (die kaputte Datei liegt als `state.corrupt-<Zeit>.json` daneben) |
 | „Dashboard: Laufzeitdaten verworfen“ | `runtime.json` bzw. `sessions.json` war nicht lesbar (liegt als `*.corrupt-<Zeit>.json` daneben). Nur Platz und Rechte prüfen; alle melden sich neu an bzw. die Box gilt bis zu ihrem nächsten Status als nie gesehen |
 | „Dashboard: Konfiguration fehlerhaft“ | `sudo fw-alarm check-config` nennt den Fehler, `sudo fw-alarm edit-config` behebt ihn |
-| „Dashboard: Passkey“ („Passkey '…' fuer Admin angelegt“ bzw. „… entfernt“) | Ein Passkey wurde angelegt oder gelöscht. Warst du es nicht: im Dashboard unter Einstellungen → Konto → Passkeys den fremden löschen und das Passwort dieses Kontos ändern (oben) |
+| „Dashboard: Passkey“ („Passkey '…' fuer Admin angelegt (von <Name>, <Adresse>)“ bzw. „… entfernt“; je Konto höchstens eine in 10 min, danach gesammelt: „N weitere Passkey-Aenderungen fuer … seit HH:MM“) | Ein Passkey wurde angelegt oder gelöscht. Warst du es nicht: im Dashboard unter Verlauf → System nachsehen (jede Änderung mit Adresse), unter Einstellungen → Konto → Passkeys den fremden löschen und das Passwort dieses Kontos ändern (oben) |
 | „Dashboard: Versand unterbrochen“ | Ein Alarm bzw. eine Entwarnung lief beim Neustart des Servers: im Dashboard unter Verlauf → Alarme prüfen und ggf. erneut senden – der Server sendet nicht von selbst nach |
 | „Dashboard-Dienst abgestuerzt“ | systemd startet ihn neu. `journalctl -u fw-alarm -n 50`; `sudo -u fwalarm fw-alarm health` |
 | „Alarm-Server NICHT ERREICHBAR“ (vom NAS) | Oracle-Konsole: läuft die Instanz? Dann `systemctl status fw-alarm cloudflared` |

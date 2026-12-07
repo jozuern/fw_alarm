@@ -165,7 +165,14 @@ Reihenfolge im Server (`web.PasskeyLogin`):
 1. Kommt es von einer fremden Seite (`fromForeignSite`) → 403, nichts
    gezählt.
 2. Ist der Absender gesperrt (`throttleBlocked`, Bremse `login`) → 429.
-3. Versuch zählen (`ThrottleHit("login")`), **vor** der Prüfung.
+3. Versuch zählen (`ThrottleHit("login")`), **vor** der Prüfung. Hat der
+   Absender mit dem Konto des genannten Passkeys (Feld `id`) schon 20
+   gelungene Anmeldungen in 60 s, ist das kein Fehlversuch: Versuch
+   zurückgenommen, keine Prüfung, keine Pause, Journal-Zeile, 503
+   `{ok:false, code:"busy"}` (Sicherheits-Durchsicht C-L1; Grenze je
+   Absender UND Konto, nur im Speicher – ein Skript mit einem gültigen
+   Passkey schreibt so nicht im Takt Sitzungen und Platte voll; kein Mensch
+   meldet sich so oft an, und das Konto des Admins hat seine eigene Grenze).
 4. Prüfen (`webauthn.VerifyAssertion`, §6.2) gegen den Schnappschuss der
    Passkeys und die geltende Konfiguration. Kein Platz aus den
    Passwort-Reihen: Die Prüfung kostet eine Signaturprüfung (unter 1 ms),
@@ -173,11 +180,18 @@ Reihenfolge im Server (`web.PasskeyLogin`):
 5. Challenge verbrauchen (§7) – war sie schon verbraucht: Fehlschlag. Ist
    nur die Menge „verbraucht“ voll, ist das die Last des Servers, kein
    Fehlversuch: Versuch zurückgenommen, keine Pause, kein `OnLockout`,
-   Journal-Zeile, 503 `{ok:false, code:"busy"}`.
+   Journal-Zeile, 503 `{ok:false, code:"busy"}`. Danach trägt die
+   Anmeldung ihren Zähler in den höchsten angenommenen ein (§8.1) – kam eine
+   andere mit diesem oder einem höheren zuvor, ist es ein Fehlschlag.
 6. Erfolg: derselbe Schluss wie beim Passwort (`finishLogin`): Admin setzt
    den Zähler des Absenders zurück, das Lese-Konto nimmt nur seinen Versuch
    zurück; neue Sitzung mit `passkey_id`; Geräte-Ausweis, wenn keiner für
-   die Rolle da ist; `OnLogin` (Text „… per Passkey angemeldet“).
+   die Rolle da ist; `OnLogin` (Text „… per Passkey angemeldet“). Gibt es
+   den Passkey nach dem Anlegen der Sitzung nicht mehr (dazwischen
+   gelöscht), fällt sie gleich wieder weg, ohne Cookie – ein Fehlschlag wie
+   Schritt 7. Das Löschen setzt erst den Stand und nimmt danach die
+   Sitzungen des Passkeys aus `sessions.json`: Entweder sieht diese Prüfung
+   ihn nicht mehr, oder das Löschen findet die neue Sitzung.
    Nebenher (Core.Bg): `sign_count`, `backup_state` und `last_used_at`
    werden gesichert (§8.1).
 7. Fehlschlag: Hat er die Sperre ausgelöst, `OnLockout`; 1 s Pause; 401
@@ -193,7 +207,14 @@ Einstellungen → Konto → Passkeys → „Passkey hinzufügen“ (beide Rollen
    `passkey_register_options` (POST, CSRF). Der Server prüft in dieser
    Reihenfolge – was nichts kostet, vor dem Passwort, damit es keinen
    Versuch verbraucht: Passkeys aus → 409 `passkey_off`, Notbetrieb →
-   `emergency`; Name ungültig → 400 `label`; Konto voll → 409
+   `emergency`; Name ungültig → 400 `label` (1–40 Zeichen, keine
+   Steuerzeichen, keine Zeichen, die die Anzeige verdrehen – Bidi_Control
+   wie U+202E, U+2028/U+2029 – und keine unsichtbaren der Breite null,
+   U+200B–U+200D, U+FEFF: `model.ValidPasskeyLabel`; der Name kommt auch vom
+   Lese-Konto und steht beim Admin roh in Liste und Verlauf); hat der
+   Absender für dieses Konto in der letzten Stunde schon 10 Passkeys
+   angelegt → 429 `too_many` (die Anlage prüft es vor der Prüfung noch
+   einmal); Konto voll → 409
    `passkey_limit`; dann das Passwort des **angemeldeten** Kontos über
    denselben Weg wie die Anmeldung (`web.CheckAccountPassword`: Bremse
    `login`, Platz in der Reihe, eine Prüfung, 1 s Pause bei Fehlschlag,
@@ -226,6 +247,11 @@ einen zweiten danebenzulegen.
 `created_at`, `last_used_at` (0 = nie), `valid` (Stempel passt zum geltenden
 Passwort), `current` (diese Sitzung kam über ihn), dazu `enabled`
 (Passkeys möglich) und `limit`. Nie Credential-ID, Schlüssel oder Handle.
+Die Credential-IDs der gültigen Passkeys des eigenen Kontos stehen nur in
+`excludeCredentials` der Optionen der Anlage (§5.2) – WebAuthn braucht sie,
+damit ein Gerät keinen zweiten danebenlegt. Beim Lese-Konto sind das auch
+die der Kollegen; eine Credential-ID ist kein Geheimnis (sie öffnet
+nichts ohne den Schlüssel auf dem Gerät).
 
 - **Admin** sieht und löscht die Passkeys **beider** Konten. Das Lese-Konto
   teilen sich die Kollegen; so nimmt der Admin einem einzelnen Kollegen den
@@ -262,6 +288,8 @@ nicht mehr (§10) – nur sie, nicht die mit dem Passwort.
 | Credential-ID schon vergeben | 409 | `passkey_exists` |
 | Höchstzahl erreicht | 409 | `passkey_limit` |
 | Name ungültig | 400 | `label` |
+| 20 gelungene Anmeldungen je Absender und Konto in 60 s (nicht gezählt, nicht geprüft) | 503 | `busy` (Satz der Anmeldeseite) |
+| 10 neue Passkeys je Absender und Konto in einer Stunde (Optionen und Anlage) | 429 | `too_many` |
 | Notbetrieb (Anlegen, Löschen; Optionen der Anlage) | wie heute | die bekannte Antwort des Notbetriebs plus `code:"emergency"` (`web.EmergencyError` – nur die Passkey-Aktionen; die übrigen Aktionen antworten unverändert) |
 | Sichern gescheitert / zu spät | wie heute | `storage` (bekannte Sätze) |
 
@@ -425,13 +453,23 @@ Regeln (strenges Lesen wie alle Dokumente, `model.DecodePasskeys`):
   Eine Vorfassung (`.prev`) gibt es nicht – eine kaputte
   Datei schaltet Passkeys ab, sie verliert keine Alarme.
 - **Nutzungsdaten** (`sign_count`, `backup_state`, `last_used_at`) laufen
-  nach einer Anmeldung **nebenher** (Core.Bg) als feste Änderung mit eigener
-  Frist; die Anmeldung wartet nie darauf. Gibt es den Eintrag nicht mehr,
-  geschieht nichts. Kein zweiter Schreib-Weg für dieselbe Datei. Ändert
-  eine Anmeldung nur `last_used_at` (Zähler 0 und 0, `backup_state`
-  gleich), wird das höchstens einmal je Minute gesichert und nicht, solange
-  ein Sichern für diesen Passkey unterwegs ist; Zähler und `backup_state`
-  immer.
+  nach einer Anmeldung **nebenher** (Core.Bg) als feste Änderung; die
+  Anmeldung wartet nie darauf. Je Passkey ist höchstens EIN Sichern
+  unterwegs – ohne Frist, bis es gelandet oder gescheitert ist (es wartet
+  höchstens eine Goroutine je Passkey); was währenddessen dazukommt,
+  schreibt dasselbe Sichern danach in einem Zug mit den neuesten Werten
+  (Zähler nie kleiner). Gibt es den Eintrag nicht mehr, geschieht nichts.
+  Kein zweiter Schreib-Weg für dieselbe Datei. Ändert eine Anmeldung nur
+  `last_used_at` (Zähler 0 und 0, `backup_state` gleich), wird das
+  höchstens einmal je Minute gesichert und nicht, solange ein Sichern für
+  diesen Passkey unterwegs ist; Zähler und `backup_state` immer.
+- **Zähler im Speicher:** Je Passkey merkt sich der Server den höchsten seit
+  dem Start angenommenen Zähler. Die Prüfung rechnet mit dem größeren von
+  ihm und dem gespeicherten, und eine Anmeldung gilt erst, wenn sie ihren
+  Zähler dort eingetragen hat (gleiche Regel: 0 und 0 gilt, sonst größer) –
+  ein geklonter Authenticator fällt so auch auf, solange der Zähler noch
+  nicht in `passkeys.json` steht, und von zwei Anmeldungen mit demselben
+  Zähler gilt nur eine. Nach einem Neustart gilt wieder der gespeicherte.
 - **Notbetrieb** (`state.json` nicht lesbar): `passkeys.json` wird gelesen,
   Anmelden mit Passkey geht (aus dem Speicher), aber nichts wird
   geschrieben – Anlegen und Löschen antworten `emergency`, Nutzungsdaten
@@ -521,7 +559,14 @@ hängen: Wer sie ändert, entwertet alle Passkeys (andere RP-ID).
   Optionen und Anlage 401 wie ohne Sitzung – kein Passkey bekommt den
   Stempel des neuen Passworts.
 - **Bremse:** dieselbe (`login`), gezählt vor der Prüfung; Sperre gilt für
-  Passwort und Passkey zusammen; `OnLockout` einmal je Sperre.
+  Passwort und Passkey zusammen; `OnLockout` einmal je Sperre. Dazu, nur im
+  Speicher, zwei Grenzen für Gelungenes (Sicherheits-Durchsicht): höchstens
+  20 Anmeldungen mit Passkey je Absender und Konto in 60 s (darüber 503
+  `busy`, ohne Prüfung, nichts gezählt) und höchstens 10 neue Passkeys je
+  Absender und Konto in einer Stunde (darüber 429 `too_many`). Je Konto
+  getrennt: Was das Lese-Konto tut, bremst den Admin nie. Je Grenze höchstens
+  500 gemerkte Absender; ein neuer darüber wird nicht gemerkt (kein
+  Sammel-Zähler).
 - **Reihe „bekannte Geräte zuerst“:** gilt unverändert für jede
   Passwortprüfung – auch die beim Anlegen eines Passkeys. Die
   Passkey-Anmeldung braucht keinen Platz (keine teure Rechnung); sie kann
@@ -536,16 +581,26 @@ hängen: Wer sie ändert, entwertet alle Passkeys (andere RP-ID).
 ## 11. Verlauf und Meldungen
 
 - Neue Ereignisse `passkey_added` und `passkey_removed`: Kategorie
-  `system`, **nur Admin**, Felder `by` (wer), `account` (`admin` |
-  `readonly`), `label`, `credential` (die ersten 6 Zeichen der
-  base64url-Credential-ID plus „…“ – maskiert wie Keys). Texte in
-  `describeLogEntry`: „Passkey „iPhone“ für Admin angelegt (von admin)“,
-  „Passkey „iPhone“ des Lese-Kontos entfernt (von admin)“.
+  `system`, **nur Admin**, Felder `by` (wer), `ip` (Adresse des Absenders –
+  `by` ist beim Lese-Konto ein geteilter Name; fehlt in Einträgen von vor
+  der Sicherheits-Durchsicht), `account` (`admin` | `readonly`), `label`,
+  `credential` (die ersten 6 Zeichen der base64url-Credential-ID plus „…“ –
+  maskiert wie Keys). Texte in `describeLogEntry`: „Passkey „iPhone“ für
+  Admin angelegt (von admin, 198.51.100.7)“, „Passkey „iPhone“ des
+  Lese-Kontos entfernt (von admin, 198.51.100.7)“.
 - Neue Meldungsart `passkey_changed` („Passkey angelegt oder entfernt“):
   **ab Werk an, leise** – Abweichung von der Gewohnheit „neue Arten aus“,
   weil es selten ist (wenige Male im Jahr) und genau das, was ein Admin
   erfahren will. Text ASCII: „Passkey 'iPhone' fuer Admin angelegt (von
-  admin).“ Geht nach dem Sichern hinaus (`after` → Core.Bg).
+  admin, 198.51.100.7).“ Geht nach dem Sichern hinaus (`after` → Core.Bg).
+  Je Konto höchstens eine Meldung in 10 min (Sicherheits-Durchsicht C-L2 –
+  sonst flutete das Lese-Konto mit Anlegen und Löschen die Handys von Admin
+  und Stellvertreter): die erste sofort, was danach im Fenster kommt,
+  gesammelt, sobald es abgelaufen ist („N weitere Passkey-Aenderungen fuer
+  Lese-Konto seit HH:MM (zuletzt: Passkey 'iPad' entfernt von leser,
+  198.51.100.7).“, Minutentakt des Prüf-Laufs, `notify.FlushPasskeyNotices`);
+  die Sammelmeldung öffnet das nächste Fenster. Ist die Art abgeschaltet,
+  öffnet eine Änderung kein Fenster. Der Verlauf bekommt jede Änderung.
 - `login_success`: Bei einer Passkey-Anmeldung endet der Text auf
   „… hat sich per Passkey angemeldet (von <ip>).“.
 
@@ -572,6 +627,11 @@ hängen: Wer sie ändert, entwertet alle Passkeys (andere RP-ID).
     versuchen oder mit Passwort anmelden.“ (beim Anlegen: „… – nichts
     angelegt; bitte in ein paar Minuten noch einmal versuchen.“)
   - Netz/Server: „Server nicht erreichbar – bitte noch einmal versuchen.“
+  - Beim Anlegen 429 `too_many`: „Zu viele neue Passkeys von dieser Adresse
+    in der letzten Stunde – bitte später noch einmal versuchen.“ (nach dem
+    Bestätigen: „… – nichts angelegt; bitte später noch einmal
+    versuchen.“); 400 `label`: „Name ungültig – 1 bis 40 Zeichen, ohne
+    Steuer- und unsichtbare Zeichen.“
 - **Einstellungen → Konto:** neue Zeile „Passkeys“ (Wert: Anzahl) →
   Seite `#/einstellungen/passkeys` für beide Rollen. Liste (Name, beim
   Admin das Konto, „angelegt am“, „zuletzt benutzt“, Pille „diese
@@ -604,7 +664,10 @@ hängen: Wer sie ändert, entwertet alle Passkeys (andere RP-ID).
 | Durchprobieren | Bremse `login` gemeinsam mit dem Passwort |
 | Speicher füllen über Optionen | Optionen sind zustandslos (§7) |
 | Kaputte Eingaben gegen den Leser | Grenzen je Feld, CBOR ohne unbestimmte Längen, Tiefe ≤ 4, ≤ 64 Elemente je Map/Liste, keine Tags/Gleitkommazahlen, Fuzz-Tests |
-| Geklonter Authenticator | `signCount` darf nicht sinken (außer 0/0) |
+| Geklonter Authenticator | `signCount` darf nicht sinken (außer 0/0); geprüft auch gegen den höchsten schon angenommenen, noch nicht gesicherten Zähler (§8.1) |
+| Anmelden im Takt mit einem gültigen Passkey (Platte, Sitzungen, Menge „verbraucht“) | je Passkey ein Sichern unterwegs, das nächste in einem Zug; 20 gelungene je Absender und Konto in 60 s, darüber 503 `busy` ohne Prüfung (§10) |
+| Lese-Konto legt im Takt an und löscht (Meldungen, Verlauf) | `passkey_changed` je Konto höchstens einmal in 10 min, gesammelt (§11); 10 neue je Absender und Konto in einer Stunde (§10); Adresse im Verlauf |
+| Namen, die die Anzeige beim Admin verdrehen | `model.ValidPasskeyLabel` (§5.2) |
 
 Antworten an Nicht-Angemeldete sagen nie, welche Prüfung scheiterte, und
 nennen weder Konten noch Passkeys.
@@ -670,7 +733,11 @@ nennen weder Konten noch Passkeys.
 | Ungültige Passkeys bleiben sichtbar (rot), kein Selbst-Löschen | der Admin sieht, was ein Passwortwechsel bewirkt hat |
 | `excludeCredentials` nur mit gültigen Passkeys | sonst verweigert das iPhone das Neu-Anlegen nach einem Passwortwechsel |
 | Kein Umbenennen, kein Autofill-Passkey | nicht verlangt; weniger Fläche |
-| `health` bleibt gesund bei unlesbarer `passkeys.json` | ein Passkey-Fehler darf `deploy.sh` nicht zum Rückweg treiben; Hinweis reicht |
+| `health` bleibt gesund bei unlesbarer `passkeys.json` | ein Passkey-Fehler darf `deploy.sh` nicht zum Rückweg treiben; Hinweis reicht. Das gilt nur für eine beim Start nicht lesbare Datei: Scheitert im Betrieb das Sichern von `passkeys.json` (auch nur der Ordner-`fsync` oder ein Laufzeitfehler darin), ist das wie bei `state.json` „nicht dauerhaft gesichert“ – `SaveHealth.Passkeys` false, Selbsttest „save“, `save_ok=0` –, bis `Resave` es nachholt |
+| Zähler im Speicher, Nutzung zusammengefasst gesichert | Klon fällt auch vor dem Sichern auf; Anmelden im Takt schreibt `passkeys.json` nicht im Takt |
+| Grenzen für Gelungenes je Absender UND Konto, nur im Speicher (20 Anmeldungen/60 s → 503 `busy`; 10 Anlagen/h → 429 `too_many`) | bremsen nur Skripte; der Admin trifft nie die Grenze des Lese-Kontos; `busy` statt `blocked`, weil es kein Fehlversuch ist und das Passwort weiter geht |
+| `passkey_changed` je Konto höchstens einmal in 10 min | eine Meldung reicht, um aufzumerken; der Verlauf hat jede Änderung |
+| Strengere Namen nur für neue Passkeys | `ValidLabel` prüft auch gespeicherte Dateien – verschärft machte es eine vorhandene `passkeys.json` oder `state.json` ungültig; Empfängernamen gibt nur der Admin ein |
 
 ## 16. Offene Risiken
 
@@ -699,9 +766,28 @@ nennen weder Konten noch Passkeys.
   Fehlschlag. Verraten könnte das nur, ob eine zufällige Credential-ID aus
   16 und mehr Bytes existiert. In Kauf genommen.
 - **Zähler nebenher gesichert:** `sign_count` schreibt die Anmeldung erst
-  nach der Antwort (Core.Bg). Eine zweite Anmeldung gleich danach kann
-  noch gegen den alten Zähler geprüft werden – das schwächt nur die
-  Erkennung geklonter Authenticatoren, nicht die Einmaligkeit der Challenge.
+  nach der Antwort (Core.Bg). Solange der Server läuft, prüft die nächste
+  Anmeldung gegen den höchsten schon angenommenen Zähler (§8.1); nur über
+  einen Neustart hinweg fehlen höchstens die zuletzt noch nicht gesicherten
+  – das schwächt nur die Erkennung geklonter Authenticatoren, nicht die
+  Einmaligkeit der Challenge.
+- **Sinkender Zähler ist ein harter Fehlschlag:** WebAuthn L3 §7.2 lässt
+  offen, was die RP dann tut (go-webauthn warnt nur). Wir lehnen ab. Synct
+  etwa ein Passwort-Manager eine alte Kopie, ist dieser Passkey gesperrt,
+  bis sein Zähler den gespeicherten übersteigt (oder er neu angelegt wird);
+  das Passwort geht.
+- **`tokenBinding` mit erfundenem Status wird angenommen:** Nur `present`
+  mit `id` würde etwas bedeuten; hinter Cloudflare gibt es kein Token
+  Binding. In Kauf genommen.
+- **ECDSA mit hohem S wird angenommen** (bei Anlage und Anmeldung): Eine
+  verformbare Signatur nützt nichts, denn jede Challenge gilt nur einmal.
+- **Gemeinsame Bremse hinter derselben Adresse:** Die Bremse `login` zählt
+  je Absender (IPv4 einzeln, IPv6 als /64), Passwort und Passkey zusammen.
+  Teilt der Admin die Adresse mit jemandem, der Fehlversuche macht (NAT der
+  Wache, dasselbe /64), greift die Sperre auch bei seiner Anmeldung mit Passkey –
+  wie heute schon die mit Passwort. Bewusst so gelassen (die Bremse zu
+  ändern wäre eine Änderung des Entwurfs; schlechter als vorher wird es
+  nicht).
 - **Uhr weit vor:** Lief die Uhr des Servers weit vor und wurden in der Zeit
   Passkeys benutzt, gelten Challenges danach als verbraucht, bis die Uhr
   diesen Zeitpunkt wieder erreicht (Schutz gegen Wiederholung nach einem
@@ -736,8 +822,11 @@ nennen weder Konten noch Passkeys.
 | Journal nennt die Prüfung | Ablehnungen der Anmeldung über `Core.WarnRarely` (höchstens eine Zeile je Prüfung und Minute), der Anlage ebenso mit Prüfung und Konto (eine Zeile je Prüfung, Konto und Minute); zusätzliche Namen außerhalb von `internal/webauthn`: `formField`, `challengeUsed`, bei der Anlage auch `accountHandle` | viele Absender füllen das Journal nicht; nie Schlüssel, Handle oder Credential |
 | Notbetrieb `emergency` | die bekannte Antwort plus `code:"emergency"` (`web.EmergencyError`), nur für die Passkey-Aktionen | §5.5; die übrigen Aktionen bleiben, wie sie sind |
 | Reihenfolge der Prüfungen = Tabellen (§6) | Lese-Schritte vor ihren Lesern, `inputSize` zuerst, `credentialKnown` vor `userHandle`, eine Zeile `authDataParse` in §6.1 | §6, Sicherheit unverändert |
-| Nutzungsdaten nach jeder Anmeldung sichern (§8.1) | ohne Zähler (0 und 0) und mit gleichem `backup_state` höchstens einmal je Minute und nicht, solange ein Sichern für diesen Passkey unterwegs ist | wer im Takt anmeldet, schreibt `passkeys.json` nicht im Takt; der Zähler (Schutz vor Klonen) wird immer gesichert |
+| Nutzungsdaten nach jeder Anmeldung sichern (§8.1) | ohne Zähler (0 und 0) und mit gleichem `backup_state` höchstens einmal je Minute und nicht, solange ein Sichern für diesen Passkey unterwegs ist; seit der Sicherheits-Durchsicht je Passkey höchstens ein Sichern unterwegs (ohne Frist), das nächste in einem Zug mit den neuesten Werten, der Zähler zusätzlich im Speicher (§8.1) | wer im Takt anmeldet, schreibt `passkeys.json` nicht im Takt; der Zähler (Schutz vor Klonen) gilt sofort |
 | `auth_stamp` aus derselben Fassung (§10) | die Sitzung trägt den Stempel, gegen den `Resume` sie prüfte (`Session.AuthStamp`); passt die im Handler gelesene Fassung nicht mehr (`StampCurrent`), antworten Optionen und Anlage 401 `{ok:false}` wie ohne Sitzung | ein Passwortwechsel zwischen `Resume` und `c.Cfg()` gäbe dem neuen Passkey sonst den Stempel des NEUEN Passworts |
 | Löschen beendet Sitzungen „ohne eigenen Aufräum-Schritt“ (§10) | das `after` des Löschens nimmt die Sitzungen mit dieser `passkey_id` gleich aus `sessions.json` (`web.EndPasskeySessions`) | bei unlesbarer `passkeys.json` nach einem Neustart lebten sie sonst wieder auf |
 | Ordner-`fsync` von `passkeys.json` (§8.1) | gescheitert: die Änderung gilt, `SaveHealth.Passkeys` false (Selbsttest „save“, `save_ok=0`), `Resave` sichert nach – dieselbe Regel wie bei `state.json` | ein gelöschter Passkey könnte sonst nach einem Absturz zurückkommen |
 | Attestierung nur `none` (§6.1, §15) | dazu die Selbstattestierung `packed` (Prüfung `selfAttestation` nach `algAllowed`: AAGUID null, `attStmt` genau `alg` und `sig`, `alg` = Schlüssel der Anlage, Signatur über authData ‖ SHA-256(clientDataJSON) mit ihm) | die Sicherheits-Durchsicht fand: Browser lassen sie bei `attestation:"none"` stehen (L3 §5.1.3 Schritt 22.3.1) – Touch ID im Chrome-Profil unter macOS konnte sonst nicht anlegen |
+| Anmeldung: Bremse, prüfen, Sitzung (§5.1) | Grenze 20 gelungene je Absender und Konto in 60 s → 503 `busy` ohne Prüfung; nach der Prüfung den Zähler im Speicher eintragen; nach `begin` prüfen, ob es den Passkey noch gibt | Sicherheits-Durchsicht C-L1 und R3 |
+| `passkey_changed` je Änderung (§11) | je Konto höchstens eine in 10 min, der Rest gesammelt; Adresse in Meldung und Verlauf (`ip`); 10 neue Passkeys je Absender und Konto in einer Stunde, sonst 429 `too_many` | Sicherheits-Durchsicht C-L2 |
+| Name wie bei Empfängern (`ValidLabel`) | `model.ValidPasskeyLabel` für neue Passkeys | Sicherheits-Durchsicht C-I1 |

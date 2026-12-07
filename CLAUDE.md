@@ -280,7 +280,12 @@ Go-Code.
   `passkey_login` (`internal/web/passkey.go`): aus → 404 `passkey_off`;
   fremde Seite (`Sec-Fetch-Site` wie beim Passwort) → 403 `forbidden`, auch
   für die Optionen; gesperrt → 429 `blocked`; der Versuch zählt in der
-  Bremse `login` VOR der Prüfung, auch mit kaputtem Formular; Felder nur
+  Bremse `login` VOR der Prüfung, auch mit kaputtem Formular; hat der
+  Absender mit dem Konto des genannten Passkeys schon 20 gelungene
+  Anmeldungen in 60 s (`passkeyLoginCap`, `internal/web/passkeyuse.go`, nur
+  im Speicher, je Absender UND Konto – der Admin trifft nie die Grenze des
+  Lese-Kontos), 503 `busy` OHNE Prüfung, Versuch zurückgenommen, keine
+  Pause; Felder nur
   kanonisches base64url in ihren Grenzen; KEIN Platz aus den
   Passwort-Reihen; Fehlschlag: Journal mit dem Namen der Prüfung
   (`Core.WarnRarely` je Prüfung, nie Schlüssel, Handle oder Credential),
@@ -288,28 +293,41 @@ Go-Code.
   die Prüfung nie; Erfolg: `finishLogin`, derselbe Schluss wie beim
   Passwort (Admin leert den Zähler, Lese-Konto nimmt nur seinen Versuch
   zurück, Sitzung mit `passkey_id`, Geräte-Ausweis, `OnLogin` „per
-  Passkey“), Rolle aus dem Eintrag, nie aus der Anfrage; Zähler,
-  `backup_state` und `last_used_at` sichert `Core.Bg` danach (die Antwort
-  wartet nie; ändert sich nur `last_used_at` – Zähler 0 und 0, gleicher
-  `backup_state` –, höchstens einmal je Minute und nie, solange ein Sichern
-  für diesen Passkey unterwegs ist: `touchNeeded`). Ein Passkey gilt nur, solange sein `auth_stamp` =
+  Passkey“), Rolle aus dem Eintrag, nie aus der Anfrage; gibt es den
+  Passkey nach dem Anlegen der Sitzung nicht mehr (dazwischen gelöscht),
+  fällt sie gleich wieder weg (401, kein Cookie). Zähler: geprüft gegen
+  max(gespeichert, höchster seit dem Start angenommener – im Speicher), und
+  eine Anmeldung gilt erst, wenn sie ihren Zähler dort eingetragen hat (von
+  zweien mit demselben Zähler gilt nur eine); ein sinkender Zähler ist ein
+  harter Fehlschlag. Zähler, `backup_state` und `last_used_at` sichert
+  `Core.Bg` danach (die Antwort wartet nie): je Passkey höchstens EIN
+  Sichern unterwegs, ohne Frist, bis es gelandet ist; was dazukommt, schreibt
+  dasselbe danach in einem Zug mit den neuesten Werten; ändert sich nur
+  `last_used_at` – Zähler 0 und 0, gleicher `backup_state` –, höchstens
+  einmal je Minute und nie, solange ein Sichern unterwegs ist
+  (`touchNeeded`). Ein Passkey gilt nur, solange sein `auth_stamp` =
   `cfg.AuthStamp(role)` ist (Passwortwechsel entwertet alle des Kontos; sie
   bleiben rot sichtbar); eine Sitzung mit `passkey_id` lebt nur, solange es
   ihn mit derselben Rolle gibt (Löschen beendet NUR die Sitzungen, die mit
   ihm begannen – eine Passwort-Sitzung desselben Geräts lebt weiter – und
   nimmt sie gleich aus `sessions.json`, `web.EndPasskeySessions`; bei
   unlesbarer `passkeys.json` leben die übrigen weiter, die eines gelöschten
-  so nie wieder). Verwalten
+  nicht: eine Anmeldung, die das Löschen überholt, prüft nach dem Anlegen
+  ihrer Sitzung, ob es den Passkey noch gibt). Verwalten
   (`internal/dashapi/passkeys.go`, beide Rollen, Konto IMMER aus der
   Sitzung; Admin sieht und löscht die Passkeys BEIDER Konten, das
   Lese-Konto nur seine – fremd = 404 `not_found`): `passkey_list` (GET; nie
   Credential-ID, Schlüssel oder Handle; `valid`, `current`, `enabled`,
-  `limit`), `passkey_register_options` (Name → 20 je Konto, 409
+  `limit`), `passkey_register_options` (Name → höchstens 10 neue Passkeys
+  je Absender und Konto in einer Stunde, sonst 429 `too_many`
+  (`internal/dashapi/passkeyrate.go`, gezählt im `after` der Anlage, auch
+  bei der Anlage vor der Prüfung) → 20 je Konto, 409
   `passkey_limit` → Passwort des EIGENEN Kontos über
   `web.CheckAccountPassword`: Bremse `login`, Platz in den Reihen, 403
   `password`/429 `blocked`/503 `busy`, ein richtiges nimmt nur seinen
   Versuch zurück → Handle des Kontos anlegen; `excludeCredentials` = die
-  gültigen des Kontos), `passkey_register` (Prüfung, Challenge verbrauchen,
+  Credential-IDs der gültigen des Kontos – beim Lese-Konto also auch die
+  der Kollegen, WebAuthn braucht sie), `passkey_register` (Prüfung, Challenge verbrauchen,
   erst sichern, dann gelten; 400 `passkey_invalid`, 409 `passkey_exists`,
   Ablehnung im Journal über `Core.WarnRarely` je Prüfung und Konto),
   `passkey_delete` (`ended_own_session`) – die drei
@@ -318,9 +336,17 @@ Go-Code.
   `web.Resume` die Sitzung prüfte (`Session.AuthStamp`/`StampCurrent`) –
   passt die im Handler gelesene Fassung nicht mehr (Passwort dazwischen
   geändert), 401 `{ok:false}` wie ohne Sitzung; im Notbetrieb die bekannte Antwort plus `code:
-  "emergency"` (`web.EmergencyError`). Verlauf `passkey_added`/`passkey_removed`
-  (`system`, nur Admin, `by`, `account`, `label`, `credential` maskiert),
-  Meldungsart `passkey_changed` (`notify.PasskeyNotice`, ab Werk an, leise).
+  "emergency"` (`web.EmergencyError`). Name eines neuen Passkeys:
+  `model.ValidPasskeyLabel` (wie `ValidLabel`, dazu keine Zeichen, die
+  `textde.OneLine` ersetzt – `textde.Unsafe` –, und kein U+200B–U+200D/
+  U+FEFF; 400 `label`) – nur bei der Eingabe, gespeicherte Dateien prüft
+  weiter `ValidLabel`. Verlauf `passkey_added`/`passkey_removed`
+  (`system`, nur Admin, `by`, `ip` = Adresse des Absenders, `account`,
+  `label`, `credential` maskiert), Meldungsart `passkey_changed`
+  (`notify.PasskeyNotice`, ab Werk an, leise; mit Adresse; je Konto
+  höchstens eine in 10 min – die erste sofort, weitere gesammelt über
+  `notify.FlushPasskeyNotices` im Minutentakt des Prüf-Laufs; abgeschaltet
+  öffnet keine Änderung ein Fenster).
 - Prüf-Lauf im Server (`internal/watch`, früher `cron/check_offline.php`
   per Timer): voller Lauf 60 s nach dem Start, dann alle
   `check_interval_seconds` (900) und bei `fw-alarm check` – Abschnitte in
@@ -333,7 +359,8 @@ Go-Code.
   stabil – die tägliche Prüfung, `server/README.md` („Betrieb“) und
   `tests/backend/go-watch.test.mjs` suchen danach; die drei Ausfall-Abläufe
   getrennt in `selfcheck.go`/`offline.go`/`outside.go`; jede Minute „Box
-  offline/wieder da“ und die Meldungen über Störungen des Servers selbst;
+  offline/wieder da“, die Meldungen über Störungen des Servers selbst und
+  gesammelte Meldungen zu Passkeys (`notify.FlushPasskeyNotices`);
   `cron_age_s` (für den Außen-Wächter) = Alter des letzten vollen Laufs;
   nach einer Auszeit des Servers (Auszeit-Regel, `silence_from`) zählt ein
   Lauf von davor erst ab dem Wiederanlauf – ein bloßer Neustart setzt die
