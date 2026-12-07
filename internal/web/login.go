@@ -219,9 +219,12 @@ func (r PasswordResult) String() string {
 // des Kontos (passwordTarget – ein unbrauchbarer Hash wird wie beim Login
 // gegen einen anderen geprüft und gilt nie). Fehlschlag: zählt wie eine
 // gescheiterte Anmeldung, an der Grenze OnLockout, 1 s Pause → Failed.
-// Erfolg setzt nichts zurück (angemeldet ist man schon) → OK.
-// Sec-Fetch-Site prüft der Aufrufer nicht hier: Dashboard-Aktionen
-// verlangen das CSRF-Token. Das Passwort steht nie im Journal.
+// Erfolg nimmt nur den eigenen Versuch zurück (throttleRefund, nie
+// ThrottleClear – Fehlversuche davor bleiben) → OK: Richtige Prüfungen
+// allein (etwa nach einem abgebrochenen Anlegen erneut „Weiter“) sperren so
+// nie, und jede Sperre entsteht durch einen Fehlschlag samt OnLockout.
+// Sec-Fetch-Site wird hier nicht geprüft: Dashboard-Aktionen verlangen das
+// CSRF-Token. Das Passwort steht nie im Journal.
 func CheckAccountPassword(c *core.Core, r *http.Request, role, password string) PasswordResult {
 	cfg := c.Cfg() // eine Fassung für Grenzen und Prüfung
 	limit := max(1, cfg.LoginMaxFailures)
@@ -247,6 +250,7 @@ func CheckAccountPassword(c *core.Core, r *http.Request, role, password string) 
 	case hit.Blocked:
 		return PasswordBlocked
 	case good && target == role:
+		throttleRefund(c, "login", who, hit)
 		return PasswordOK
 	}
 	loginFailed(c, ip, hit, limit, windowSeconds)

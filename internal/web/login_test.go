@@ -572,8 +572,9 @@ func (b *authBench) checkPassword(role, pw, remote string, hdr ...[2]string) Pas
 // Das Passwort des eigenen Kontos prüfen (vor dem Anlegen eines Passkeys,
 // Spec §5.2): derselbe Weg wie die Anmeldung – Bremse login, gezählt vor
 // der Prüfung, genau EINE Prüfung gegen den Hash des Kontos der Rolle, 1 s
-// Pause und Sperre samt OnLockout bei Fehlschlag. Ein Erfolg setzt nichts
-// zurück (angemeldet ist man schon).
+// Pause und Sperre samt OnLockout bei Fehlschlag. Ein Erfolg nimmt nur
+// seinen eigenen Versuch zurück (wie eine Anmeldung mit dem Lese-Konto):
+// Fehlversuche davor bleiben, und richtige Prüfungen allein sperren nie.
 func TestCheckAccountPassword(t *testing.T) {
 	b := newAuthBench(t, nil, true)
 	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 3 })
@@ -608,8 +609,8 @@ func TestCheckAccountPassword(t *testing.T) {
 	if got := took(); len(got) != 1 || got[0] != adminHash {
 		t.Errorf("Prüfungen: %q", got)
 	}
-	if n, _ := b.loginCount(ip); n != 1 {
-		t.Errorf("nach dem Erfolg %d gezählt, erwartet 1 (nichts zurückgesetzt)", n)
+	if n, _ := b.loginCount(ip); n != 0 {
+		t.Errorf("nach dem Erfolg %d gezählt, erwartet 0 (eigener Versuch zurück)", n)
 	}
 	// Das Passwort des anderen Kontos zählt nicht – geprüft wird gegen den
 	// Hash der Rolle.
@@ -619,8 +620,19 @@ func TestCheckAccountPassword(t *testing.T) {
 	if got := took(); len(got) != 1 || got[0] != readerHash {
 		t.Errorf("Prüfungen: %q", got)
 	}
-	if n, _ := b.loginCount(ip); n != 2 {
-		t.Errorf("Fehlschlag: %d gezählt, erwartet 2", n)
+	if n, _ := b.loginCount(ip); n != 1 {
+		t.Errorf("Fehlschlag: %d gezählt, erwartet 1", n)
+	}
+	// Ein Erfolg danach lässt den Fehlversuch stehen.
+	if res := b.checkPassword("admin", adminPass, ip); res != PasswordOK {
+		t.Errorf("richtig nach einem Fehlschlag: %v", res)
+	}
+	if n, _ := b.loginCount(ip); n != 1 {
+		t.Errorf("Erfolg nach Fehlschlag: %d gezählt, erwartet 1", n)
+	}
+	took()
+	if res := b.checkPassword("admin", "falsch", ip); res != PasswordFailed {
+		t.Errorf("zweiter Fehlschlag: %v", res)
 	}
 	if res := b.checkPassword("admin", "falsch", ip); res != PasswordFailed {
 		t.Errorf("an der Grenze: %v", res)
@@ -628,8 +640,8 @@ func TestCheckAccountPassword(t *testing.T) {
 	if res := b.checkPassword("admin", adminPass, ip); res != PasswordBlocked {
 		t.Errorf("gesperrt: %v", res)
 	}
-	if got := took(); len(got) != 1 {
-		t.Errorf("gesperrt geprüft: %d Prüfungen, erwartet nur die an der Grenze", len(got))
+	if got := took(); len(got) != 2 {
+		t.Errorf("gesperrt geprüft: %d Prüfungen, erwartet nur die zwei Fehlschläge davor", len(got))
 	}
 	// Die Sperre gilt auch für die Anmeldung (dieselbe Bremse).
 	if a := b.login(adminUser, adminPass, ip); a.res != LoginBlocked {
@@ -649,6 +661,22 @@ func TestCheckAccountPassword(t *testing.T) {
 	}
 	if got := took(); len(got) != 1 || got[0] != readerHash {
 		t.Errorf("Prüfungen: %q", got)
+	}
+
+	// Richtige Prüfungen allein sperren nie: so viele wie die Grenze, und
+	// die Anmeldung von dort geht weiter. Sec-Fetch-Site zählt hier nicht
+	// (Dashboard-Aktionen verlangen das CSRF-Token).
+	const again = "192.0.2.73"
+	for i := range 3 {
+		if res := b.checkPassword("admin", adminPass, again, [2]string{"Sec-Fetch-Site", "cross-site"}); res != PasswordOK {
+			t.Errorf("richtige Prüfung %d: %v", i+1, res)
+		}
+	}
+	if n, _ := b.loginCount(again); n != 0 {
+		t.Errorf("nach drei richtigen Prüfungen %d gezählt", n)
+	}
+	if a := b.login(adminUser, adminPass, again); a.res != LoginOK {
+		t.Errorf("Anmeldung nach richtigen Prüfungen: %v", a.res)
 	}
 }
 
@@ -671,4 +699,42 @@ func TestCheckAccountPasswordBusy(t *testing.T) {
 		c.reply <- false
 	}
 	b.drain(calls, chans...)
+}
+
+// Ist die allgemeine Reihe voll, sofort PasswordBusy – ohne zu warten, nicht
+// gezählt.
+func TestCheckAccountPasswordQueueFull(t *testing.T) {
+	b := newAuthBench(t, nil, true)
+	calls := make(chan verifyCall, 128)
+	useVerifier(t, controlledVerifier(calls))
+	running, all := b.occupy(calls)
+	for i := range maxGeneralWaiting {
+		all = append(all, b.startLogin(adminUser, "x", attackerIP(i)))
+		b.expectWait(fmt.Sprintf("Wartender %d", i+1))
+	}
+	pending := b.clk.Pending()
+	const ip = "192.0.2.74"
+	done := make(chan PasswordResult, 1)
+	go func() { done <- CheckAccountPassword(b.c, b.request(http.MethodPost, ip, "", nil), "admin", adminPass) }()
+	select {
+	case res := <-done:
+		if res != PasswordBusy {
+			t.Errorf("volle Reihe: %v", res)
+		}
+	case <-b.clk.waits:
+		t.Error("stellt sich an, statt sofort beantwortet zu werden")
+		<-done
+	case <-time.After(10 * time.Second):
+		t.Fatal("endet nicht")
+	}
+	if _, counted := b.loginCount(ip); counted {
+		t.Error("bei voller Reihe gezählt")
+	}
+	if b.clk.Pending() != pending {
+		t.Errorf("Zeitgeber %d → %d", pending, b.clk.Pending())
+	}
+	for _, c := range running {
+		c.reply <- false
+	}
+	b.drain(calls, all...)
 }
