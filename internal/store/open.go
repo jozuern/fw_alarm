@@ -63,6 +63,11 @@ type StartInfo struct {
 	// EmergencyCause: warum Notbetrieb (nur bei StartEmergency) – ein Satz
 	// für Journal und fw-alarm health.
 	EmergencyCause string
+	// PasskeysOff: passkeys.json war nicht lesbar, kaputt oder neuer –
+	// Passkeys sind für diesen Lauf aus, die Datei bleibt unberührt;
+	// PasskeysCause sagt warum (ein Satz fürs Journal).
+	PasskeysOff   bool
+	PasskeysCause string
 }
 
 // Open öffnet den Datenordner dir: Sperre server.lock (bis Close), dann
@@ -85,7 +90,7 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 		log = slog.New(slog.DiscardHandler)
 	}
 	s := &Store{dir: dir, fsys: fsys, clk: clk, log: log,
-		slot: make(chan struct{}, 1), pruneKick: make(chan struct{}, 1), stop: make(chan struct{})}
+		slot: make(chan struct{}, 1), pruneKick: make(chan struct{}, 1), pkSlot: make(chan struct{}, 1), stop: make(chan struct{})}
 	for _, ok := range []*atomic.Bool{&s.saved.durable, &s.saved.volatile, &s.saved.sessions, &s.saved.rescue, &s.saved.history} {
 		ok.Store(true)
 	}
@@ -109,6 +114,7 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 
 	now := clk.Now()
 	s.openState(now, &info)
+	s.openPasskeys(&info)
 	s.openVolatile(now, &info)
 	cands, want := s.startCandidates()
 	found, readable := s.openHistory(want)
@@ -142,7 +148,8 @@ func Open(dir string, fsys FS, clk clock.Clock, log *slog.Logger) (*Store, Start
 		"laufzeit_verworfen", info.RuntimeDiscarded, "sitzungen_verworfen", info.SessionsDiscarded,
 		"sitzungen_beendet", info.SessionsEnded,
 		"laufzeit_unlesbar", info.RuntimeUnreadable, "sitzungen_unlesbar", info.SessionsUnreadable,
-		"sperre_fehlt", info.LockUnavailable, "sperre_fehlt_ordner_beschreibbar", info.LockDirWritable)
+		"sperre_fehlt", info.LockUnavailable, "sperre_fehlt_ordner_beschreibbar", info.LockDirWritable,
+		"passkeys_aus", info.PasskeysOff)
 	return s, info, nil
 }
 
@@ -381,8 +388,9 @@ func (s *Store) freshOrEmergency() (StartMode, string) {
 }
 
 // traces nennt die Spuren früherer Nutzung im Datenordner: Not-Kopie,
-// Verlauf, flüchtige Daten, beiseitegelegte und abgelegte Fassungen. Keine
-// Spur sind server.lock, config.last-good.toml und Temp-Dateien.
+// Verlauf, flüchtige Daten, Passkeys, beiseitegelegte und abgelegte
+// Fassungen. Keine Spur sind server.lock, config.last-good.toml und
+// Temp-Dateien.
 func (s *Store) traces() ([]string, error) {
 	names, err := s.fsys.ReadDir(s.dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -402,7 +410,7 @@ func (s *Store) traces() ([]string, error) {
 
 func isTrace(name string) bool {
 	switch name {
-	case fileRescue, fileHistory, fileHistory1, fileRuntime, fileSessions:
+	case fileRescue, fileHistory, fileHistory1, fileRuntime, fileSessions, filePasskeys:
 		return true
 	}
 	for _, prefix := range []string{"state.corrupt-", "state.schema-", "runtime.corrupt-", "sessions.corrupt-",

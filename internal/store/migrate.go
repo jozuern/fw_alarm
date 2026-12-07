@@ -11,22 +11,25 @@ import (
 // Umstellungen älterer Schemata (Spec §6.3): je Dokument eine Tabelle, der
 // Schlüssel n hebt ein Dokument von Schema n auf n+1 (Bytes rein, Bytes
 // raus), bis zu seiner eigenen Nummer (model.StateSchema,
-// model.RuntimeSchema, model.SessionsSchema). Heute trägt nur sessions.json
-// Schema 2 (passkey_id, Passkey-Spec §8.2); state.json und runtime.json
-// tragen Schema 1, ihre Tabellen sind leer. Ein neues Feld braucht ein neues
-// Schema dieses Dokuments und hier seine Umstellung – der strenge Leser
-// lehnt ein fehlendes Feld ab.
+// model.RuntimeSchema, model.SessionsSchema, model.PasskeysSchema). Heute
+// trägt nur sessions.json Schema 2 (passkey_id, Passkey-Spec §8.2);
+// state.json, runtime.json und passkeys.json tragen Schema 1, ihre Tabellen
+// sind leer. Ein neues Feld braucht ein neues Schema dieses Dokuments und
+// hier seine Umstellung – der strenge Leser lehnt ein fehlendes Feld ab.
 //
 // Vor dem Anheben von state.json wird das Original einmal als
 // state.schema-<n>.json abgelegt (open.go). Ein flüchtiges Dokument, dessen
 // älteres Schema keine Umstellung hat, wird verworfen wie ein unlesbares;
 // ein angehobenes wird beim Start gleich wieder gesichert (volatile_open.go).
+// passkeys.json ohne Umstellung zählt als kaputt: Passkeys sind für den Lauf
+// aus, die Datei bleibt unberührt (passkeys.go).
 var (
 	stateMigrations    = map[int]func([]byte) ([]byte, error){}
 	runtimeMigrations  = map[int]func([]byte) ([]byte, error){}
 	sessionsMigrations = map[int]func([]byte) ([]byte, error){
 		1: sessionsOneToTwo,
 	}
+	passkeysMigrations = map[int]func([]byte) ([]byte, error){}
 )
 
 // lift hebt data Schritt für Schritt von Schema from auf target. Fehlt eine

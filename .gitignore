@@ -28,6 +28,8 @@ runtime*.json
 runtime*.json.*
 sessions*.json
 sessions*.json.*
+passkeys*.json
+passkeys*.json.*
 recipients.rescue.json*
 history.jsonl*
 *.edit

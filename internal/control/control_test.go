@@ -122,7 +122,8 @@ func TestControlRoundTrip(t *testing.T) {
 	}
 
 	out, ok := call(t, sock, "health")
-	want := "running=1\nversion=v1.2\nstate=normal\nsave_ok=1\nconfig_ok=1\nhint=erster Hinweis\nhint=zweiter über zwei Zeilen\n"
+	want := "running=1\nversion=v1.2\nstate=normal\nsave_ok=1\nconfig_ok=1\npasskeys=0\npasskey_rp=aus\n" +
+		"hint=erster Hinweis\nhint=zweiter über zwei Zeilen\n"
 	if out != want || !ok {
 		t.Errorf("health: ok=%v\n%s\nerwartet\n%s", ok, out, want)
 	}
@@ -192,6 +193,30 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 // Läuft der Aufrufer ab, endet auch die Arbeit auf der Server-Seite.
+// health nennt die Passkeys: ihre Zahl (oder unreadable, dann mit Hinweis)
+// und die RP-ID (oder aus). Eine unlesbare passkeys.json lässt den Server
+// gesund (Passkey-Spec §15): Das Passwort geht, deploy.sh soll deshalb
+// nicht zurücklegen.
+func TestHealthPasskeys(t *testing.T) {
+	const hint = "hint=passkeys.json nicht lesbar – Anmelden mit Passkey ist aus (Passwort geht)\n"
+	h := Health{Version: "v", State: "normal", SaveOK: true, ConfigOK: true, Passkeys: 3, PasskeyRP: "alarm.example.org"}
+	text := h.Text()
+	if !strings.Contains(text, "\npasskeys=3\npasskey_rp=alarm.example.org\n") || strings.Contains(text, "hint=") || !h.OK() {
+		t.Errorf("lesbar:\n%s", text)
+	}
+
+	h = Health{Version: "v", State: "normal", SaveOK: true, ConfigOK: true, Passkeys: 3, PasskeysOff: true,
+		Hints: []string{"anderer Hinweis"}}
+	text = h.Text()
+	if !strings.Contains(text, "\npasskeys=unreadable\npasskey_rp=aus\n") || strings.Contains(text, "passkeys=3") ||
+		!strings.Contains(text, hint) || !strings.Contains(text, "hint=anderer Hinweis\n") {
+		t.Errorf("nicht lesbar:\n%s", text)
+	}
+	if !h.OK() {
+		t.Error("nicht lesbare passkeys.json macht den Server ungesund")
+	}
+}
+
 func TestControlCallTimeoutCancels(t *testing.T) {
 	sock := filepath.Join(shortDir(t), "c.sock")
 	var cancelled atomic.Bool

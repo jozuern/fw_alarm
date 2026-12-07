@@ -87,22 +87,8 @@ func (s *Store) change(ctx context.Context, fn func(d *model.State) error, mode 
 	if s.emergency {
 		return false, ErrEmergency
 	}
-	if s.isClosed() {
-		return false, fmt.Errorf("%w: Ablage geschlossen", ErrDropped)
-	}
-	// Schon abgelaufen: nicht erst anstellen (select wählte sonst zufällig
-	// zwischen freiem Schreiber und abgelaufener Frist).
-	if ctx.Err() != nil {
-		return false, ErrDropped
-	}
-	select {
-	case s.slot <- struct{}{}:
-	case <-ctx.Done():
-		return false, ErrDropped
-	}
-	if ctx.Err() != nil {
-		<-s.slot
-		return false, ErrDropped
+	if err := s.enter(ctx, s.slot); err != nil {
+		return false, err
 	}
 	held := true
 	defer func() {
@@ -139,25 +125,72 @@ func (s *Store) change(ctx context.Context, fn func(d *model.State) error, mode 
 		return false, fmt.Errorf("%w: Ablage geschlossen", ErrDropped)
 	}
 	held = false // gibt jetzt saveAndCommit frei
+	err = awaitSave(ctx, done)
+	return err == nil, err
+}
+
+// enter stellt sich an slot an (den Platz eines Schreibers, Platz 1): nil =
+// gehalten, der Aufrufer gibt ihn frei. Nach Close ErrDropped; endet ctx
+// vorher – oder war es schon vorbei –, ErrDropped, nichts ist geschehen.
+func (s *Store) enter(ctx context.Context, slot chan struct{}) error {
+	if s.isClosed() {
+		return fmt.Errorf("%w: Ablage geschlossen", ErrDropped)
+	}
+	// Schon abgelaufen: nicht erst anstellen (select wählte sonst zufällig
+	// zwischen freiem Schreiber und abgelaufener Frist).
+	if ctx.Err() != nil {
+		return ErrDropped
+	}
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return ErrDropped
+	}
+	if ctx.Err() != nil {
+		<-slot
+		return ErrDropped
+	}
+	return nil
+}
+
+// awaitSave wartet auf das Ergebnis eines Sicherns (saveThen) oder auf das
+// Ende von ctx – dann ErrLate, das Sichern läuft weiter.
+func awaitSave(ctx context.Context, done <-chan error) error {
 	select {
 	case err := <-done:
-		return err == nil, err
+		return err
 	case <-ctx.Done():
 		select { // fertig und abgelaufen zugleich: das Ergebnis zählt
 		case err := <-done:
-			return err == nil, err
+			return err
 		default:
-			return false, ErrLate
+			return ErrLate
 		}
 	}
 }
 
 // saveAndCommit sichert den Entwurf und setzt danach – rechtzeitig oder
-// nach der Frist – den Zeiger um (commit). Erst dann gibt es den Schreiber
-// frei, ruft after (nur nach einem commit, siehe UpdateThen) und meldet das
-// Ergebnis. Ein Laufzeitfehler beim Sichern heißt: gescheitert, der
-// Schreiber wird trotzdem frei.
+// nach der Frist – den Zeiger um (commit); Ablauf und Freigabe: saveThen.
 func (s *Store) saveAndCommit(prev, draft *model.State, done chan<- error, after func()) {
+	save := func() error {
+		doc, serr := s.saveStateDoc(draft)
+		if serr != nil {
+			s.log.Error("feste Daten nicht gesichert – die Änderung gilt nicht", "err", serr)
+			return fmt.Errorf("%w: %w", ErrStorage, serr)
+		}
+		s.commit(prev, doc)
+		return nil
+	}
+	s.saveThen("Sichern der festen Daten", s.slot, save, func() { s.saved.durable.Store(false) }, done, after)
+}
+
+// saveThen ist der Abschluss eines Schreibers fester Daten (state.json,
+// passkeys.json), auf seiner eigenen Goroutine: save sichert und setzt bei
+// Erfolg den Zeiger um (nil = gilt). Erst danach gibt saveThen den Platz
+// slot frei, ruft after (nur, wenn save gelang, siehe UpdateThen) und meldet
+// das Ergebnis über done. Ein Laufzeitfehler in save heißt: gescheitert
+// (onPanic markiert den Schaden), der Platz wird trotzdem frei.
+func (s *Store) saveThen(name string, slot chan struct{}, save func() error, onPanic func(), done chan<- error, after func()) {
 	err := fmt.Errorf("%w: Laufzeitfehler beim Sichern", ErrStorage)
 	committed := false
 	// Das Ergebnis in einem eigenen defer, als ERSTES angemeldet, läuft also
@@ -169,21 +202,18 @@ func (s *Store) saveAndCommit(prev, draft *model.State, done chan<- error, after
 	}()
 	defer func() {
 		if r := recover(); r != nil {
-			s.logPanic("Sichern der festen Daten", r)
-			s.saved.durable.Store(false)
+			s.logPanic(name, r)
+			onPanic()
 		}
-		<-s.slot
+		<-slot
 		if committed && after != nil {
 			s.runAfter(after)
 		}
 	}()
-	doc, serr := s.saveStateDoc(draft)
-	if serr != nil {
-		s.log.Error("feste Daten nicht gesichert – die Änderung gilt nicht", "err", serr)
-		err = fmt.Errorf("%w: %w", ErrStorage, serr)
+	if serr := save(); serr != nil {
+		err = serr
 		return
 	}
-	s.commit(prev, doc)
 	committed = true
 	s.work.Add(1)
 	err = nil

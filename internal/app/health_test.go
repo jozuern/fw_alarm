@@ -131,6 +131,43 @@ func noFullKey(t *testing.T, text string) {
 // fw-alarm health sagt, wen ein Alarm JETZT erreichte – aus derselben
 // Rechnung wie der Versand (alarmto.Now) –, und ob die
 // Probe-Sperre gerade gilt: gemessen beim Aufruf, nie beim Laden der Datei.
+// fw-alarm health nennt die Passkeys aus der Ablage (Zahl oder unreadable)
+// und die RP-ID aus public_base_url (oder aus); eine nicht lesbare
+// passkeys.json ist ein Hinweis, der Server bleibt gesund.
+func TestHealthPasskeys(t *testing.T) {
+	t.Run("keine Passkeys, RP aus public_base_url", func(t *testing.T) {
+		h := newHealthSetup(t, func(c *config.Config) { c.PublicBaseURL = "https://alarm.example.org" }, nil)
+		text := h.text()
+		if !strings.Contains(text, "\npasskeys=0\npasskey_rp=alarm.example.org\n") || strings.Contains(text, "passkeys.json") {
+			t.Errorf("health:\n%s", text)
+		}
+	})
+
+	t.Run("passkeys.json kaputt, ohne public_base_url", func(t *testing.T) {
+		h := newHealthSetup(t, nil, func(f *storetest.FaultFS) {
+			st, _, err := store.Open(healthDir, f, clock.Real(), slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := st.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			f.Put(filepath.Join(healthDir, "passkeys.json"), []byte("{kaputt"))
+		})
+		hl := health(h.c, h.prov, h.info)
+		text := hl.Text()
+		if !strings.Contains(text, "\npasskeys=unreadable\npasskey_rp=aus\n") ||
+			!strings.Contains(text, "hint=passkeys.json nicht lesbar – Anmelden mit Passkey ist aus (Passwort geht)\n") {
+			t.Errorf("health:\n%s", text)
+		}
+		if !hl.OK() {
+			t.Errorf("ungesund wegen passkeys.json:\n%s", text)
+		}
+	})
+}
+
 func TestHealthAlarmTargets(t *testing.T) {
 	t.Run("LIVE mit drei Empfängern", func(t *testing.T) {
 		h := newHealthSetup(t, nil, nil)

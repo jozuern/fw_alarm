@@ -466,13 +466,18 @@ func health(c *core.Core, prov *config.Provider, info store.StartInfo) control.H
 		hints = append(hints, "Ein Alarm erreichte gerade niemanden – keine gültigen Empfänger und keine Not-Liste der Konfiguration (bark_keys_alarm)")
 	}
 	hints = append(hints, healthHints(c, info, saved)...)
+	passkeys, passkeysOK := c.Store.Passkeys()
+	rp, _ := c.Cfg().PasskeyRP() // aus: ID leer
 	return control.Health{
-		Version:  c.Version,
-		State:    state,
-		SaveOK:   saved.Durable && saved.Volatile && saved.Sessions && saved.History && saved.Rescue,
-		ConfigOK: prov.OK(),
-		Alarm:    alarm,
-		Hints:    append(hints, prov.Hints()...),
+		Version:     c.Version,
+		State:       state,
+		SaveOK:      saved.Durable && saved.Volatile && saved.Sessions && saved.History && saved.Rescue,
+		ConfigOK:    prov.OK(),
+		Alarm:       alarm,
+		Hints:       append(hints, prov.Hints()...),
+		Passkeys:    len(passkeys.Entries),
+		PasskeysOff: !passkeysOK,
+		PasskeyRP:   rp.ID,
 	}
 }
 

@@ -141,9 +141,10 @@ func (s *Store) flushWriter(ctx context.Context, w *writer) error {
 }
 
 // Flush wartet, bis alles Ausstehende auf der Platte liegt (fw-alarm flush,
-// vor einer Sicherung; Close): ein Sichern der festen Daten, das nach seiner
-// Frist noch läuft, die neuesten flüchtigen Daten und Sitzungen, die Not-Kopie,
-// jeder übergebene Verlaufseintrag – und das Nachsichern der outbox.
+// vor einer Sicherung; Close): ein Sichern der festen Daten oder von
+// passkeys.json, das nach seiner Frist noch läuft, die neuesten flüchtigen
+// Daten und Sitzungen, die Not-Kopie, jeder übergebene Verlaufseintrag – und
+// das Nachsichern der outbox.
 //
 // Was die Schreiber nebenher sichern (flüchtige Daten, Sitzungen, Not-Kopie,
 // Verlauf), versucht Flush erneut, auch wenn es vorher scheiterte. Die
@@ -174,6 +175,15 @@ func (s *Store) Flush(ctx context.Context) error {
 			default:
 				errs = append(errs, fmt.Errorf("feste Daten: %w", err))
 			}
+		}
+		// Ein Sichern von passkeys.json, das nach seiner Frist noch läuft:
+		// abwarten (sein Ergebnis meldete schon UpdatePasskeys).
+		switch err := s.passkeysIdle(ctx); {
+		case err == nil:
+		case ctx.Err() != nil:
+			return fmt.Errorf("Frist abgelaufen: %w", ctx.Err())
+		default:
+			errs = append(errs, fmt.Errorf("Passkeys: %w", err))
 		}
 		for _, w := range []*writer{s.rtW, s.ssW, s.histW, s.rescueW} {
 			err := s.flushWriter(ctx, w)

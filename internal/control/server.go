@@ -44,7 +44,17 @@ type Health struct {
 	SaveOK, ConfigOK bool
 	Alarm            *AlarmTargets
 	Hints            []string
+	// Passkeys: so viele Passkeys hält passkeys.json; PasskeysOff: sie war
+	// beim Start nicht lesbar (Passkeys für diesen Lauf aus – ein Hinweis,
+	// kein Grund für "ungesund"). PasskeyRP: die RP-ID, "" = Anmelden mit
+	// Passkey ist aus (public_base_url taugt nicht dafür).
+	Passkeys    int
+	PasskeysOff bool
+	PasskeyRP   string
 }
+
+// passkeysOffHint ist der Hinweis bei nicht lesbarer passkeys.json.
+const passkeysOffHint = "passkeys.json nicht lesbar – Anmelden mit Passkey ist aus (Passwort geht)"
 
 // AlarmTargets: an wen ein Alarm vom Dashboard JETZT ginge und ob die
 // Probe-Sperre gilt. Nie ein voller Key.
@@ -60,8 +70,9 @@ func (h Health) OK() bool { return h.State == "normal" && h.SaveOK && h.ConfigOK
 
 // Text sind die Zeilen von fw-alarm health: running=1, version=…, state=…,
 // save_ok=0|1, config_ok=0|1, mit Alarm alarm_mode=…, alarm_source=…,
-// alarm_targets=<n>, je Empfänger alarm_target=…, send_guard=…, dann je
-// Hinweis eine Zeile hint=…. Ein
+// alarm_targets=<n>, je Empfänger alarm_target=…, send_guard=…,
+// passkeys=<n>|unreadable, passkey_rp=<RP-ID>|aus, dann je Hinweis eine
+// Zeile hint=… (bei nicht lesbarer passkeys.json zuletzt dieser). Ein
 // Zeilenumbruch in einem Wert wird zum Leerzeichen – jede Angabe bleibt
 // eine Zeile.
 func (h Health) Text() string {
@@ -81,8 +92,21 @@ func (h Health) Text() string {
 		}
 		line("send_guard", a.Guard)
 	}
+	if h.PasskeysOff {
+		line("passkeys", "unreadable")
+	} else {
+		line("passkeys", strconv.Itoa(h.Passkeys))
+	}
+	if h.PasskeyRP != "" {
+		line("passkey_rp", h.PasskeyRP)
+	} else {
+		line("passkey_rp", "aus")
+	}
 	for _, hint := range h.Hints {
 		line("hint", hint)
+	}
+	if h.PasskeysOff {
+		line("hint", passkeysOffHint)
 	}
 	return b.String()
 }

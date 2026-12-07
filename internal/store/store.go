@@ -9,6 +9,8 @@
 // flush.go):
 //   - slot (Kanal mit Platz 1): wer ihn hält, ist der eine Schreiber der
 //     festen Daten – von der Kopie bis zum Umsetzen des Zeigers.
+//   - pkSlot: ebenso für passkeys.json (eigener Schreiber, passkeys.go); nie
+//     zusammen mit slot oder hist.mu gehalten.
 //   - rtHold/ssHold: das Umsetzen der Zeiger auf Runtime/Sessions samt
 //     Versionszähler; nie während eines Zugriffs auf die Platte gehalten.
 //   - hist.mu: der Verlauf im Speicher, die Warteschlange zum Anhängen und
@@ -84,9 +86,14 @@ type Store struct {
 	state    atomic.Pointer[model.State]
 	runtime  atomic.Pointer[model.Runtime]
 	sessions atomic.Pointer[model.Sessions]
+	passkeys atomic.Pointer[model.Passkeys]
 
 	emergency bool          // beim Start festgelegt, ändert sich danach nie
 	rescue    *model.Rescue // Not-Kopie: nur im Notbetrieb, einmal beim Start gelesen
+	// passkeysOff: passkeys.json war beim Start nicht lesbar, kaputt oder
+	// neuer – Passkeys sind für diesen Lauf aus (passkeys.go); festgelegt
+	// beim Start wie emergency.
+	passkeysOff bool
 
 	// Ein Sichern je Datei zur Zeit. stateMu schützt auch stateBytes: der
 	// Inhalt von state.json, wie ihn der Start gelesen oder dieser Prozess
@@ -103,6 +110,9 @@ type Store struct {
 	// legt, hält ihn. pruneKick stößt das Nachsichern der outbox an.
 	slot      chan struct{}
 	pruneKick chan struct{}
+	// pkSlot ist der eigene Schreiber von passkeys.json (passkeys.go) – nie
+	// zusammen mit slot oder hist.mu gehalten.
+	pkSlot chan struct{}
 
 	// Halter der flüchtigen Daten (volatile.go): Jede Änderung zählt die
 	// Version hoch; der Schreiber merkt sich die zuletzt gesicherte (nur er

@@ -20,6 +20,7 @@ const (
 	fileRuntime   = "runtime.json"
 	fileSessions  = "sessions.json"
 	fileRescue    = "recipients.rescue.json"
+	filePasskeys  = "passkeys.json"
 	fileHistory   = "history.jsonl"
 	fileHistory1  = "history.1.jsonl"
 	fileLock      = "server.lock"
@@ -78,6 +79,14 @@ func rereadSessions(b []byte) ([]byte, error) {
 
 func rereadRescue(b []byte) ([]byte, error) { return marshalDoc(model.DecodeRescueLenient(b)) }
 
+func rereadPasskeys(b []byte) ([]byte, error) {
+	d, err := model.DecodePasskeys(b)
+	if err != nil {
+		return nil, err
+	}
+	return marshalDoc(d)
+}
+
 // canonical bringt ein Dokument in die Form, die sein Leser genau so
 // zurückliest: schreiben, lesen, noch einmal schreiben. Was der strenge
 // Leser nicht läse – auch ein Zustand, der eine Regel verletzt –, wird so
@@ -109,7 +118,7 @@ func (s *Store) saveStateDoc(st *model.State) (*model.State, error) {
 	}
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
-	data, doc, err := canonicalState(st)
+	data, doc, err := canonicalDoc(st, model.DecodeState)
 	if err == nil {
 		err = s.writeDoc(fileState, data, rereadState)
 	}
@@ -130,13 +139,14 @@ func (s *Store) saveStateDoc(st *model.State) (*model.State, error) {
 	return doc, nil
 }
 
-// canonicalState: wie canonical, dazu der gelesene Zustand.
-func canonicalState(st *model.State) ([]byte, *model.State, error) {
-	b, err := marshalDoc(st)
+// canonicalDoc: wie canonical, dazu das Dokument, wie es der strenge Leser
+// decode aus dem Geschriebenen liest.
+func canonicalDoc[T any](v any, decode func([]byte) (*T, error)) ([]byte, *T, error) {
+	b, err := marshalDoc(v)
 	if err != nil {
 		return nil, nil, err
 	}
-	doc, err := model.DecodeState(b)
+	doc, err := decode(b)
 	if err != nil {
 		return nil, nil, err
 	}

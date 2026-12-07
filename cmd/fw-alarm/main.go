@@ -43,14 +43,15 @@ Befehle:
                   $EDITOR, sonst nano), Prüfung, Ersetzen in einem Schritt
                   (Besitzer und Rechte bleiben), reload beim laufenden Server
   check-state     Zustand im Datenordner lesbar? (nur state.json zählt;
-                  --list: die Empfänger mit maskiertem Key)
+                  --list: die Empfänger mit maskiertem Key und die Passkeys)
   state-bump      nach dem Zurückspielen einer Sicherung, bei gestopptem
                   Server: Nummern um 1000 anheben, offenen Befehl abbrechen
   hash-password   Passwort-Hash für dashboard_password_hash erzeugen
 
 --config: Pfad der Konfiguration (Standard ` + defaultConfigPath + `)
 --list: nur check-state – je Empfänger eine Zeile (id, Name, Key maskiert,
-  laut/stumm/dauerhaft), nie ein Key oder Token
+  laut/stumm/dauerhaft), je Passkey eine (Konto, Name, angelegt, zuletzt
+  benutzt, gültig), nie ein Key, Token oder Schlüssel
 --last-good: Kopie der letzten gültigen Konfiguration (nur serve, health,
   check, flush, reload, stop, report-failure) – gilt, wenn config.toml nicht
   ladbar ist.
