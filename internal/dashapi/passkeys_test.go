@@ -738,7 +738,7 @@ func TestPasskeyActionsEmergency(t *testing.T) {
 		t.Errorf("%d gezählt", b.loginTries())
 	}
 	other := admin.pkDo("action", "keys_rename", "id", "1", "label", "Anna B.")
-	if other.code != 200 || other.v["ok"] != false || other.v["code"] != nil || other.str("message") == "" {
+	if other.code != 200 || other.raw != phpText(`{"ok":false,"message":"Fehler: Notbetrieb – die Empfängerliste ist nicht lesbar, Änderungen sind gerade nicht möglich. Ausweg: Sicherung zurückspielen (server/README.md)."}`) {
 		t.Errorf("andere Aktion im Notbetrieb: %d %s", other.code, other.raw)
 	}
 }

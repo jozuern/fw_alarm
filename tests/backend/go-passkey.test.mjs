@@ -7,7 +7,7 @@
 // behält ihre Sitzungen. Nur Go – backend.files nur in go-*.test.mjs.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { ADMIN, request, session } from './harness.mjs';
+import { ADMIN, request, session, waitFor } from './harness.mjs';
 import {
   SoftAuthenticator, addPasskey, cookieSession, loginOptions, passkeyBackend, passkeyLogin,
 } from './webauthn-soft.mjs';
@@ -53,13 +53,17 @@ describe('Passkeys im Datenordner (nur Go)', () => {
   it('Passkeys überstehen einen Neustart – samt Nutzung', async () => {
     const { auth, id } = await registered();
     await loggedIn(auth);
+    // Die Nutzung wird nebenher gesichert.
+    const before = await waitFor(async () => (await admin.get('passkey_list')).passkeys[0].last_used_at,
+      'Nutzung des Passkeys gesichert');
+    assert.ok(before > 0, 'Nutzung vor dem Anhalten');
     await backend.stopServer();
     await backend.startServer();
     assert.equal((await backend.health()).passkeys, '1');
-    await loggedIn(auth);
     const [entry] = (await admin.get('passkey_list')).passkeys;
     assert.equal(entry.id, id);
-    assert.ok(entry.last_used_at > 0);
+    assert.equal(entry.last_used_at, before, 'die Nutzung hat den Neustart überstanden');
+    await loggedIn(auth);
   });
 
   it('state.json bleibt nach Anlegen, Anmelden und Löschen bei Schema 1; passkeys.json Schema 1, sessions.json Schema 2', async () => {

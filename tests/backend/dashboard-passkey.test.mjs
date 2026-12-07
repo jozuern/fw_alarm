@@ -13,7 +13,7 @@ import {
   ADMIN, OTHER_PASSWORD_HASH, READER, STATUS_KEY, rawLogin, request, session, settle, waitFor,
 } from './harness.mjs';
 import {
-  FLAG_AT, FLAG_UP, FLAG_UV, SoftAuthenticator, addPasskey, cookieSession, loginOptions, passkeyBackend, passkeyLogin,
+  FLAG_AT, FLAG_BE, FLAG_BS, FLAG_UP, FLAG_UV, SoftAuthenticator, addPasskey, cookieSession, loginOptions, passkeyBackend, passkeyLogin,
   sendPasskeyLogin,
 } from './webauthn-soft.mjs';
 
@@ -148,6 +148,17 @@ describe('Anmelden mit Passkey – abgelehnt', () => {
       refused(await passkeyLogin(backend, auth, opts));
     }
     await loggedIn(auth);
+  });
+
+  it('ein gesicherter Passkey (BE und BS, etwa im Schlüsselbund): Anmeldung geht; BE wechselt oder BS ohne BE: 401', async () => {
+    const synced = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS;
+    const auth = device();
+    const options = await admin.post({ action: 'passkey_register_options', label: 'iPhone', password: ADMIN.password });
+    const res = await admin.post({ action: 'passkey_register', label: 'iPhone', ...auth.register(options.publicKey, { flags: synced | FLAG_AT }) });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    for (const flags of [FLAG_UP | FLAG_UV, FLAG_UP | FLAG_UV | FLAG_BS]) refused(await passkeyLogin(backend, auth, { flags }));
+    await loggedIn(auth, { flags: synced });
+    await loggedIn(auth, { flags: FLAG_UP | FLAG_UV | FLAG_BE }); // gerade nicht gesichert: BE bleibt
   });
 
   it('unbekannter Passkey und der Handle eines anderen Kontos: 401', async () => {
