@@ -176,15 +176,6 @@ func (s *Store) Flush(ctx context.Context) error {
 				errs = append(errs, fmt.Errorf("feste Daten: %w", err))
 			}
 		}
-		// Ein Sichern von passkeys.json, das nach seiner Frist noch läuft:
-		// abwarten (sein Ergebnis meldete schon UpdatePasskeys).
-		switch err := s.passkeysIdle(ctx); {
-		case err == nil:
-		case ctx.Err() != nil:
-			return fmt.Errorf("Frist abgelaufen: %w", ctx.Err())
-		default:
-			errs = append(errs, fmt.Errorf("Passkeys: %w", err))
-		}
 		for _, w := range []*writer{s.rtW, s.ssW, s.histW, s.rescueW} {
 			err := s.flushWriter(ctx, w)
 			switch {
@@ -196,6 +187,18 @@ func (s *Store) Flush(ctx context.Context) error {
 			default:
 				errs = append(errs, fmt.Errorf("%w: %w", ErrStorage, err))
 			}
+		}
+		// Ein Sichern von passkeys.json, das nach seiner Frist noch läuft:
+		// abwarten (sein Ergebnis meldete schon UpdatePasskeys) – erst nach
+		// den Schreibern oben, damit es sie beim Beenden nicht aufhält. Was
+		// sein after danach anhängt, erfasst der nächste Durchgang (es zählt
+		// in s.work, bevor das Sichern seinen Platz frei gibt).
+		switch err := s.passkeysIdle(ctx); {
+		case err == nil:
+		case ctx.Err() != nil:
+			return fmt.Errorf("Frist abgelaufen: %w", ctx.Err())
+		default:
+			errs = append(errs, fmt.Errorf("Passkeys: %w", err))
 		}
 		if len(errs) > 0 {
 			return errors.Join(errs...)

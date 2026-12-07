@@ -192,7 +192,6 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// Läuft der Aufrufer ab, endet auch die Arbeit auf der Server-Seite.
 // health nennt die Passkeys: ihre Zahl (oder unreadable, dann mit Hinweis)
 // und die RP-ID (oder aus). Eine unlesbare passkeys.json lässt den Server
 // gesund (Passkey-Spec §15): Das Passwort geht, deploy.sh soll deshalb
@@ -217,6 +216,7 @@ func TestHealthPasskeys(t *testing.T) {
 	}
 }
 
+// Läuft der Aufrufer ab, endet auch die Arbeit auf der Server-Seite.
 func TestControlCallTimeoutCancels(t *testing.T) {
 	sock := filepath.Join(shortDir(t), "c.sock")
 	var cancelled atomic.Bool

@@ -344,6 +344,41 @@ func TestPasskeysDeadlines(t *testing.T) {
 	}
 }
 
+// Ein hängendes Sichern von passkeys.json hält beim Beenden nichts
+// Wichtigeres auf: Flush sichert flüchtige Daten, Sitzungen, Verlauf und
+// Not-Kopie, bevor es darauf wartet – auch wenn es dann an seiner Frist
+// aufgibt.
+func TestFlushPasskeysLast(t *testing.T) {
+	f := storetest.New()
+	s, _ := openFake(t, f)
+	hang(t, f, at("passkeys.json.tmp"))
+	ctx, cancel := context.WithCancel(context.Background())
+	base := f.Calls()
+	errc := make(chan error, 1)
+	go func() { errc <- s.UpdatePasskeys(ctx, addPasskey(1), nil) }()
+	eventually(t, "Sichern hängt", func() bool { return calledSince(f, base, "WriteFileSync", at("passkeys.json.tmp")) })
+	cancel()
+	if err := recv(t, errc); !errors.Is(err, store.ErrLate) {
+		t.Fatalf("über die Frist: %v", err)
+	}
+
+	// runtime.json scheitert einmal nebenher – erst Flush versucht es neu.
+	f.Fail(at("runtime.json.tmp"), errors.New("Platte voll"))
+	base = f.Calls()
+	s.UpdateRuntime(func(d *model.Runtime) { d.LifebeatAt = 77 })
+	eventually(t, "runtime.json gescheitert", func() bool { return calledSince(f, base, "WriteFileSync", at("runtime.json.tmp")) })
+	f.Fail(at("runtime.json.tmp"), nil)
+
+	short, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel2()
+	if err := s.Flush(short); err == nil {
+		t.Error("Flush meldet fertig, während passkeys.json hängt")
+	}
+	if rt := runtimeIn(f); rt == nil || rt.LifebeatAt != 77 {
+		t.Errorf("runtime.json hinter dem hängenden passkeys.json: %+v", rt)
+	}
+}
+
 // Ein Fehler der Änderung kommt unverändert zurück, eine verletzte Regel
 // ist ErrInvalid (ebenso ein Laufzeitfehler in fn, z.B. aus EnsureHandle),
 // ein gescheitertes Sichern ErrStorage – nie wird gesichert, after läuft

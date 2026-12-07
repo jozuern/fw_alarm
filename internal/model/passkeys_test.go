@@ -165,8 +165,16 @@ func TestPasskeysValidate(t *testing.T) {
 	for _, c := range bad {
 		p := samplePasskeys()
 		c.change(p)
-		if err := p.Validate(); err == nil || !strings.Contains(err.Error(), c.want) {
+		err := p.Validate()
+		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, erwartet „%s“", c.name, err, c.want)
+			continue
+		}
+		// Der Grund landet in der Ausgabe von check-state: nie eine id.
+		for _, e := range p.Entries {
+			if passkeyIDPattern.MatchString(e.ID) && strings.Contains(err.Error(), e.ID) {
+				t.Errorf("%s: Grund nennt die id: %v", c.name, err)
+			}
 		}
 	}
 	good := []struct {

@@ -156,7 +156,9 @@ func (p *Passkeys) Validate() error {
 	creds := make(map[string]bool, len(p.Entries))
 	perRole := map[string]int{}
 	for i, e := range p.Entries {
-		where := fmt.Sprintf("Passkey %d (id %q)", i+1, e.ID)
+		// Nur die Stelle, nie die id: Der Grund steht in der Ausgabe von
+		// fw-alarm check-state.
+		where := fmt.Sprintf("Passkey %d", i+1)
 		if err := e.validate(); err != nil {
 			return fmt.Errorf("%s: %w", where, err)
 		}

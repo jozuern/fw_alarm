@@ -128,9 +128,6 @@ func noFullKey(t *testing.T, text string) {
 	}
 }
 
-// fw-alarm health sagt, wen ein Alarm JETZT erreichte – aus derselben
-// Rechnung wie der Versand (alarmto.Now) –, und ob die
-// Probe-Sperre gerade gilt: gemessen beim Aufruf, nie beim Laden der Datei.
 // fw-alarm health nennt die Passkeys aus der Ablage (Zahl oder unreadable)
 // und die RP-ID aus public_base_url (oder aus); eine nicht lesbare
 // passkeys.json ist ein Hinweis, der Server bleibt gesund.
@@ -168,6 +165,9 @@ func TestHealthPasskeys(t *testing.T) {
 	})
 }
 
+// fw-alarm health sagt, wen ein Alarm JETZT erreichte – aus derselben
+// Rechnung wie der Versand (alarmto.Now) –, und ob die
+// Probe-Sperre gerade gilt: gemessen beim Aufruf, nie beim Laden der Datei.
 func TestHealthAlarmTargets(t *testing.T) {
 	t.Run("LIVE mit drei Empfängern", func(t *testing.T) {
 		h := newHealthSetup(t, nil, nil)
