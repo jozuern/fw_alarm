@@ -44,11 +44,13 @@ von `harness.mjs`.
 | `dashboard-keys.test.mjs` | Empfänger pflegen: umbenennen, Key ersetzen (entwertet den alten `key=`-Link), Telefonnummer, neue Kurzbefehl-Links, „laut“ beendet „dauerhaft stumm“, Datenordner nicht beschreibbar |
 | `dashboard-settings.test.mjs` | Einstellung „Automatisch wieder laut nach“: Stufen, Wert aus der Konfiguration, Verlauf |
 | `dashboard-notify.test.mjs` | Meldungen an den Admin: Liste, Einstellen, Probe-Meldung, Meldungen bei der Anmeldung |
+| `dashboard-passkey.test.mjs` | Anmelden mit Passkey und Passkeys verwalten (Software-Authenticator, ES256 und RS256): Anlegen nur mit dem Passwort des eigenen Kontos, Optionen, verdorbene Anlage, Sitzung über den Passkey (`current`, `last_used_at`), jede verdorbene Anmeldung 401 (Wiederholung, Challenge einer Anlage, Herkunft, UV, UP, unbekannter Passkey, fremder Handle, Zähler), Passwortwechsel entwertet (`valid`, `excludeCredentials`), Löschen beendet die Sitzungen des Passkeys, das Lese-Konto sieht nur seine eigenen, dieselbe Bremse wie das Passwort, `Sec-Fetch-Site`, ohne brauchbare `public_base_url` keine Passkeys, Meldungen `passkey_changed`/`login_success` und Verlauf |
 | `dashboard-log.test.mjs` | Verlauf im Dashboard: freigegebene Felder, Filter, Menge, rotierte Datei, Rotation ab 5 MB |
 | `go-box.test.mjs` | Box-Protokoll, wo die Go-Fassung bewusst anders regelt als PHP – eine höhere Listen-Version der Box hebt die des Servers sofort darüber (nur die eingestellte Box); `alive.php` bei klemmendem Datenordner |
 | `go-storage.test.mjs` | Was gilt, wenn nichts gesichert werden kann (der Status-Push gilt im Speicher und wird mit 200 bestätigt; der Poll antwortet 200 `type=NONE` und liefert einen Befehl erst aus, wenn „ausgeliefert“ gesichert ist; ein Poll ohne Neues schreibt keine Datei; der Alarm geht raus) und der Notbetrieb (Alarm an die Not-Kopie, ohne sie an die Not-Liste; eine im Demo-Modus gesicherte Not-Kopie zeigt der Status als Demo-Modus; eine von Hand verdorbene Not-Kopie: die gültigen, einmaligen, ersten 10; eine verlorene Not-Kopie schreibt der nächste Start neu) |
 | `go-web.test.mjs` | Nur die Adressen der Tabelle antworten (alles andere 404 ohne Rumpf und ohne Umleitung), mehrfache Schrägstriche ohne Umleitung, Rumpf über 64 kB: 413 |
 | `go-guard.test.mjs` | Probe-Sperre – Alarm, Entwarnung, Test-Push und Info „wieder laut“ nur an die freigegebenen Keys, eine abgelaufene hält nichts, eine mehr als 3 Stunden voraus wird nicht angenommen |
+| `go-passkey.test.mjs` | Passkeys im Datenordner – überstehen einen Neustart, `state.json` bleibt bei Schema 1 (`passkeys.json` Schema 1, `sessions.json` Schema 2), eine kaputte oder neuere `passkeys.json` bleibt unberührt und schaltet nur die Passkeys ab (Passwort geht, `health` gesund mit `passkeys=unreadable`), im Notbetrieb Anmelden ja, Anlegen und Löschen `emergency`, nichts geschrieben; `sessions.json` Schema 1 behält ihre Sitzungen |
 | `go-session.test.mjs` | Keine gespeicherte Sitzung für Unbekannte (`sessions.json` des Servers), welche Antwort welches Cookie setzt – Sitzung und Geräte-Ausweis `boss925_device` (Sitzung zuerst), Abmelden löscht nur die Sitzung |
 | `go-concurrency.test.mjs` | Viele Anfragen zugleich – ein Befehl geht bei 20 gleichzeitigen Polls genau einmal hinaus, die Bremse der Anmeldung zählt gleichzeitige Versuche richtig, gleichzeitige Änderungen gehen nicht verloren (ids, Tokens, Version), und keine Antwort an Box, Kurzbefehl oder Dashboard wartet auf Bark (auch nicht auf Meldungen an den Admin wie `box_restart`, `mute_changed`); festgehaltene große Rümpfe und viele Verbindungen, die einen Rumpf nur ankündigen, halten Box und „Alarm an alle“ nicht auf |
 | `go-restart.test.mjs` | Neustart und hartes Ende – ein Neustart verliert nichts, Anhalten wartet einen laufenden Alarm ab, nach einem harten Ende kein Befehl doppelt, kein Relaisalarm doppelt oder verloren, ein unterbrochener Alarm wird gemeldet und nie von selbst nachgesendet; zweites `serve` auf demselben Ordner; kaputte Zustandsdatei: Rückfall auf die Vorfassung mit Rücksprung der Nummern (+ 1000), beide kaputt: Notbetrieb |
@@ -61,8 +63,11 @@ die Go-Fassung galten oder sich nur bei ihr fragen ließen; sie fassen als
 einzige den Datenordner roh an (`backend.files`, dazu `hardKill()`,
 `writeRawConfig()`, `health()`, `cli()`). Dazu, ohne eigene Fälle:
 `harness.mjs` (Prüfstand, Bark-Attrappe, Helfer der Tests, gemeinsame
-Prüfung der Eingaben), `harness-go.mjs` (der Treiber für `fw-alarm serve`)
-und `serve.mjs` (ein Dashboard von Hand).
+Prüfung der Eingaben), `harness-go.mjs` (der Treiber für `fw-alarm serve`),
+`webauthn-soft.mjs` (Software-Authenticator für Passkeys samt
+`passkeyBackend` – `public_base_url` = `http://localhost:<port>`, auch nach
+`configure()` und `reset()` – und den Wegen `addPasskey`, `passkeyLogin`,
+`cookieSession`) und `serve.mjs` (ein Dashboard von Hand).
 
 ## Regeln für neue Tests
 
