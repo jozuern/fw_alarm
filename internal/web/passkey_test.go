@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -354,35 +356,209 @@ func TestPasskeyLoginSignCount(t *testing.T) {
 	expectJSON(t, b.post(ip, assertion(key, b.challenge(ip), signCount(8))), 200, answerOK)
 }
 
-// Zwei gleichzeitige Wiederholungen können beide valid bestehen – erst
-// consume entscheidet. Hier lehnt consume ab, obwohl valid die Challenge
-// annimmt (die Menge „verbraucht“ ist voll): Fehlschlag, keine Sitzung,
-// gezählt.
-func TestPasskeyLoginConsumeDecides(t *testing.T) {
-	b := passkeyBench(t, nil)
-	journal := b.captureJournal()
-	key := b.addPasskey("admin")
-	ch := b.challenge("192.0.2.1")
-	form := assertion(key, ch)
+// fillConsumed füllt die Menge „verbraucht“ mit maxConsumed fremden
+// Einträgen, die erst in einer Stunde ablaufen.
+func (b *authBench) fillConsumed() {
 	set := challengesFor(b.c)
 	set.mu.Lock()
+	defer set.mu.Unlock()
 	for i := range maxConsumed {
 		var n [challengeNonceLen]byte
 		n[0], n[1], n[2] = byte(i), byte(i>>8), 0xff
 		set.consumed[n] = b.clk.Now().Add(time.Hour)
 	}
-	set.mu.Unlock()
-	if !set.valid(ch, purposeLogin, "", b.clk.Now()) {
-		t.Fatal("Challenge ungültig – die Probe prüft nichts")
+}
+
+const answerBusy = `{"ok":false,"code":"busy"}`
+
+// Ist die Menge „verbraucht“ voll, kann consume eine gültige Anmeldung
+// nicht verbrauchen – die Schuld des Servers, nicht des Absenders: 503 busy,
+// der Versuch wird zurückgenommen (nie gezählt, nie OnLockout, keine
+// Pause), keine Sitzung; das Journal sagt es unter eigenem Namen, höchstens
+// einmal je Minute. Füllen kann die Menge nur, wer gültige Passkeys hat –
+// ein Kollege mit Lese-Passkey sperrte sonst den Admin aus.
+func TestPasskeyLoginConsumedFull(t *testing.T) {
+	b := passkeyBench(t, nil)
+	journal := b.captureJournal()
+	var lockouts atomic.Int32
+	t.Cleanup(func() { OnLockout = nil })
+	OnLockout = func(*core.Core, string, int) { lockouts.Add(1) }
+	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 2 })
+	key := b.addPasskey("admin")
+	const ip = "192.0.2.1"
+	// Ein Fehlversuch vorher bleibt gezählt.
+	if a := b.login(adminUser, "falsch", ip); a.res != LoginFailed {
+		t.Fatalf("Fehlversuch: %v", a.res)
 	}
-	rec := b.post("192.0.2.1", form)
+	journal()
+	b.fillConsumed()
+	for i := range 3 {
+		ch := b.challenge(ip)
+		if !challengesFor(b.c).valid(ch, purposeLogin, "", b.clk.Now()) {
+			t.Fatal("Challenge ungültig – die Probe prüft nichts")
+		}
+		before := b.clk.Now()
+		rec := b.post(ip, assertion(key, ch))
+		expectJSON(t, rec, 503, answerBusy)
+		noCookies(t, rec)
+		if n, _ := b.loginCount(ip); n != 1 {
+			t.Errorf("Versuch %d: %d gezählt, erwartet 1 (der Fehlversuch davor)", i, n)
+		}
+		if !b.clk.Now().Equal(before) {
+			t.Errorf("Versuch %d: Pause %v", i, b.clk.Now().Sub(before))
+		}
+		line := journal()
+		switch {
+		case i == 0 && !strings.Contains(line, `msg="Passkey-Anmeldung nicht möglich: Menge der verbrauchten Challenges voll`):
+			t.Errorf("Journal: %q", line)
+		case i > 0 && line != "":
+			t.Errorf("Versuch %d: Journal %q, erwartet nichts (dieselbe Minute)", i, line)
+		}
+	}
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Arbeit nebenher endet nicht")
+	}
+	if n := lockouts.Load(); n != 0 {
+		t.Errorf("OnLockout %d-mal", n)
+	}
+	if n := len(b.c.Store.Sessions().Sessions); n != 0 {
+		t.Errorf("%d Sitzungen", n)
+	}
+}
+
+// Auch bei voller Menge gilt eine schon verbrauchte Challenge nie: Die
+// Wiederholung einer gelungenen Anmeldung scheitert, gezählt, 401.
+func TestPasskeyLoginReplayOnFullSet(t *testing.T) {
+	b := passkeyBench(t, nil)
+	key := b.addPasskey("readonly")
+	const ip = "192.0.2.2"
+	form := assertion(key, b.challenge(ip))
+	expectJSON(t, b.post(ip, form), 200, answerOK)
+	b.fillConsumed()
+	rec := b.post(ip, form)
 	expectJSON(t, rec, 401, answerFailed)
 	noCookies(t, rec)
-	if n, _ := b.loginCount("192.0.2.1"); n != 1 {
-		t.Errorf("%d gezählt", n)
+	if n, _ := b.loginCount(ip); n != 1 {
+		t.Errorf("%d gezählt, erwartet 1", n)
 	}
-	if line := journal(); !strings.Contains(line, "pruefung=challengeUsed unterdrueckt=0\n") {
-		t.Errorf("Journal: %q", line)
+}
+
+// Die Anlage verbraucht ihre Challenge über dieselbe Menge: voll →
+// ErrChallengesFull (die Anlage antwortet 503 busy), schon verbraucht oder
+// fremd → ErrChallengeUsed.
+func TestConsumeRegisterChallenge(t *testing.T) {
+	b := passkeyBench(t, nil)
+	_, s := b.begin(adminUser, "admin")
+	binding := registrationBinding(s.Key, "admin")
+	tok := challengesFor(b.c).issue(purposeRegister, binding, b.clk.Now())
+	if err := ConsumeRegisterChallenge(b.c, s, tok); err != nil {
+		t.Fatalf("erste: %v", err)
+	}
+	if err := ConsumeRegisterChallenge(b.c, s, tok); !errors.Is(err, ErrChallengeUsed) {
+		t.Errorf("zweite: %v", err)
+	}
+	b.fillConsumed()
+	fresh := challengesFor(b.c).issue(purposeRegister, binding, b.clk.Now())
+	if err := ConsumeRegisterChallenge(b.c, s, fresh); !errors.Is(err, ErrChallengesFull) {
+		t.Errorf("volle Menge: %v", err)
+	}
+	if err := ConsumeRegisterChallenge(b.c, s, tok); !errors.Is(err, ErrChallengeUsed) {
+		t.Errorf("verbrauchte bei voller Menge: %v", err)
+	}
+	_, other := b.begin(adminUser, "admin")
+	if err := ConsumeRegisterChallenge(b.c, other, fresh); !errors.Is(err, ErrChallengeUsed) {
+		t.Errorf("fremde Sitzung bei voller Menge: %v", err)
+	}
+}
+
+// passkeyWrites: wie oft passkeys.json bisher geschrieben wurde.
+func (b *authBench) passkeyWrites() int {
+	n := 0
+	tmp := filepath.Join(filepath.FromSlash("/daten"), "passkeys.json.tmp")
+	for _, c := range b.fs.Log() {
+		if c.Op == "WriteFileSync" && len(c.Names) == 1 && c.Names[0] == tmp {
+			n++
+		}
+	}
+	return n
+}
+
+// Ein Passkey ohne Zähler (0 und 0, wie iCloud) mit unverändertem
+// backup_state: Eine Anmeldung ändert nur last_used_at – das wird höchstens
+// einmal je Minute gesichert. Ein Zähler oder ein anderer backup_state wird
+// immer gesichert.
+func TestPasskeyTouchCoalesced(t *testing.T) {
+	b := passkeyBench(t, nil)
+	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 1000 })
+	key := b.addPasskey("readonly")
+	const ip = "192.0.2.40"
+	login := func(mut ...webauthntest.Mutation) {
+		t.Helper()
+		expectJSON(t, b.post(ip, assertion(key, b.challenge(ip), mut...)), 200, answerOK)
+		if !b.c.Bg.Wait(10 * time.Second) {
+			t.Fatal("Arbeit nebenher endet nicht")
+		}
+	}
+	stored := func() model.Passkey {
+		pks, _ := b.c.Store.Passkeys()
+		e, _ := pks.ByID(key.id)
+		return e
+	}
+	first := b.clk.Now().Unix()
+	login()
+	writes := b.passkeyWrites()
+	if e := stored(); e.LastUsedAt != first {
+		t.Fatalf("erste Nutzung: %+v", e)
+	}
+	b.clk.Advance(59 * time.Second)
+	login()
+	if e := stored(); e.LastUsedAt != first || b.passkeyWrites() != writes {
+		t.Errorf("nach 59 s geschrieben: last_used_at %d, %d Schreibvorgänge statt %d", e.LastUsedAt, b.passkeyWrites(), writes)
+	}
+	b.clk.Advance(time.Second)
+	login()
+	if e := stored(); e.LastUsedAt != b.clk.Now().Unix() || b.passkeyWrites() != writes+1 {
+		t.Errorf("nach 60 s nicht gesichert: last_used_at %d, %d Schreibvorgänge", e.LastUsedAt, b.passkeyWrites())
+	}
+	// backup_state ändert sich: sofort gesichert.
+	b.clk.Advance(time.Second)
+	login(func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagBS })
+	if e := stored(); e.BackupState || e.LastUsedAt != b.clk.Now().Unix() {
+		t.Errorf("backup_state nicht gesichert: %+v", e)
+	}
+	// Ein Zähler: jede Anmeldung gesichert.
+	for n := uint32(1); n <= 2; n++ {
+		b.clk.Advance(time.Second)
+		login(signCount(n), func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagBS })
+		if e := stored(); e.SignCount != int64(n) || e.LastUsedAt != b.clk.Now().Unix() {
+			t.Errorf("Zähler %d nicht gesichert: %+v", n, e)
+		}
+	}
+}
+
+// Ist das Sichern der Nutzung eines Passkeys ohne Zähler noch unterwegs
+// (die Platte hängt), sichert eine weitere Anmeldung damit nichts
+// zusätzlich – auch nach mehr als einer Minute nicht.
+func TestPasskeyTouchInFlight(t *testing.T) {
+	b := passkeyBench(t, nil)
+	key := b.addPasskey("readonly")
+	const ip = "192.0.2.41"
+	release := b.fs.Hang(filepath.Join(filepath.FromSlash("/daten"), "passkeys.json.tmp"))
+	defer release()
+	first := b.clk.Now().Unix()
+	expectJSON(t, b.post(ip, assertion(key, b.challenge(ip))), 200, answerOK)
+	b.clk.Advance(2 * time.Minute)
+	expectJSON(t, b.post(ip, assertion(key, b.challenge(ip))), 200, answerOK)
+	release()
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Arbeit nebenher endet nicht")
+	}
+	if n := b.passkeyWrites(); n != 2 { // Anlage und die erste Nutzung
+		t.Errorf("%d Schreibvorgänge, erwartet 2", n)
+	}
+	pks, _ := b.c.Store.Passkeys()
+	if e, _ := pks.ByID(key.id); e.LastUsedAt != first {
+		t.Errorf("last_used_at %d, erwartet %d", e.LastUsedAt, first)
 	}
 }
 

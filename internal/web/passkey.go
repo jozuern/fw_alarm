@@ -34,6 +34,7 @@ const (
 	codeForbidden  = "forbidden"   // 403: von einer fremden Seite
 	codeBlocked    = "blocked"     // 429: Absender gesperrt
 	codePasskey    = "passkey"     // 401: Anmeldung gescheitert (jede Prüfung)
+	codeBusy       = "busy"        // 503: Menge der verbrauchten Challenges voll – nichts gezählt
 )
 
 // Werte der Optionen (Passkey-Spec §5.1): 120 s für Face ID und Co.,
@@ -47,10 +48,14 @@ const (
 // warten (Frist der Oberfläche).
 const passkeyTouchTimeout = 5 * time.Second
 
+// passkeyTouchEvery: Ändert eine Anmeldung nur last_used_at (kein Zähler,
+// backup_state gleich), wird das höchstens so oft gesichert.
+const passkeyTouchEvery = 60
+
 // Namen im Journal für Ablehnungen außerhalb von webauthn.VerifyAssertion.
 const (
 	checkFormField     = "formField"     // ein Feld fehlt, ist kein kanonisches base64url oder zu lang
-	checkChallengeUsed = "challengeUsed" // consume lehnte ab: schon verbraucht (gleichzeitige Wiederholung) oder Menge voll
+	checkChallengeUsed = "challengeUsed" // consume lehnte ab: schon verbraucht (gleichzeitige Wiederholung)
 )
 
 // passkeyFields: die Felder einer Anmeldung (base64url) mit ihrer Grenze in
@@ -139,10 +144,13 @@ func PasskeyOptions(c *core.Core, w http.ResponseWriter, r *http.Request) {
 //     Schnappschuss der Passkeys und EINE Fassung der Konfiguration: RP,
 //     Gültigkeit des Eintrags (auth_stamp) und Sitzung kommen aus ihr.
 //  5. Challenge verbrauchen – lehnt consume ab (schon verbraucht, auch von
-//     einer gleichzeitigen Wiederholung), ist es ein Fehlschlag.
+//     einer gleichzeitigen Wiederholung), ist es ein Fehlschlag. Ist nur
+//     die Menge „verbraucht“ voll (consumeFull), ist es die Last des
+//     Servers: Versuch zurückgenommen, keine Pause, kein OnLockout, Journal
+//     (ChallengesFull), 503 busy.
 //  6. Erfolg: finishLogin mit Rolle aus dem Eintrag, nie aus der Anfrage;
-//     nebenher Zähler, backup_state und last_used_at sichern → 200
-//     {"ok":true,"redirect":"index.php"} samt Cookies.
+//     nebenher Zähler, backup_state und last_used_at sichern (touchNeeded)
+//     → 200 {"ok":true,"redirect":"index.php"} samt Cookies.
 //  7. Fehlschlag: Journal mit dem Namen der Prüfung (nie id, Handle oder
 //     Schlüssel; höchstens eine Zeile je Prüfung und Minute); loginFailed
 //     (OnLockout an der Grenze, 1 s Pause); 401 passkey – die Antwort
@@ -174,8 +182,19 @@ func PasskeyLogin(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form)
 		return
 	}
 	entry, a, failed := verifyPasskeyLogin(c, cfg, rp, pks, f)
-	if failed == "" && !challengesFor(c).consume(a.Challenge, purposeLogin, "", c.Clock.Now()) {
-		failed = checkChallengeUsed
+	if failed == "" {
+		switch challengesFor(c).consume(a.Challenge, purposeLogin, "", c.Clock.Now()) {
+		case consumed:
+		case consumeFull:
+			// Die Last des Servers, kein Fehlversuch: den Versuch
+			// zurücknehmen, keine Pause, kein OnLockout.
+			throttleRefund(c, "login", who, hit)
+			ChallengesFull(c, "Passkey-Anmeldung")
+			passkeyRefused(w, http.StatusServiceUnavailable, codeBusy)
+			return
+		default:
+			failed = checkChallengeUsed
+		}
 	}
 	if failed != "" {
 		// Höchstens eine Zeile je Prüfung und Minute: Über 500 gezählten
@@ -187,7 +206,9 @@ func PasskeyLogin(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form)
 		return
 	}
 	finishLogin(c, w, r, cfg, AccountUser(cfg, entry.Role), entry.Role, ip, who, hit, devicePassesOf(c, r, cfg), entry.ID)
-	touchPasskey(c, entry.ID, a, c.Clock.Now().Unix())
+	if now := c.Clock.Now().Unix(); touchNeeded(c, entry, a, now) {
+		touchPasskey(c, entry.ID, a, now)
+	}
 	JSON(w, http.StatusOK, Object{{"ok", true}, {"redirect", "index.php"}})
 }
 
@@ -364,12 +385,65 @@ func RegisterChallengeOK(c *core.Core, s *Session) func(string) bool {
 	}
 }
 
+// Fehler von ConsumeRegisterChallenge.
+var (
+	// ErrChallengeUsed: Die Challenge ist ungültig oder schon verbraucht
+	// (auch von einer gleichzeitigen Wiederholung) – die Anlage scheitert.
+	ErrChallengeUsed = errors.New("Challenge ungültig oder schon verbraucht")
+	// ErrChallengesFull: Die Menge „verbraucht“ ist voll – die Anlage
+	// scheitert an der Last, nicht am Passkey (503 busy).
+	ErrChallengesFull = errors.New("Menge der verbrauchten Challenges voll")
+)
+
 // ConsumeRegisterChallenge verbraucht die Challenge der Anlage token dieser
-// Sitzung – nach der bestandenen Prüfung, vor dem Sichern. false (schon
-// verbraucht, auch von einer gleichzeitigen Wiederholung, oder ungültig):
-// Die Anlage scheitert, nichts wird gesichert.
-func ConsumeRegisterChallenge(c *core.Core, s *Session, token string) bool {
-	return challengesFor(c).consume(token, purposeRegister, registrationBinding(s.Key, sessionRole(s.Role)), c.Clock.Now())
+// Sitzung – nach der bestandenen Prüfung, vor dem Sichern. Ein Fehler
+// (ErrChallengeUsed, ErrChallengesFull): Die Anlage scheitert, nichts wird
+// gesichert.
+func ConsumeRegisterChallenge(c *core.Core, s *Session, token string) error {
+	switch challengesFor(c).consume(token, purposeRegister, registrationBinding(s.Key, sessionRole(s.Role)), c.Clock.Now()) {
+	case consumed:
+		return nil
+	case consumeFull:
+		return ErrChallengesFull
+	default:
+		return ErrChallengeUsed
+	}
+}
+
+// ChallengesFull schreibt ins Journal, dass what (Anmeldung oder Anlage)
+// an der vollen Menge „verbraucht“ scheiterte – höchstens eine Zeile je
+// Vorgang und Minute. Die Antwort (503 busy) gibt der Aufrufer.
+func ChallengesFull(c *core.Core, what string) {
+	c.WarnRarely("passkey-challenges-full:"+what, what+" nicht möglich: Menge der verbrauchten Challenges voll ("+
+		"10 000 in 300 s) – 503 busy, nichts gezählt; geht wieder, sobald Einträge ablaufen (höchstens 300 s), Passwort geht immer")
+}
+
+// touchesInFlight: je Core und Passkey, ob das Sichern seiner Nutzung
+// gerade unterwegs ist (touchPasskey).
+var touchesInFlight sync.Map // touchKey → struct{}
+
+type touchKey struct {
+	c  *core.Core
+	id string
+}
+
+// touchNeeded: Muss die Anmeldung a mit dem Eintrag e (Stand vor der
+// Anmeldung) ihre Nutzung zur Zeit now sichern? Immer, wenn sich Zähler
+// oder backup_state ändern (der Zähler schützt vor Klonen). Ohne Zähler
+// (0 und 0, wie iCloud) und mit gleichem backup_state ändert sich nur
+// last_used_at: Das wird höchstens alle passkeyTouchEvery Sekunden
+// gesichert und nicht, solange ein Sichern für diesen Passkey unterwegs ist
+// – wer im Takt anmeldet, schreibt passkeys.json nicht im Takt. Ein
+// last_used_at in der Zukunft (die Uhr sprang zurück) wird gesichert.
+func touchNeeded(c *core.Core, e model.Passkey, a webauthn.Assertion, now int64) bool {
+	if a.SignCount != 0 || e.SignCount != 0 || a.BackupState != e.BackupState {
+		return true
+	}
+	if e.LastUsedAt <= now && now-e.LastUsedAt < passkeyTouchEvery {
+		return false
+	}
+	_, busy := touchesInFlight.Load(touchKey{c, e.ID})
+	return !busy
 }
 
 // touchPasskey sichert nebenher (Core.Bg) die Nutzung des Passkeys id:
@@ -379,7 +453,10 @@ func ConsumeRegisterChallenge(c *core.Core, s *Session, token string) bool {
 // heißt, es landet noch. Alles andere steht im Journal – höchstens einmal
 // je Minute.
 func touchPasskey(c *core.Core, id string, a webauthn.Assertion, at int64) {
+	key := touchKey{c, id}
+	touchesInFlight.Store(key, struct{}{})
 	c.Bg.Go("Passkey: Nutzung sichern", func() {
+		defer touchesInFlight.Delete(key)
 		ctx, cancel := context.WithTimeout(context.Background(), passkeyTouchTimeout)
 		defer cancel()
 		err := c.Store.UpdatePasskeys(ctx, func(d *model.Passkeys) error {

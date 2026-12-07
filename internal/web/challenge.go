@@ -30,8 +30,12 @@ import (
 // räumt beim Eintragen Abgelaufenes weg (ein Token, das nicht später
 // abläuft als das späteste weggeräumte, gilt danach nie mehr – auch nach
 // einem Rücksprung der Uhr nicht). Ab maxConsumed Einträgen wird
-// nichts mehr verbraucht – jeder Erfolg scheitert dann (Fehlschlag in die
-// sichere Richtung; füllen kann die Menge nur, wer gültige Passkeys hat).
+// nichts mehr verbraucht – jeder Erfolg scheitert dann (sichere Richtung;
+// füllen kann die Menge nur, wer gültige Passkeys hat). Das ist dann die
+// Last des Servers, kein Fehlversuch (consumeFull): Anmeldung und Anlage
+// antworten 503 busy und zählen nichts – sonst sperrte ein Kollege, der mit
+// seinem Passkey die Menge füllt, über die Bremse alle anderen samt
+// Passwort aus.
 // Kein Zustand je ausgegebenem Token: Wer nur Optionen abruft, füllt nichts.
 
 // challengePurpose: der Zweck im Token – eine Challenge der Anlage taugt
@@ -131,20 +135,51 @@ func (ch *challenges) usedLocked(nonce [challengeNonceLen]byte, expiry time.Time
 	return used
 }
 
+// consumeResult ist der Ausgang von consume.
+type consumeResult int
+
+const (
+	// consumed: verbraucht – genau einmal je Token.
+	consumed consumeResult = iota + 1
+	// consumeRefused: ungültig (Form, Zweck, Bindung, Ablauf) oder schon
+	// verbraucht – ein Fehlschlag des Absenders.
+	consumeRefused
+	// consumeFull: gültig und unverbraucht, aber die Menge „verbraucht“
+	// ist auch nach dem Aufräumen voll – nichts verbraucht, kein Erfolg.
+	// Die Schuld des Servers, nicht des Absenders: Der Aufrufer zählt es
+	// nicht als Fehlversuch (sonst sperrte, wer mit gültigen Passkeys die
+	// Menge füllt, alle anderen samt Passwort aus).
+	consumeFull
+)
+
+func (r consumeResult) String() string {
+	switch r {
+	case consumed:
+		return "consumed"
+	case consumeRefused:
+		return "consumeRefused"
+	case consumeFull:
+		return "consumeFull"
+	}
+	return "consumeResult(?)"
+}
+
 // consume verbraucht token – erst nach der geprüften Anlage bzw.
 // Anmeldung. Es prüft selbst alles, was valid prüft (dem Aufrufer wird
-// nichts geglaubt), deshalb braucht es Zweck und Bindung. true genau
-// einmal je Token, auch bei gleichzeitigen Aufrufen; false: ungültig,
-// schon verbraucht oder die Menge ist auch nach dem Aufräumen voll.
-func (ch *challenges) consume(token string, p challengePurpose, binding string, now time.Time) bool {
+// nichts geglaubt), deshalb braucht es Zweck und Bindung. consumed genau
+// einmal je Token, auch bei gleichzeitigen Aufrufen. Ein ungültiges oder
+// schon verbrauchtes Token ist consumeRefused – auch bei voller Menge (die
+// Prüfung kommt vor dem Platz); consumeFull nur für ein gültiges,
+// unverbrauchtes.
+func (ch *challenges) consume(token string, p challengePurpose, binding string, now time.Time) consumeResult {
 	nonce, expiry, ok := ch.open(token, p, binding, now)
 	if !ok {
-		return false
+		return consumeRefused
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
 	if ch.usedLocked(nonce, expiry) {
-		return false
+		return consumeRefused
 	}
 	// Abgelaufene Einträge sind ohnehin ungültig (open prüft den Ablauf
 	// vor der Menge) – weg damit, ihr Ablauf hebt prunedUpTo. Höchstens
@@ -158,10 +193,10 @@ func (ch *challenges) consume(token string, p challengePurpose, binding string, 
 		}
 	}
 	if len(ch.consumed) >= maxConsumed {
-		return false
+		return consumeFull
 	}
 	ch.consumed[nonce] = expiry
-	return true
+	return consumed
 }
 
 // open prüft token ohne die Menge „verbraucht“: genau 56 Zeichen

@@ -95,7 +95,7 @@ func TestChallengeWrongPurposeOrBinding(t *testing.T) {
 		if ch.valid(tc.tok, tc.p, tc.binding, challengeNow) {
 			t.Errorf("%s: gültig", tc.name)
 		}
-		if ch.consume(tc.tok, tc.p, tc.binding, challengeNow) {
+		if ch.consume(tc.tok, tc.p, tc.binding, challengeNow) == consumed {
 			t.Errorf("%s: verbraucht", tc.name)
 		}
 	}
@@ -121,10 +121,10 @@ func TestChallengeExpiry(t *testing.T) {
 			t.Errorf("um %v: gültig %v, erwartet %v", tc.now.Sub(expiry), got, tc.want)
 		}
 	}
-	if ch.consume(tok, purposeLogin, "", expiry) {
+	if ch.consume(tok, purposeLogin, "", expiry) == consumed {
 		t.Error("abgelaufenes Token verbraucht")
 	}
-	if !ch.consume(tok, purposeLogin, "", expiry.Add(-time.Second)) {
+	if ch.consume(tok, purposeLogin, "", expiry.Add(-time.Second)) != consumed {
 		t.Error("gültiges Token nicht verbraucht")
 	}
 }
@@ -142,7 +142,7 @@ func TestChallengeTampered(t *testing.T) {
 				b := append([]byte(nil), raw...)
 				b[i] ^= bit
 				tok := base64.RawURLEncoding.EncodeToString(b)
-				if ch.valid(tok, p, binding, challengeNow) || ch.consume(tok, p, binding, challengeNow) {
+				if ch.valid(tok, p, binding, challengeNow) || ch.consume(tok, p, binding, challengeNow) == consumed {
 					t.Errorf("Zweck %q, Byte %d ^ %#x: angenommen", p, i, bit)
 				}
 			}
@@ -166,7 +166,7 @@ func TestChallengeOtherKey(t *testing.T) {
 		t.Fatal("eigenes Token ungültig")
 	}
 	other := newTestChallenges()
-	if other.valid(tok, purposeLogin, "", challengeNow) || other.consume(tok, purposeLogin, "", challengeNow) {
+	if other.valid(tok, purposeLogin, "", challengeNow) || other.consume(tok, purposeLogin, "", challengeNow) == consumed {
 		t.Error("Token eines anderen Schlüssels angenommen")
 	}
 }
@@ -201,7 +201,7 @@ func TestChallengeMalformed(t *testing.T) {
 		{"Zeilenumbruch am Ende", tok + "\n"},
 		{"Leerzeichen am Ende", tok + " "},
 	} {
-		if ch.valid(tc.tok, purposeLogin, "", challengeNow) || ch.consume(tc.tok, purposeLogin, "", challengeNow) {
+		if ch.valid(tc.tok, purposeLogin, "", challengeNow) || ch.consume(tc.tok, purposeLogin, "", challengeNow) == consumed {
 			t.Errorf("%s (%q): angenommen", tc.name, tc.tok)
 		}
 	}
@@ -215,10 +215,10 @@ func TestChallengeMalformed(t *testing.T) {
 func TestChallengeConsume(t *testing.T) {
 	ch := newTestChallenges()
 	tok := ch.issue(purposeRegister, testBinding, challengeNow)
-	if !ch.consume(tok, purposeRegister, testBinding, challengeNow) {
+	if ch.consume(tok, purposeRegister, testBinding, challengeNow) != consumed {
 		t.Fatal("erstes Verbrauchen gescheitert")
 	}
-	if ch.consume(tok, purposeRegister, testBinding, challengeNow) {
+	if ch.consume(tok, purposeRegister, testBinding, challengeNow) == consumed {
 		t.Error("zweites Verbrauchen gelungen")
 	}
 	if ch.valid(tok, purposeRegister, testBinding, challengeNow) {
@@ -242,7 +242,7 @@ func TestChallengeConsumeConcurrent(t *testing.T) {
 		for range 8 {
 			wg.Go(func() {
 				<-start
-				if ch.consume(tok, purposeLogin, "", challengeNow) {
+				if ch.consume(tok, purposeLogin, "", challengeNow) == consumed {
 					wins.Add(1)
 				}
 			})
@@ -260,13 +260,13 @@ func TestChallengeConsumeConcurrent(t *testing.T) {
 func TestChallengeConsumedPruned(t *testing.T) {
 	ch := newTestChallenges()
 	for range 5 {
-		if !ch.consume(ch.issue(purposeLogin, "", challengeNow), purposeLogin, "", challengeNow) {
+		if ch.consume(ch.issue(purposeLogin, "", challengeNow), purposeLogin, "", challengeNow) != consumed {
 			t.Fatal("Verbrauchen gescheitert")
 		}
 	}
 	later := challengeNow.Add(time.Minute)
 	young := ch.issue(purposeLogin, "", later)
-	if !ch.consume(young, purposeLogin, "", later) {
+	if ch.consume(young, purposeLogin, "", later) != consumed {
 		t.Fatal("Verbrauchen gescheitert")
 	}
 	if n := consumedLen(ch); n != 6 {
@@ -274,7 +274,7 @@ func TestChallengeConsumedPruned(t *testing.T) {
 	}
 	// Die ersten fünf laufen ab, das junge noch nicht.
 	afterFirst := challengeNow.Add(challengeTTL)
-	if !ch.consume(ch.issue(purposeLogin, "", afterFirst), purposeLogin, "", afterFirst) {
+	if ch.consume(ch.issue(purposeLogin, "", afterFirst), purposeLogin, "", afterFirst) != consumed {
 		t.Fatal("Verbrauchen gescheitert")
 	}
 	if n := consumedLen(ch); n != 2 {
@@ -292,12 +292,12 @@ func TestChallengeConsumedPruned(t *testing.T) {
 func TestChallengeClockStepBack(t *testing.T) {
 	ch := newTestChallenges()
 	a := ch.issue(purposeLogin, "", challengeNow)
-	if !ch.consume(a, purposeLogin, "", challengeNow) {
+	if ch.consume(a, purposeLogin, "", challengeNow) != consumed {
 		t.Fatal("A nicht verbraucht")
 	}
 	// Nach dem Ablauf von A räumt das Verbrauchen von B es weg.
 	afterA := challengeNow.Add(challengeTTL + time.Second)
-	if !ch.consume(ch.issue(purposeLogin, "", afterA), purposeLogin, "", afterA) {
+	if ch.consume(ch.issue(purposeLogin, "", afterA), purposeLogin, "", afterA) != consumed {
 		t.Fatal("B nicht verbraucht")
 	}
 	if n := consumedLen(ch); n != 1 {
@@ -308,24 +308,30 @@ func TestChallengeClockStepBack(t *testing.T) {
 	if ch.valid(a, purposeLogin, "", back) {
 		t.Error("A nach dem Rücksprung gültig")
 	}
-	if ch.consume(a, purposeLogin, "", back) {
+	if ch.consume(a, purposeLogin, "", back) == consumed {
 		t.Error("A nach dem Rücksprung erneut verbraucht")
 	}
 	// Ein danach ausgegebenes Token geht.
 	fresh := ch.issue(purposeLogin, "", afterA)
-	if !ch.valid(fresh, purposeLogin, "", afterA) || !ch.consume(fresh, purposeLogin, "", afterA) {
+	if !ch.valid(fresh, purposeLogin, "", afterA) || ch.consume(fresh, purposeLogin, "", afterA) != consumed {
 		t.Error("ein neues Token nach dem Aufräumen gilt nicht")
 	}
 }
 
 // TestChallengeConsumedFull: Bei 10 000 Einträgen wird nichts mehr
-// verbraucht – Fehlschlag in die sichere Richtung (Entwurf §7); sobald
-// welche ablaufen, wieder.
+// verbraucht – consumeFull, kein Erfolg (Entwurf §7); ein schon verbrauchtes
+// oder ungültiges Token bleibt auch bei voller Menge consumeRefused (der
+// Aufrufer zählt es als Fehlschlag). Sobald welche ablaufen, wieder.
 func TestChallengeConsumedFull(t *testing.T) {
 	ch := newTestChallenges()
+	var first string
 	for i := range maxConsumed {
 		now := challengeNow.Add(time.Duration(i%2) * time.Minute)
-		if !ch.consume(ch.issue(purposeLogin, "", now), purposeLogin, "", now) {
+		tok := ch.issue(purposeLogin, "", now)
+		if i == 1 {
+			first = tok // läuft eine Minute später ab als die Hälfte
+		}
+		if ch.consume(tok, purposeLogin, "", now) != consumed {
 			t.Fatalf("Eintrag %d nicht verbraucht", i)
 		}
 	}
@@ -334,15 +340,21 @@ func TestChallengeConsumedFull(t *testing.T) {
 	}
 	later := challengeNow.Add(time.Minute)
 	tok := ch.issue(purposeLogin, "", later)
-	if ch.consume(tok, purposeLogin, "", later) {
-		t.Fatal("Verbrauchen trotz voller Menge gelungen")
+	if got := ch.consume(tok, purposeLogin, "", later); got != consumeFull {
+		t.Fatalf("volle Menge: %v, erwartet consumeFull", got)
+	}
+	if got := ch.consume(first, purposeLogin, "", later); got != consumeRefused {
+		t.Errorf("verbrauchtes Token bei voller Menge: %v, erwartet consumeRefused", got)
+	}
+	if got := ch.consume(tok, purposeRegister, "", later); got != consumeRefused {
+		t.Errorf("Token mit falschem Zweck bei voller Menge: %v, erwartet consumeRefused", got)
 	}
 	if consumedLen(ch) != maxConsumed {
 		t.Error("die volle Menge ist gewachsen")
 	}
 	// Die Hälfte der Einträge läuft ab: Platz wird frei.
 	afterHalf := challengeNow.Add(challengeTTL)
-	if !ch.consume(tok, purposeLogin, "", afterHalf) {
+	if ch.consume(tok, purposeLogin, "", afterHalf) != consumed {
 		t.Error("nach dem Ablauf der Hälfte nicht verbraucht")
 	}
 	if n := consumedLen(ch); n != maxConsumed/2+1 {

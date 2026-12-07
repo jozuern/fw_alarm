@@ -272,6 +272,9 @@ for (const [what, answer, kind, text] of [
   ['403', [403, { ok: false, code: 'forbidden' }], 'error', 'Anmeldung nur direkt über diese Seite möglich.'],
   ['404 (Passkeys inzwischen aus)', [404, { ok: false, code: 'passkey_off' }], 'error',
     'Anmeldung mit Passkey fehlgeschlagen – bitte mit Passwort anmelden.'],
+  ['503 busy (Menge der verbrauchten Challenges voll)', [503, { ok: false, code: 'busy' }], 'error',
+    'Gerade zu viele Anmeldungen mit Passkey – bitte in ein paar Minuten noch einmal versuchen oder mit Passwort anmelden.'],
+  ['503 ohne JSON', [503, '<html>Service Unavailable</html>'], 'error', 'Server nicht erreichbar – bitte noch einmal versuchen.'],
   ['403 ohne JSON (etwa Cloudflare)', [403, '<html>Forbidden</html>'], 'error', 'Server nicht erreichbar – bitte noch einmal versuchen.'],
   ['429 ohne JSON (etwa Cloudflare)', [429, '<html>Too Many Requests</html>'], 'error', 'Server nicht erreichbar – bitte noch einmal versuchen.'],
   ['403 mit fremdem code', [403, { ok: false, code: 'csrf' }], 'error', 'Server nicht erreichbar – bitte noch einmal versuchen.'],
@@ -487,4 +490,16 @@ test('create: Server lehnt ab (passkey_exists, passkey_invalid)', async () => {
     const { P } = bench({ answers: { passkey_register: [[code === 'passkey_exists' ? 409 : 400, { ok: false, code }]] }, create: () => Promise.resolve(att) });
     assert.deepEqual(plain(await P.create(REGISTER_OPTIONS, 'iPhone')), { ok: false, code, message });
   }
+});
+
+// Die Anlage scheitert an der Last des Servers (Menge der verbrauchten
+// Challenges voll): ein eigener Satz – nicht der der Passwortprüfung
+// („ein paar Sekunden“), denn das kann bis zu 5 Minuten dauern.
+test('create: 503 busy – nichts angelegt, in ein paar Minuten noch einmal', async () => {
+  const att = { rawId: bytes(1), response: { clientDataJSON: bytes(1), attestationObject: bytes(2) } };
+  const { P } = bench({ answers: { passkey_register: [[503, { ok: false, code: 'busy' }]] }, create: () => Promise.resolve(att) });
+  assert.deepEqual(plain(await P.create(REGISTER_OPTIONS, 'iPhone')), {
+    ok: false, code: 'busy',
+    message: 'Gerade zu viele Anmeldungen mit Passkey – nichts angelegt; bitte in ein paar Minuten noch einmal versuchen.',
+  });
 });

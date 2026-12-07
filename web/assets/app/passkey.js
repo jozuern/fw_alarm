@@ -39,6 +39,9 @@
     blocked: 'Zu viele Fehlversuche von dieser Adresse – bitte später erneut versuchen.',
     forbidden: 'Anmeldung nur direkt über diese Seite möglich.',
     unreachable: 'Server nicht erreichbar – bitte noch einmal versuchen.',
+    // 503 busy: Die Menge der verbrauchten Challenges ist voll (frei nach
+    // höchstens 5 Minuten) – nicht gezählt, das Passwort geht.
+    busy: 'Gerade zu viele Anmeldungen mit Passkey – bitte in ein paar Minuten noch einmal versuchen oder mit Passwort anmelden.',
     tapAgain: 'Bitte noch einmal tippen.'
   });
 
@@ -54,6 +57,13 @@
     passkey_invalid: 'Der Server hat den Passkey nicht angenommen – nichts angelegt.',
     passkey_off: 'Passkeys sind auf diesem Server gerade nicht möglich.'
   });
+
+  // Antworten des zweiten Schritts (create): busy heißt dort nicht „kein
+  // Platz für die Passwortprüfung“ (Sekunden), sondern „Menge der
+  // verbrauchten Challenges voll“ (bis zu 5 Minuten).
+  const CREATE_TEXT = Object.freeze(Object.assign({}, CODE_TEXT, {
+    busy: 'Gerade zu viele Anmeldungen mit Passkey – nichts angelegt; bitte in ein paar Minuten noch einmal versuchen.'
+  }));
 
   // ==== base64url (ohne Auffüllung, '-' und '_') ===========================
   const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -214,6 +224,7 @@
     const code = json && typeof json.code === 'string' ? json.code : '';
     if (status === 429 && code === 'blocked') return TEXT.blocked;
     if (status === 403 && code === 'forbidden') return TEXT.forbidden;
+    if (status === 503 && code === 'busy') return TEXT.busy;
     if (status === 401 || status === 404 || status === 200) return TEXT.failed;
     return TEXT.unreachable;
   }
@@ -340,17 +351,18 @@
 
   // ==== Anlage (Einstellungen → Konto → Passkeys) =========================
   // Eine Ablehnung mit Satz: der des Servers (emergency, storage), sonst der
-  // zum code.
-  function refusal(code, message) {
+  // zum code aus texts (CODE_TEXT bzw. CREATE_TEXT).
+  function refusal(code, message, texts) {
     const c = typeof code === 'string' && code ? code : 'error';
-    return { ok: false, code: c, message: (typeof message === 'string' && message) || CODE_TEXT[c] || 'Anfrage abgelehnt.' };
+    const own = Object.prototype.hasOwnProperty.call(texts || CODE_TEXT, c) ? (texts || CODE_TEXT)[c] : '';
+    return { ok: false, code: c, message: (typeof message === 'string' && message) || own || 'Anfrage abgelehnt.' };
   }
 
-  function apiRefusal(err) {
+  function apiRefusal(err, texts) {
     const api = FW.api;
     const data = err && err.data;
     if (api && err instanceof api.ApiError) {
-      if (err.kind === 'http' && data && typeof data.code === 'string' && data.code) return refusal(data.code, data.message);
+      if (err.kind === 'http' && data && typeof data.code === 'string' && data.code) return refusal(data.code, data.message, texts);
       return { ok: false, code: err.kind, message: api.errorText(err) };
     }
     return { ok: false, code: 'error', message: 'Anfrage fehlgeschlagen.' };
@@ -391,9 +403,9 @@
       try {
         const json = await FW.api.post(Object.assign({ action: 'passkey_register', label }, fields));
         if (json && json.ok === true) return { ok: true, id: json.id };
-        return refusal(json && json.code, json && json.message);
+        return refusal(json && json.code, json && json.message, CREATE_TEXT);
       } catch (err) {
-        return apiRefusal(err);
+        return apiRefusal(err, CREATE_TEXT);
       }
     }, (err) => {
       const name = err && typeof err.name === 'string' ? err.name : '';

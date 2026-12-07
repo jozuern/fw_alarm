@@ -39,7 +39,7 @@ const (
 	codeLabel          = "label"           // 400: Name ungültig
 	codePassword       = "password"        // 403: Passwort falsch
 	codeBlocked        = "blocked"         // 429: Absender gesperrt
-	codeBusy           = "busy"            // 503: kein Platz für die Passwortprüfung
+	codeBusy           = "busy"            // 503: kein Platz für die Passwortprüfung bzw. Menge der verbrauchten Challenges voll
 	codePasskeyInvalid = "passkey_invalid" // 400: Anlage gescheitert (jede Prüfung)
 	codePasskeyExists  = "passkey_exists"  // 409: Credential-ID schon vergeben
 	codePasskeyLimit   = "passkey_limit"   // 409: Höchstzahl erreicht
@@ -212,7 +212,8 @@ func accountFull(pks *model.Passkeys, role string) bool {
 //     (Credential-ID schon vergeben → 409 passkey_exists); das Journal nennt
 //     Prüfung und Konto (höchstens eine Zeile je Prüfung, Konto und Minute),
 //     nie Schlüssel oder Credential.
-//  4. Challenge verbrauchen – schon verbraucht: 400 passkey_invalid.
+//  4. Challenge verbrauchen – schon verbraucht: 400 passkey_invalid; die
+//     Menge „verbraucht“ ist voll: 503 busy (web.ChallengesFull).
 //  5. Erst sichern, dann gelten (model.Passkeys.Add prüft Credential und
 //     Höchstzahl noch einmal → 409 passkey_exists bzw. passkey_limit);
 //     auth_stamp aus derselben Fassung.
@@ -265,7 +266,12 @@ func handlePasskeyRegister(x *Ctx) {
 		refuse(name)
 		return
 	}
-	if !web.ConsumeRegisterChallenge(c, x.Sess, reg.Challenge) {
+	switch err := web.ConsumeRegisterChallenge(c, x.Sess, reg.Challenge); {
+	case errors.Is(err, web.ErrChallengesFull):
+		web.ChallengesFull(c, "Passkey-Anlage")
+		passkeyRefused(x, http.StatusServiceUnavailable, codeBusy)
+		return
+	case err != nil:
 		refuse(checkChallengeUsed)
 		return
 	}
