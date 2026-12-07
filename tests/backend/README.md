@@ -61,13 +61,16 @@ von `harness.mjs`.
 Die `go-*.test.mjs` sind die Fälle, die beim Neubau (bis 12/2026) nur für
 die Go-Fassung galten oder sich nur bei ihr fragen ließen; sie fassen als
 einzige den Datenordner roh an (`backend.files`, dazu `hardKill()`,
-`writeRawConfig()`, `health()`, `cli()`). Dazu, ohne eigene Fälle:
+`writeRawConfig()`, `health()`, `cli()`; nur lesend auch der Mitschreiber
+unten). Dazu, ohne eigene Fälle:
 `harness.mjs` (Prüfstand, Bark-Attrappe, Helfer der Tests, gemeinsame
 Prüfung der Eingaben), `harness-go.mjs` (der Treiber für `fw-alarm serve`),
 `webauthn-soft.mjs` (Software-Authenticator für Passkeys samt
 `passkeyBackend` – `public_base_url` = `http://localhost:<port>`, auch nach
 `configure()` und `reset()` – und den Wegen `addPasskey`, `passkeyLogin`,
-`cookieSession`) und `serve.mjs` (ein Dashboard von Hand).
+`cookieSession`), `serve.mjs` (ein Dashboard von Hand) und
+`record-passkey.mjs` (Mitschreiber für Prüf-Daten echter Geräte, siehe
+unten).
 
 ## Regeln für neue Tests
 
@@ -156,3 +159,84 @@ Befehl, der `--last-good` kennt (`serve`, `health`, `check`, `flush`,
 `reload`, `stop`, `report-failure`), bekommt die Kopie des Prüfstands – nie
 die am Standardort, die der Wächter nie sah. `reset()` vor jedem Fall
 kostet etwa eine halbe Sekunde.
+
+## Prüf-Daten echter Geräte (Mitschreiber)
+
+`TestRecordedFixtures` (`go test ./internal/webauthn -run Fixtures`) prüft,
+dass der Server echte Passkey-Daten weiter annimmt. Die Daten von Chrome
+schreibt das Chrome-Szenario `passkey`; die eines echten Windows-PCs und
+eines echten iPhones nimmt `record-passkey.mjs` auf. Die Dateien landen
+unter `internal/webauthn/testdata/` und enthalten nur öffentliche
+Schlüssel, Zufalls-IDs und die Adresse der Aufnahme – keine Passwörter,
+Cookies oder Tokens. Beides ist **einmalig** (Spec §17 Schritt 3) und
+**freiwillig**: Ohne diese Dateien läuft alles wie bisher.
+
+**Windows Hello (am PC, etwa 5 Minuten).** In Git Bash im Repo:
+
+1. Programm bauen: `bash tools/test-go.sh tests/backend/go-web.test.mjs`
+   (baut `bin/fw-alarm.exe` und lässt nur eine kurze Testdatei laufen).
+2. Mitschreiber starten:
+   ```bash
+   FW_GO_BIN="$(pwd -W)/bin/fw-alarm.exe" node tests/backend/record-passkey.mjs serve --name windows-hello
+   ```
+   Er startet ein Übungs-Dashboard nur auf diesem PC (keine echten
+   Empfänger, keine echten Bark-Meldungen) und nennt eine Adresse
+   `http://localhost:<Zahl>/`.
+3. Genau diese Adresse in Chrome oder Edge öffnen (mit `localhost`, nicht
+   `127.0.0.1`), anmelden mit `admin` / `test`.
+4. Einstellungen → Passkeys → „Passkey hinzufügen“: Name beliebig,
+   Passwort `test`, „Weiter“, „Passkey anlegen“, dann mit Windows Hello
+   bestätigen (PIN, Gesicht oder Finger). Im Fenster des Mitschreibers
+   steht „Anlage mitgeschrieben (…)“.
+5. Abmelden (Einstellungen → „Abmelden“), auf der Anmeldeseite „Mit Passkey
+   anmelden“, mit Windows Hello bestätigen. Der Mitschreiber meldet
+   „Anmeldung mitgeschrieben (…)“.
+6. Im Fenster des Mitschreibers Strg+C.
+7. Prüfen: `bash tools/check-go.sh` (enthält den Go-Test). Dann die neuen
+   Dateien `internal/webauthn/testdata/windows-hello-*.json` committen.
+
+Freiwillig dazu: Steht in der Meldung RS256 oder ES256, kann man die Dateien
+so umbenennen, dass der Algorithmus im Namen steht
+(`windows-hello-rs256-registration-1.json` und
+`windows-hello-rs256-assertion-1.json`) – dann prüft der Test ihn mit.
+Den Übungs-Passkey „localhost“ kann man danach in Windows löschen
+(Einstellungen → Konten → Passkeys); er schadet aber auch nicht.
+
+Eine Anlage oder Anmeldung, die der Server ablehnt, schreibt der
+Mitschreiber nicht auf (er meldet „abgelehnt“ mit dem Code des Servers).
+
+**iPhone (aus einer Sicherung, etwa 2 Minuten).** Voraussetzung: Am iPhone
+ist im echten Dashboard ein Passkey angelegt (Spec §17 Schritt 2, etwa mit
+dem Namen „iPhone“), und danach lief eine Sicherung (`bash
+server/backup.sh`, siehe `server/README.md`). In Git Bash im Repo, mit dem
+Namen der neuesten Sicherung statt `<Zeit>`:
+
+```bash
+mkdir ~/fw-passkey-tmp
+tar -xzf ~/fw-alarm-backups/fw-alarm-go-<Zeit>.tgz -C ~/fw-passkey-tmp var/lib/fw-alarm/passkeys.json
+node tests/backend/record-passkey.mjs from-passkeys ~/fw-passkey-tmp/var/lib/fw-alarm/passkeys.json --label iPhone --name iphone
+rm -rf ~/fw-passkey-tmp
+```
+
+`--label` ist der Name des Passkeys, wie ihn das Dashboard zeigt. Das
+schreibt `internal/webauthn/testdata/iphone-registration-1.json` – nur die
+Daten der Anlage dieses einen Passkeys; aus der Datei gibt es sonst nichts
+aus. Gibt es keinen oder mehrere Passkeys mit diesem Namen, bricht es ab.
+Die ausgepackte `passkeys.json` enthält mehr (etwa ein Kennzeichen der
+Zugangsdaten): Den Ordner deshalb wie oben gleich wieder löschen, nie ins
+Repo legen. Dann wie oben `bash tools/check-go.sh` und die neue Datei
+committen.
+
+**Selbsttest des Mitschreibers** (ohne Geräte, mit dem
+Software-Authenticator):
+
+```bash
+FW_GO_BIN="$(pwd -W)/bin/fw-alarm.exe" node tests/backend/record-passkey.mjs self-test
+```
+
+Er nimmt Anlagen und Anmeldungen (ES256, RS256, auch als multipart wie die
+Oberfläche) und eine Anlage aus der `passkeys.json` des Prüfstands in einem
+Temp-Ordner auf, lässt `go test ./internal/webauthn -run Fixtures` mit
+`FW_WEBAUTHN_FIXTURES=<Temp-Ordner>` darüber laufen (der Test liest diesen
+Ordner zusätzlich zu `testdata/`) und räumt auf; unter `testdata/` bleibt
+nichts.

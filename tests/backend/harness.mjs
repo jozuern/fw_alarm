@@ -8,8 +8,9 @@
 // Hier stehen der Prüfstand, die Bark-Attrappe, die Helfer für die Tests und
 // die Prüfungen der Eingaben; die Tests importieren nur von hier.
 // backend.files (der Datenordner von Go, roh) fassen nur go-*.test.mjs an –
-// und lesend das Chrome-Szenario passkey (Algorithmus und Schlüssel der
-// Passkeys nennt keine Antwort).
+// und lesend das Chrome-Szenario passkey und der Mitschreiber
+// record-passkey.mjs (Algorithmus und Schlüssel der Passkeys nennt keine
+// Antwort).
 //
 // Aufruf: bash tools/test-go.sh [dateien…]   (baut bin/fw-alarm, setzt FW_GO_BIN)
 import { createHash } from 'node:crypto';
@@ -478,7 +479,8 @@ function contractHelpers(kind, part, impl, inputs) {
 //   cli(args)              ein fw-alarm-Befehl, immer mit --config und (wo er es
 //                          kennt) --last-good des Prüfstands
 //   files                  der Datenordner roh (nur go-*.test.mjs; nur lesend
-//                          auch das Chrome-Szenario passkey: passkeys.json)
+//                          auch das Chrome-Szenario passkey und
+//                          record-passkey.mjs: passkeys.json)
 //   startServer({ expectUnhealthy: true })  nach Absicht Kaputtem starten
 //   freshNotices()         die Meldungen über einen Neuanfang (leerer
 //                          Datenordner), die der Treiber aus der Bark-Attrappe

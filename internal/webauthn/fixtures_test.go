@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,9 +20,10 @@ import (
 // testdata/*.json und muss die Prüfung weiter so bestehen (oder an genau
 // der genannten Prüfung scheitern). Die Chrome-Daten schreibt das Szenario
 // tests/dashboard/e2e/scenarios/passkey.mjs mit FW_RECORD_FIXTURES=1
-// (virtueller Authenticator gegen http://localhost:<port>). Sie enthalten
-// nur öffentliche Schlüssel, Zufalls-IDs und die Adresse der Aufnahme –
-// keine Geheimnisse.
+// (virtueller Authenticator gegen http://localhost:<port>), die echter
+// Geräte der Mitschreiber tests/backend/record-passkey.mjs (Windows Hello am
+// Prüfstand, iPhone aus einer Sicherung). Sie enthalten nur öffentliche
+// Schlüssel, Zufalls-IDs und die Adresse der Aufnahme – keine Geheimnisse.
 
 // fixture ist eine Datei unter testdata/. Alle Bytes sind base64url ohne
 // Auffüllung. Bei einer Anmeldung beschreiben alg bis backup_eligible den
@@ -47,14 +50,54 @@ type fixture struct {
 	Expect string `json:"expect"` // "ok" oder der Name der Prüfung, an der es scheitert
 }
 
-func loadFixtures(t *testing.T) map[string]fixture {
-	t.Helper()
+// fixturesEnv nennt einen weiteren Ordner mit Prüf-Daten (gleiches Format,
+// gleiche Regeln) – der Selbsttest des Mitschreibers
+// tests/backend/record-passkey.mjs prüft so seine Aufnahmen, ohne etwas
+// unter testdata/ abzulegen.
+const fixturesEnv = "FW_WEBAUTHN_FIXTURES"
+
+// fixtureFiles liefert die Dateien unter testdata/ und, ist extraDir nicht
+// leer, die *.json dort. Fehler: keine Datei unter testdata/, keine unter
+// extraDir (ein Lauf, der von dort nichts prüft, darf nicht bestehen), ein
+// Name, den es schon gibt (der Name ist der Schlüssel des Falls).
+func fixtureFiles(extraDir string) ([]string, error) {
 	paths, err := filepath.Glob(filepath.Join("testdata", "*.json"))
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	if len(paths) == 0 {
-		t.Fatal("keine Prüf-Daten unter testdata/ – das Chrome-Szenario passkey schreibt sie mit FW_RECORD_FIXTURES=1")
+		return nil, errors.New("keine Prüf-Daten unter testdata/ – das Chrome-Szenario passkey schreibt sie mit FW_RECORD_FIXTURES=1")
+	}
+	if extraDir == "" {
+		return paths, nil
+	}
+	if fi, err := os.Stat(extraDir); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("%s=%s: kein Ordner", fixturesEnv, extraDir)
+	}
+	extra, err := filepath.Glob(filepath.Join(extraDir, "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	if len(extra) == 0 {
+		return nil, fmt.Errorf("%s=%s: keine *.json", fixturesEnv, extraDir)
+	}
+	seen := map[string]bool{}
+	for _, p := range paths {
+		seen[filepath.Base(p)] = true
+	}
+	for _, p := range extra {
+		if seen[filepath.Base(p)] {
+			return nil, fmt.Errorf("%s: %s gibt es schon unter testdata/", fixturesEnv, filepath.Base(p))
+		}
+	}
+	return append(paths, extra...), nil
+}
+
+func loadFixtures(t *testing.T) map[string]fixture {
+	t.Helper()
+	paths, err := fixtureFiles(os.Getenv(fixturesEnv))
+	if err != nil {
+		t.Fatal(err)
 	}
 	out := map[string]fixture{}
 	for _, p := range paths {
@@ -215,5 +258,44 @@ func TestRecordedFixtures(t *testing.T) {
 				t.Fatalf("%s: gekippte Signatur: %v, erwartet signature", f.Name, err)
 			}
 		})
+	}
+}
+
+// Prüf-Daten aus FW_WEBAUTHN_FIXTURES (der Selbsttest des Mitschreibers
+// tests/backend/record-passkey.mjs): Sie kommen zu denen unter testdata/
+// hinzu; ein leerer Ordner oder ein Name, den testdata/ schon hat, ist ein
+// Fehler – sonst bestünde ein Lauf, der nichts von dort geprüft hat.
+func TestFixtureFilesFromEnvDir(t *testing.T) {
+	base, err := fixtureFiles("")
+	if err != nil || len(base) == 0 {
+		t.Fatalf("testdata/: %v %v", base, err)
+	}
+
+	extra := t.TempDir()
+	one := filepath.Join(extra, "selftest-registration-1.json")
+	if err := os.WriteFile(one, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fixtureFiles(extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(base)+1 || !slices.Contains(got, one) {
+		t.Fatalf("mit %s: %v", extra, got)
+	}
+
+	if _, err := fixtureFiles(t.TempDir()); err == nil {
+		t.Fatal("leerer Ordner aus FW_WEBAUTHN_FIXTURES angenommen")
+	}
+	if _, err := fixtureFiles(filepath.Join(extra, "fehlt")); err == nil {
+		t.Fatal("fehlender Ordner aus FW_WEBAUTHN_FIXTURES angenommen")
+	}
+
+	twin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(twin, filepath.Base(base[0])), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtureFiles(twin); err == nil {
+		t.Fatal("Name aus testdata/ doppelt angenommen")
 	}
 }
