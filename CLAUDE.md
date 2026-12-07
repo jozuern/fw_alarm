@@ -253,14 +253,19 @@ Go-Code.
   Möglich (`web.PasskeysOn`, EINE Fassung der Konfiguration je Anfrage für
   RP, Gültigkeit und Sitzung) nur mit brauchbarer RP und lesbarer
   `passkeys.json`, auch im Notbetrieb. `internal/webauthn`: ES256 (−7) und
-  RS256 (−257, 2048–4096 Bit, e = 65537), Attestierung nur `none`, UV
+  RS256 (−257, 2048–4096 Bit, e = 65537), Attestierung `none` oder
+  Selbstattestierung `packed` (nur ohne `x5c`, AAGUID null, `attStmt` genau
+  `alg`+`sig`, `alg` = Schlüssel, Signatur mit dem Schlüssel der Anlage –
+  Prüfung `selfAttestation`; gespeichert wird dasselbe wie bei `none`), UV
   Pflicht, auffindbare Passkeys; CBOR nur bestimmte Längen, Tiefe ≤ 4, ≤ 64
   Elemente, keine Tags, Gleitkommazahlen oder doppelten Schlüssel; jede
   Prüfung benannt (`registrationChecks`/`assertionChecks`, der erste
   Fehlschlag beendet, Reihenfolge Entwurf §6), `TestEveryCheckIsLoadBearing`
   beweist je Prüfung, dass ohne sie der passende falsche Fall durchginge,
   `TestSpecStepsMapped` ordnet jeden Schritt von WebAuthn §7.1/§7.2 einer
-  Prüfung oder „entfällt“ zu. Challenges (`internal/web/challenge.go`):
+  Prüfung oder „entfällt“ zu und vergleicht das Zeile für Zeile mit den
+  Tabellen §6.1/§6.2 des Entwurfs (liest die Datei; wer dort eine Zeile
+  ändert, ändert sie auch in `spec_test.go`). Challenges (`internal/web/challenge.go`):
   unterschriebene 42-Byte-Tokens (Zweck, Ablauf 300 s, MAC mit einem
   Schlüssel nur im Speicher – ein Neustart macht alle ungültig; die der
   Anlage an Sitzung und Rolle gebunden), kein Zustand je Ausgabe; verbraucht

@@ -118,7 +118,7 @@ export class SoftAuthenticator {
     return Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false }), 'utf8');
   }
 
-  authData(flags, counter, attested) {
+  authData(flags, counter, attested, aaguid = Buffer.alloc(16)) {
     const fixed = Buffer.alloc(5);
     fixed[0] = flags;
     fixed.writeUInt32BE(counter, 1);
@@ -126,18 +126,39 @@ export class SoftAuthenticator {
     if (attested) {
       const len = Buffer.alloc(2);
       len.writeUInt16BE(this.credId.length);
-      parts.push(Buffer.alloc(16), len, this.credId, cborEncode(this.coseKey()));
+      parts.push(aaguid, len, this.credId, cborEncode(this.coseKey()));
     }
     return Buffer.concat(parts);
   }
 
+  // Signatur über data – ES256: ASN.1-DER, RS256: PKCS#1 v1.5 (Standard von
+  // sign für RSA).
+  sign(data) {
+    return this.alg === 'ES256'
+      ? sign('sha256', data, { key: this.privateKey, dsaEncoding: 'der' })
+      : sign('sha256', data, this.privateKey);
+  }
+
   // Antwort auf navigator.credentials.create() mit den Optionen publicKey
   // aus passkey_register_options. Merkt sich den Handle des Kontos.
-  register(publicKey, { flags = FLAG_UP | FLAG_UV | FLAG_AT, origin = this.origin, type = 'webauthn.create', fmt = 'none' } = {}) {
+  // selfAttest: Selbstattestierung im Format „packed“ (attStmt {alg, sig},
+  // sig über authData ‖ SHA-256(clientDataJSON) mit dem eigenen Schlüssel,
+  // AAGUID aaguid), editStmt ändert diese Map danach.
+  register(publicKey, {
+    flags = FLAG_UP | FLAG_UV | FLAG_AT, origin = this.origin, type = 'webauthn.create', fmt, selfAttest = false,
+    aaguid, editStmt,
+  } = {}) {
     this.handle = publicKey.user.id;
-    const att = new Map([['fmt', fmt], ['attStmt', new Map()], ['authData', this.authData(flags, 0, true)]]);
+    const clientData = this.clientData(type, publicKey.challenge, origin);
+    const authData = this.authData(flags, 0, true, aaguid);
+    let attStmt = new Map();
+    if (selfAttest) {
+      attStmt = new Map([['alg', ALGS[this.alg]], ['sig', this.sign(Buffer.concat([authData, sha256(clientData)]))]]);
+      editStmt?.(attStmt);
+    }
+    const att = new Map([['fmt', fmt ?? (selfAttest ? 'packed' : 'none')], ['attStmt', attStmt], ['authData', authData]]);
     return {
-      client_data: b64url(this.clientData(type, publicKey.challenge, origin)),
+      client_data: b64url(clientData),
       attestation_object: b64url(cborEncode(att)),
     };
   }
@@ -148,11 +169,7 @@ export class SoftAuthenticator {
   assert(publicKey, { flags = FLAG_UP | FLAG_UV, counter = 0, origin = this.origin, type = 'webauthn.get', handle } = {}) {
     const clientData = this.clientData(type, publicKey.challenge, origin);
     const authData = this.authData(flags, counter, false);
-    const signed = Buffer.concat([authData, sha256(clientData)]);
-    // ES256: ASN.1-DER, RS256: PKCS#1 v1.5 (Standard von sign für RSA).
-    const signature = this.alg === 'ES256'
-      ? sign('sha256', signed, { key: this.privateKey, dsaEncoding: 'der' })
-      : sign('sha256', signed, this.privateKey);
+    const signature = this.sign(Buffer.concat([authData, sha256(clientData)]));
     return {
       id: this.credentialId,
       client_data: b64url(clientData),

@@ -97,7 +97,12 @@ describe('Passkey anlegen', () => {
       'fremde Herkunft': { origin: 'http://localhost:1' },
       'ohne UV': { flags: FLAG_UP | FLAG_AT },
       'Art webauthn.get': { type: 'webauthn.get' },
-      'Format packed': { fmt: 'packed' },
+      'Format packed ohne alg und sig': { fmt: 'packed' },
+      'Format tpm': { fmt: 'tpm' },
+      'packed mit x5c': { selfAttest: true, editStmt: (st) => st.set('x5c', [Buffer.from([0x30, 0])]) },
+      'packed, Signatur falsch': { selfAttest: true, editStmt: (st) => st.set('sig', Buffer.concat([st.get('sig'), Buffer.from([0])])) },
+      'packed, AAGUID nicht null': { selfAttest: true, aaguid: Buffer.alloc(16, 0xad) },
+      'packed, alg passt nicht': { selfAttest: true, editStmt: (st) => st.set('alg', -257) },
     };
     for (const [what, opts] of Object.entries(cases)) {
       const options = await admin.post({ action: 'passkey_register_options', label: 'iPhone', password: ADMIN.password });
@@ -108,6 +113,15 @@ describe('Passkey anlegen', () => {
   });
 
   for (const alg of ['ES256', 'RS256']) {
+    it(`${alg}: Selbstattestierung „packed“ (Touch ID im Chrome-Profil) – angelegt, Anmelden geht`, async () => {
+      const auth = device(alg);
+      const options = await admin.post({ action: 'passkey_register_options', label: 'Mac', password: ADMIN.password });
+      const res = await admin.post({ action: 'passkey_register', label: 'Mac', ...auth.register(options.publicKey, { selfAttest: true }) });
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.deepEqual((await listOf(admin)).map((e) => e.label), ['Mac']);
+      await loggedIn(auth);
+    });
+
     it(`${alg}: anlegen und anmelden – die Sitzung gilt, current, last_used_at gesetzt`, async () => {
       const { auth, id } = await registered(admin, `Gerät ${alg}`, { alg });
       const [entry] = await listOf(admin);

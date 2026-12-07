@@ -32,14 +32,15 @@ const (
 )
 
 // authData ist eine gelesene authenticatorData. raw ist die ganze Eingabe
-// (Kopie; die Signatur der Anmeldung läuft über sie). credID und key gibt es
-// nur bei der Anlage; key ist nil, wenn die COSE-Map kein erlaubter
+// (Kopie; die Signatur der Anmeldung läuft über sie). aaguid, credID und key
+// gibt es nur bei der Anlage; key ist nil, wenn die COSE-Map kein erlaubter
 // Schlüssel ist – das entscheidet erst die Prüfung algAllowed.
 type authData struct {
 	raw       []byte
 	rpIDHash  [32]byte
 	flags     byte
 	signCount uint32
+	aaguid    [aaguidLen]byte
 	credID    []byte
 	key       *PublicKey
 }
@@ -71,6 +72,7 @@ func parseAuthData(b []byte, attested bool) (authData, error) {
 		if len(rest) < aaguidLen+2 {
 			return authData{}, fail
 		}
+		copy(ad.aaguid[:], rest[:aaguidLen])
 		n := int(binary.BigEndian.Uint16(rest[aaguidLen:]))
 		rest = rest[aaguidLen+2:]
 		if n > len(rest) {

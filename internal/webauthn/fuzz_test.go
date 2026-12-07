@@ -34,6 +34,8 @@ func FuzzCBOR(f *testing.F) {
 		f.Add(unhex(f, tc.hex))
 	}
 	f.Add(unhex(f, "0102"))
+	// attStmt einer Selbstattestierung („packed“): alg und sig.
+	f.Add(cbortest.Encode(cbortest.Map{{"fmt", "packed"}, {"attStmt", cbortest.Map{{"alg", AlgES256}, {"sig", bytes.Repeat([]byte{0x30}, 70)}}}, {"authData", make([]byte, 37)}}))
 	f.Fuzz(func(t *testing.T, in []byte) {
 		v, rest, err := decodeCBOR(in)
 		if err != nil {
@@ -366,6 +368,98 @@ func FuzzVerifyAssertion(f *testing.F) {
 		}
 		if res != (Assertion{}) {
 			t.Fatalf("Ergebnis trotz Fehler: %+v", res)
+		}
+	})
+}
+
+// FuzzVerifyRegistration wirft beliebige Werte in beide Felder einer Anlage
+// (Entwurf §6.1, §14.1), vor allem auf die Selbstattestierung im Format
+// „packed“, deren Signatur über einen Schlüssel aus derselben Anfrage läuft;
+// länger:
+// go test ./internal/webauthn -run '^$' -fuzz=FuzzVerifyRegistration -fuzzminimizetime=200x
+//
+// Der Server nimmt jede Challenge an, keine Credential-ID ist vergeben.
+// Eigenschaften: nie ein Laufzeitfehler; ein Fehler nennt eine Prüfung der
+// Anlage und lässt das Ergebnis leer; eine angenommene Anlage hat einen
+// lesbaren Schlüssel und eine Credential-ID von 16–1 023 Bytes, und ist sie
+// eine Selbstattestierung, dann ist deren Signatur mit genau diesem
+// Schlüssel über authData ‖ SHA-256(clientDataJSON) gültig und die AAGUID
+// null. Die Startmenge: je eine gültige Anlage „none“ und „packed“.
+func FuzzVerifyRegistration(f *testing.F) {
+	rp := RP{ID: "alarm.tunero.dev", Origin: "https://alarm.tunero.dev"}
+	exp := RegistrationExpect{
+		RP:              rp,
+		ChallengeOK:     func(string) bool { return true },
+		CredentialTaken: func([]byte) bool { return false },
+	}
+	names, _ := checkNames(registrationChecks)
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		f.Fatal(err)
+	}
+	rpHash := sha256.Sum256([]byte(rp.ID))
+	ad := append(bytes.Clone(rpHash[:]), flagUP|flagUV|flagBE|flagBS|flagAT, 0, 0, 0, 0)
+	ad = append(ad, make([]byte, aaguidLen)...)
+	ad = binary.BigEndian.AppendUint16(ad, 32)
+	ad = append(ad, bytes.Repeat([]byte{0xc2}, 32)...)
+	ad = append(ad, cbortest.Encode(es256Map(&key.PublicKey))...)
+	cdj := []byte(`{"type":"webauthn.create","challenge":"AVIAAAAAZ5mXcBEREREREREREREREREREVVVVVVVVVVVVVVVVVVVVVU","origin":"https://alarm.tunero.dev","crossOrigin":false}`)
+	h := sha256.Sum256(cdj)
+	d := sha256.Sum256(append(bytes.Clone(ad), h[:]...))
+	sig, err := ecdsa.SignASN1(rand.Reader, key, d[:])
+	if err != nil {
+		f.Fatal(err)
+	}
+	for _, st := range []cbortest.Map{{}, {{"alg", AlgES256}, {"sig", sig}}} {
+		format := formatNone
+		if len(st) > 0 {
+			format = formatPacked
+		}
+		att := cbortest.Encode(cbortest.Map{{"fmt", format}, {"attStmt", st}, {"authData", ad}})
+		if _, err := VerifyRegistration(RegistrationInput{ClientDataJSON: cdj, AttestationObject: att}, exp); err != nil {
+			f.Fatalf("Startwert %s abgelehnt: %v", format, err)
+		}
+		f.Add(cdj, att)
+	}
+	f.Add([]byte{}, []byte{})
+
+	f.Fuzz(func(t *testing.T, cdj, att []byte) {
+		reg, err := VerifyRegistration(RegistrationInput{ClientDataJSON: cdj, AttestationObject: att}, exp)
+		if err != nil {
+			if name := CheckName(err); !slices.Contains(names, name) {
+				t.Fatalf("Fehler %v nennt keine Prüfung der Anlage", err)
+			}
+			if !reflect.DeepEqual(reg, Registration{}) {
+				t.Fatalf("Ergebnis trotz Fehler: %+v", reg)
+			}
+			return
+		}
+		k, err := ParseSPKI(reg.Alg, reg.PublicKeySPKI)
+		if err != nil {
+			t.Fatalf("angenommener Schlüssel nicht lesbar: %v", err)
+		}
+		if n := len(reg.CredentialID); n < credIDMinLen || n > credIDMaxLen {
+			t.Fatalf("Credential-ID mit %d Bytes angenommen", n)
+		}
+		// Unabhängig vom Ablauf der Prüfung noch einmal gelesen.
+		v, _, err := decodeCBOR(att)
+		if err != nil {
+			t.Fatalf("angenommenes attestationObject nicht lesbar: %v", err)
+		}
+		fv, _ := v.GetText("fmt")
+		if fv.Text != formatPacked {
+			return
+		}
+		st, _ := v.GetText("attStmt")
+		av, _ := v.GetText("authData")
+		sv, _ := st.GetText("sig")
+		h := sha256.Sum256(cdj)
+		if !k.Verify(append(bytes.Clone(av.Bytes), h[:]...), sv.Bytes) {
+			t.Fatal("Selbstattestierung ohne gültige Signatur angenommen")
+		}
+		if !bytes.Equal(av.Bytes[authDataMinLen:authDataMinLen+aaguidLen], make([]byte, aaguidLen)) {
+			t.Fatal("Selbstattestierung mit AAGUID ungleich null angenommen")
 		}
 	})
 }

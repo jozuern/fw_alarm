@@ -131,6 +131,14 @@ func TestParseAuthData(t *testing.T) {
 		if !bytes.Equal(ad.raw, in) {
 			t.Errorf("%s: raw %x, erwartet %x", tc.name, ad.raw, in)
 		}
+		// Die AAGUID liest nur die Anlage (selfAttestation prüft sie).
+		wantAAGUID := [16]byte{}
+		if tc.attested {
+			copy(wantAAGUID[:], bytes.Repeat([]byte{0xaa}, 16))
+		}
+		if ad.aaguid != wantAAGUID {
+			t.Errorf("%s: aaguid %x, erwartet %x", tc.name, ad.aaguid, wantAAGUID)
+		}
 		if !bytes.Equal(ad.credID, tc.credID) || (ad.credID == nil) != (tc.credID == nil) {
 			t.Errorf("%s: credID %x, erwartet %x", tc.name, ad.credID, tc.credID)
 		}

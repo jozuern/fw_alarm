@@ -284,7 +284,7 @@ der genau sie verletzt. Schritte ohne eigene Prüfung stehen mit Grund da
 | `C.challenge` = Challenge der Optionen | `challenge` | Token gültig für Zweck „Anlage“, diese Sitzung, nicht abgelaufen, nicht verbraucht (§7) |
 | `C.origin` erwartet | `origin` | genau die Herkunft aus `public_base_url` (§9) |
 | `C.crossOrigin` / `C.topOrigin` | `crossOrigin` | `crossOrigin` fehlt oder `false`; `topOrigin` fehlt (wir laufen nie im iframe) |
-| Hash von clientDataJSON | – | entfällt bei `none` (keine Attestierungs-Signatur) |
+| Hash von clientDataJSON | – | entfällt als eigener Schritt: nur `selfAttestation` braucht ihn (bei `packed`) |
 | attestationObject CBOR-dekodieren: `fmt`, `authData`, `attStmt` | `attestationParse` | genau diese drei Schlüssel, Typen Text/Bytes/Map, nichts dahinter |
 | authData lesen | `authDataParse` | mindestens 37 Bytes (rpIdHash, flags, signCount); was danach folgt, liest `attestedData` |
 | `rpIdHash` = SHA-256(RP-ID) | `rpIDHash` | Vergleich in konstanter Zeit |
@@ -294,9 +294,10 @@ der genau sie verletzt. Schritte ohne eigene Prüfung stehen mit Grund da
 | AT gesetzt, attestedCredentialData lesbar | `attestedData` | AAGUID 16 B, Länge 2 B, Credential-ID, COSE-Schlüssel; ED-Bit ⇒ genau eine Extensions-Map danach; sonst nichts danach |
 | `alg` des Schlüssels ∈ `pubKeyCredParams` | `algAllowed` | −7 (ES256: kty 2, crv 1, x/y je 32 B, Punkt auf der Kurve) oder −257 (RS256: kty 3, n 2048–4096 Bit, e = 65537) |
 | Extensions wie erwartet | – | entfällt: wir verlangen keine; vorhandene werden gelesen und übergangen |
-| `fmt` bekannt | `attestationFormat` | nur `none` |
-| `attStmt` gemäß Format | `attestationStatement` | bei `none`: leere Map |
-| Vertrauen in die Attestierung | – | entfällt: `none` = keine Aussage über das Gerät (gewollt) |
+| `fmt` bekannt | `attestationFormat` | nur `none` und `packed` (genau diese Texte) |
+| `attStmt` gemäß Format | `attestationStatement` | bei `none`: leere Map; bei `packed`: genau `alg` (Zahl) und `sig` (Bytes), sonst nichts – kein `x5c`, kein `ecdaaKeyId` |
+| Attestierungs-Signatur prüfen (`packed` ohne `x5c` = Selbstattestierung) | `selfAttestation` | nur bei `packed`: AAGUID 16 Nullbytes; `alg` = `alg` des Schlüssels der Anlage; `sig` gültig über authData ‖ SHA-256(clientDataJSON) mit genau diesem Schlüssel (ES256 ASN.1-DER wie bei der Anmeldung, RS256 PKCS#1 v1.5) |
+| Vertrauen in die Attestierung | – | entfällt: `none` und Selbstattestierung = keine Aussage über das Gerät (gewollt) |
 | Credential-ID ≤ 1 023 Bytes | `credentialIDLength` | 16–1 023 Bytes (unter 16 hat kein echter Authenticator) |
 | Credential-ID noch nirgends vergeben | `credentialIDUnique` | über **beide** Konten; geprüft in der Prüfung UND noch einmal in der Änderung (`model.Passkeys.Add`) |
 | Datensatz anlegen | – | `model.Passkey` (§8.1) mit `sign_count`, `backup_eligible`, `backup_state`, attestationObject und clientDataJSON (L3 empfiehlt beides) |
@@ -333,7 +334,7 @@ Lese-Schritte stehen vor den Prüfungen, die ihr Ergebnis lesen.
   `crossOrigin`, `attestationParse`, `attestationFormat`,
   `attestationStatement`, `authDataParse`, `attestedData`, `rpIDHash`,
   `userPresent`, `userVerified`, `backupFlags`, `algAllowed`,
-  `credentialIDLength`, `credentialIDUnique`.
+  `selfAttestation`, `credentialIDLength`, `credentialIDUnique`.
 - Anmeldung: `inputSize` (keine Prüfung der Spezifikation, sondern die
   Grenzen je Feld aus §13), `credentialKnown` (vor `userHandle`, denn der
   Handle wird mit dem Konto dieses Datensatzes verglichen), `userHandle`,
@@ -617,9 +618,15 @@ nennen weder Konten noch Passkeys.
    scheitert er an genau ihr, mit genau dieser Prüfung abgeschaltet (Hebel
    nur im Test) geht er durch. Eine zweite Tabelle ordnet jeden
    Spezifikations-Schritt einer Prüfung oder einem „entfällt“ mit Grund zu;
-   der Test verlangt, dass jede genannte Prüfung existiert. Fuzz-Ziele:
-   `FuzzCBOR`, `FuzzCOSEKey`, `FuzzAuthData`, `FuzzVerifyAssertion` (nie
-   ein Laufzeitfehler, nie ein Erfolg ohne gültige Signatur).
+   der Test verlangt, dass jede genannte Prüfung existiert, und liest die
+   Tabellen §6.1 und §6.2 aus diesem Entwurf: Schritt und Prüfung (Name in
+   Backticks oder „–“) müssen Zeile für Zeile mit seiner Zuordnung
+   übereinstimmen – eine umbenannte, vertauschte, fehlende oder zusätzliche
+   Zeile lässt ihn scheitern. Fuzz-Ziele:
+   `FuzzCBOR`, `FuzzCOSEKey`, `FuzzAuthData`, `FuzzClientData`,
+   `FuzzVerifyAssertion`, `FuzzVerifyRegistration` (nie ein Laufzeitfehler,
+   nie ein Erfolg ohne gültige Signatur – bei der Anlage: keine
+   Selbstattestierung ohne gültige Signatur).
 2. **Server von außen** (`tests/backend/`): ein Software-Authenticator in
    Node (`node:crypto`, eigener kleiner CBOR-Schreiber) für ES256 und RS256;
    alle Abläufe und Fehlerfälle aus §5, §10, §13 über HTTP, dazu die
@@ -642,7 +649,7 @@ nennen weder Konten noch Passkeys.
 | Eigene WebAuthn-Teilmenge, keine Bibliothek | 10 Module/71 000 Zeilen fast nur für ungenutzte Fälle; Risiko abgefangen durch §4 Punkte 1–4 |
 | ES256 und RS256, kein EdDSA | Windows Hello liefert oft RS256; EdDSA braucht keines der Zielgeräte |
 | RSA nur mit e = 65537, 2048–4096 Bit | alle Plattform-Authenticatoren nutzen das; weniger Sonderfälle |
-| Nur Attestierung `none` | wir prüfen keine Geräte; jede andere Angabe brächte nur Lesefläche |
+| Nur Attestierung `none` und Selbstattestierung `packed` (§6.1 `selfAttestation`) | wir prüfen keine Geräte; jede andere Angabe brächte nur Lesefläche. Die Selbstattestierung lässt der Browser auch bei `attestation:"none"` stehen (WebAuthn L3 §5.1.3 Schritt 22.3.1: AAGUID null, kein `x5c`) – ohne sie könnten etwa Touch ID im Chrome-Profil unter macOS und Eigenbau-FIDO2-Schlüssel nicht anlegen; sie sagt nichts über das Gerät, wird aber vollständig geprüft, und gespeichert wird nichts, was `none` nicht auch liefert |
 | UV Pflicht | ein Passkey ersetzt das Passwort, also muss er „wissen/sein“ prüfen, nicht nur „haben“ |
 | Auffindbare Passkeys, leeres `allowCredentials` | kein Benutzername nötig, kein Verraten von Konten |
 | Challenges als unterschriebene Tokens + Verbraucht-Menge nur bei Erfolg | nichts füllbar, nichts verdrängbar, einmalig |
@@ -672,9 +679,13 @@ nennen weder Konten noch Passkeys.
   einmal tippen“ (die frischen Optionen liegen dann bereit).
 - **Home-Bildschirm-App:** WebAuthn in der App läuft seit iOS 16; bestätigt
   wird es erst im Schritt des Nutzers. Notfalls Passwort.
-- **`fmt` ≠ `none`:** Ein Browser, der trotz `attestation:"none"` ein
+- **`fmt` weder `none` noch Selbstattestierung:** Ein Browser, der trotz
+  `attestation:"none"` eine Attestierung mit Zertifikat (`x5c`) oder ein
   anderes Format schickt, kann nicht anlegen (Fehlermeldung, Passwort geht).
-  Chrome, Edge und Safari ersetzen es nach der Spezifikation durch `none`.
+  Nach WebAuthn L3 §5.1.3 Schritt 22.3.1 ersetzen die Browser eine solche
+  durch `none`; nur die Selbstattestierung (`packed`, AAGUID null, ohne
+  `x5c`) lassen sie stehen – die nimmt die Anlage an (§6.1
+  `selfAttestation`).
 - **Windows Hello mit RS256 und e ≠ 65537:** nicht bekannt; träte es auf,
   scheitert nur die Anlage.
 - **Rückweg** meldet alle einmal ab (§8.3).
@@ -729,3 +740,4 @@ nennen weder Konten noch Passkeys.
 | `auth_stamp` aus derselben Fassung (§10) | die Sitzung trägt den Stempel, gegen den `Resume` sie prüfte (`Session.AuthStamp`); passt die im Handler gelesene Fassung nicht mehr (`StampCurrent`), antworten Optionen und Anlage 401 `{ok:false}` wie ohne Sitzung | ein Passwortwechsel zwischen `Resume` und `c.Cfg()` gäbe dem neuen Passkey sonst den Stempel des NEUEN Passworts |
 | Löschen beendet Sitzungen „ohne eigenen Aufräum-Schritt“ (§10) | das `after` des Löschens nimmt die Sitzungen mit dieser `passkey_id` gleich aus `sessions.json` (`web.EndPasskeySessions`) | bei unlesbarer `passkeys.json` nach einem Neustart lebten sie sonst wieder auf |
 | Ordner-`fsync` von `passkeys.json` (§8.1) | gescheitert: die Änderung gilt, `SaveHealth.Passkeys` false (Selbsttest „save“, `save_ok=0`), `Resave` sichert nach – dieselbe Regel wie bei `state.json` | ein gelöschter Passkey könnte sonst nach einem Absturz zurückkommen |
+| Attestierung nur `none` (§6.1, §15) | dazu die Selbstattestierung `packed` (Prüfung `selfAttestation` nach `algAllowed`: AAGUID null, `attStmt` genau `alg` und `sig`, `alg` = Schlüssel der Anlage, Signatur über authData ‖ SHA-256(clientDataJSON) mit ihm) | die Sicherheits-Durchsicht fand: Browser lassen sie bei `attestation:"none"` stehen (L3 §5.1.3 Schritt 22.3.1) – Touch ID im Chrome-Profil unter macOS konnte sonst nicht anlegen |

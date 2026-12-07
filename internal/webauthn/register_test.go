@@ -73,6 +73,19 @@ func TestRegistrationOK(t *testing.T) {
 		{"Zähler 5", func(p *webauthntest.Parts) { p.SignCount = 5 }},
 		{"Credential-ID 16 Bytes", func(p *webauthntest.Parts) { p.CredID = bytes.Repeat([]byte{0x16}, 16) }},
 		{"Credential-ID 1023 Bytes", func(p *webauthntest.Parts) { p.CredID = bytes.Repeat([]byte{0x17}, 1023) }},
+		// Selbstattestierung (Entwurf §6.1, selfAttestation): gespeichert
+		// wird dasselbe wie bei „none“.
+		{"packed Selbstattestierung", webauthntest.Packed},
+		{"packed, sig vor alg", func(p *webauthntest.Parts) {
+			webauthntest.Packed(p)
+			p.SelfStmtEdit = func(m cbortest.Map) cbortest.Map { return cbortest.Map{m[1], m[0]} }
+		}},
+		{"packed mit Extensions und Zähler", func(p *webauthntest.Parts) {
+			webauthntest.Packed(p)
+			p.SignCount = 9
+			p.Flags |= webauthntest.FlagED
+			p.Trailing = cbortest.Encode(cbortest.Map{{"credProtect", 2}})
+		}},
 	} {
 		for _, alg := range algs {
 			t.Run(algName(alg)+"/"+tc.name, func(t *testing.T) {
@@ -130,12 +143,37 @@ func TestRegistrationOK(t *testing.T) {
 }
 
 // rejectCase ist eine Anlage, die genau an check scheitern muss: gebaut aus
-// einer gültigen mit genau einer Änderung, mut ODER exp.
+// einer gültigen mit genau einer Änderung, mut ODER exp. backstop ist die
+// Prüfung, die den Fall ohne check auffängt ("" = keine;
+// TestEveryCheckIsLoadBearing).
 type rejectCase struct {
-	name  string
-	check string
-	mut   webauthntest.Mutation
-	exp   func(*webauthn.RegistrationExpect)
+	name     string
+	check    string
+	backstop string
+	mut      webauthntest.Mutation
+	exp      func(*webauthn.RegistrationExpect)
+}
+
+// packed ist eine Selbstattestierung, an der f danach genau eine Sache
+// ändert.
+func packed(f func(p *webauthntest.Parts)) webauthntest.Mutation {
+	return func(p *webauthntest.Parts) {
+		webauthntest.Packed(p)
+		f(p)
+	}
+}
+
+// stmt ändert die fertige attStmt-Map einer Selbstattestierung.
+func stmt(f func(cbortest.Map) cbortest.Map) webauthntest.Mutation {
+	return packed(func(p *webauthntest.Parts) { p.SelfStmtEdit = f })
+}
+
+// otherAlg ist der jeweils andere erlaubte Algorithmus.
+func otherAlg(alg int) int {
+	if alg == webauthn.AlgES256 {
+		return webauthn.AlgRS256
+	}
+	return webauthn.AlgES256
 }
 
 // coseWith ersetzt im COSE-Schlüssel den Wert zu label (oder entfernt ihn,
@@ -238,10 +276,69 @@ var rejectCases = sync.OnceValue(func() []rejectCase {
 		{name: "origin http", check: "origin", mut: clientData("origin", "http://alarm.tunero.dev")},
 		{name: "crossOrigin true", check: "crossOrigin", mut: clientData("crossOrigin", true)},
 		{name: "topOrigin vorhanden", check: "crossOrigin", mut: clientData("topOrigin", "https://alarm.tunero.dev")},
-		{name: "fmt packed", check: "attestationFormat", mut: func(p *webauthntest.Parts) { p.Fmt = "packed" }},
 		{name: "fmt leer", check: "attestationFormat", mut: func(p *webauthntest.Parts) { p.Fmt = "" }},
+		{name: "fmt tpm", check: "attestationFormat", mut: func(p *webauthntest.Parts) { p.Fmt = "tpm" }},
+		{name: "fmt Packed", check: "attestationFormat", mut: func(p *webauthntest.Parts) { p.Fmt = "Packed" }},
+		{name: "fmt packed als Selbstattestierung mit fmt none", check: "attestationStatement",
+			mut: func(p *webauthntest.Parts) { webauthntest.Packed(p); p.Fmt = "none" }},
 		{name: "attStmt nicht leer", check: "attestationStatement",
 			mut: func(p *webauthntest.Parts) { p.AttStmt = cbortest.Map{{"x", 1}} }},
+		{name: "fmt packed, attStmt leer", check: "attestationStatement", backstop: "selfAttestation",
+			mut: func(p *webauthntest.Parts) { p.Fmt = "packed" }},
+		{name: "packed mit x5c", check: "attestationStatement",
+			mut: stmt(func(m cbortest.Map) cbortest.Map { return append(m, cbortest.KV{"x5c", []any{[]byte{0x30, 0}}}) })},
+		{name: "packed mit ecdaaKeyId", check: "attestationStatement",
+			mut: stmt(func(m cbortest.Map) cbortest.Map { return append(m, cbortest.KV{"ecdaaKeyId", []byte{1}}) })},
+		{name: "packed mit weiterem Schlüssel", check: "attestationStatement",
+			mut: stmt(func(m cbortest.Map) cbortest.Map { return append(m, cbortest.KV{"x", 1}) })},
+		{name: "packed ohne alg", check: "attestationStatement", backstop: "selfAttestation",
+			mut: stmt(func(m cbortest.Map) cbortest.Map { return m[1:] })},
+		{name: "packed ohne sig", check: "attestationStatement", backstop: "selfAttestation",
+			mut: stmt(func(m cbortest.Map) cbortest.Map { return m[:1] })},
+		{name: "packed, alg als Text", check: "attestationStatement", backstop: "selfAttestation",
+			mut: stmt(func(m cbortest.Map) cbortest.Map { m[0][1] = "ES256"; return m })},
+		{name: "packed, sig als Text", check: "attestationStatement", backstop: "selfAttestation",
+			mut: stmt(func(m cbortest.Map) cbortest.Map { m[1][1] = "sig"; return m })},
+		{name: "packed, alg umbenannt", check: "attestationStatement", backstop: "selfAttestation",
+			mut: stmt(func(m cbortest.Map) cbortest.Map { m[0][0] = "Alg"; return m })},
+		{name: "packed, Signatur falsch", check: "selfAttestation",
+			mut: packed(func(p *webauthntest.Parts) {
+				p.SelfSigEdit = func(sig []byte) []byte { sig[len(sig)-1] ^= 0x01; return sig }
+			})},
+		{name: "packed, Signatur leer", check: "selfAttestation",
+			mut: packed(func(p *webauthntest.Parts) { p.SelfSigEdit = func([]byte) []byte { return []byte{} } })},
+		{name: "packed, Byte hinter der Signatur", check: "selfAttestation",
+			mut: packed(func(p *webauthntest.Parts) {
+				p.SelfSigEdit = func(sig []byte) []byte { return append(sig, 0) }
+			})},
+		{name: "packed, Signatur ohne clientDataHash", check: "selfAttestation",
+			mut: packed(func(p *webauthntest.Parts) {
+				p.SelfSigned = func(ad, _ []byte) []byte { return ad }
+			})},
+		{name: "packed, Signatur über fremdes clientData", check: "selfAttestation",
+			mut: packed(func(p *webauthntest.Parts) {
+				p.SelfSigned = func(ad, _ []byte) []byte {
+					h := sha256.Sum256([]byte(`{"type":"webauthn.create"}`))
+					return append(ad, h[:]...)
+				}
+			})},
+		{name: "packed, Signatur mit fremdem Schlüssel", check: "selfAttestation",
+			mut: packed(func(p *webauthntest.Parts) {
+				p.Signer = webauthntest.NewSigner(webauthn.AlgES256)
+			})},
+		{name: "packed, AAGUID nicht null", check: "selfAttestation",
+			mut: packed(func(p *webauthntest.Parts) { p.AAGUID = bytes.Repeat([]byte{0xad}, 16) })},
+		{name: "packed, AAGUID ein Bit", check: "selfAttestation",
+			mut: packed(func(p *webauthntest.Parts) { p.AAGUID = append(make([]byte, 15), 1) })},
+		{name: "packed, alg passt nicht zum Schlüssel", check: "selfAttestation",
+			mut: packed(func(p *webauthntest.Parts) {
+				p.SelfStmtEdit = func(m cbortest.Map) cbortest.Map {
+					m[0][1] = otherAlg(m[0][1].(int))
+					return m
+				}
+			})},
+		{name: "packed, alg EdDSA", check: "selfAttestation",
+			mut: stmt(func(m cbortest.Map) cbortest.Map { m[0][1] = -8; return m })},
 		{name: "rpIdHash von other.example", check: "rpIDHash",
 			mut: func(p *webauthntest.Parts) { p.RPIDHash = other[:] }},
 		{name: "UP nicht gesetzt", check: "userPresent",
@@ -338,7 +435,7 @@ func TestRegistrationCheckOrder(t *testing.T) {
 		"clientDataParse", "clientDataType", "challenge", "origin", "crossOrigin",
 		"attestationParse", "attestationFormat", "attestationStatement",
 		"authDataParse", "attestedData", "rpIDHash", "userPresent", "userVerified",
-		"backupFlags", "algAllowed", "credentialIDLength", "credentialIDUnique",
+		"backupFlags", "algAllowed", "selfAttestation", "credentialIDLength", "credentialIDUnique",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("Reihenfolge\n %v\nerwartet\n %v", names, want)
@@ -370,7 +467,7 @@ func TestEveryCheckIsLoadBearing(t *testing.T) {
 		var cases []loadBearingCase
 		for _, tc := range rejectCases() {
 			cases = append(cases, loadBearingCase{
-				name: tc.name, check: tc.check,
+				name: tc.name, check: tc.check, backstop: tc.backstop,
 				verify: func(t *testing.T, alg int, skip string) error {
 					in, exp := tc.build(t, alg)
 					_, err := webauthn.VerifyRegistrationSkip(in, exp, skip)

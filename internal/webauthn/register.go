@@ -34,7 +34,20 @@ const (
 	checkUserVerified         = "userVerified"
 	checkBackupFlags          = "backupFlags"
 	checkAlgAllowed           = "algAllowed"
+	checkSelfAttestation      = "selfAttestation"
 	checkCredentialIDLength   = "credentialIDLength"
+)
+
+// Attestierungs-Formate, die die Anlage annimmt (Entwurf §6.1, §15): „none“
+// und die Selbstattestierung im Format „packed“ – ein Authenticator ohne
+// eigene Attestierungs-Zertifikate (etwa Touch ID im Chrome-Profil unter
+// macOS) schickt sie, und der Browser lässt sie bei attestation:"none" stehen
+// (WebAuthn L3 §5.1.3 Schritt 22.3.1: AAGUID null, kein x5c). Aus ihr wird
+// nichts gespeichert, was „none“ nicht auch liefert; sie sagt nichts über
+// das Gerät, beweist aber, dass der Schlüssel der Anlage sie unterschrieb.
+const (
+	formatNone   = "none"
+	formatPacked = "packed"
 )
 
 // CheckCredentialIDUnique ist der Name der Prüfung „Credential-ID noch
@@ -158,10 +171,10 @@ var registrationChecks = []check[regState]{
 	}},
 	{name: checkAttestationParse, structural: true, run: parseAttestation},
 	{name: checkAttestationFormat, run: func(s *regState) error {
-		return pass(s.format == "none")
+		return pass(s.format == formatNone || s.format == formatPacked)
 	}},
 	{name: checkAttestationStatement, run: func(s *regState) error {
-		return pass(len(s.attStmt.Pairs) == 0)
+		return pass(attStmtShapeOK(s.format, s.attStmt))
 	}},
 	{name: checkAuthDataParse, structural: true, run: func(s *regState) error {
 		return pass(len(s.authData) >= authDataMinLen)
@@ -188,6 +201,9 @@ var registrationChecks = []check[regState]{
 		// (parseAuthData); nie eine Methode auf nil aufrufen.
 		k := s.ad.key
 		return pass(k != nil && (k.Alg == AlgES256 || k.Alg == AlgRS256) && k.SPKI() != nil)
+	}},
+	{name: checkSelfAttestation, run: func(s *regState) error {
+		return pass(s.format != formatPacked || selfAttestationOK(s))
 	}},
 	{name: checkCredentialIDLength, run: func(s *regState) error {
 		return pass(len(s.ad.credID) >= credIDMinLen && len(s.ad.credID) <= credIDMaxLen)
@@ -248,6 +264,70 @@ func parseAttestation(s *regState) error {
 	}
 	s.format, s.attStmt, s.authData = f.Text, st, ad.Bytes
 	return nil
+}
+
+// attStmtShapeOK prüft die Form von attStmt zum Format (Prüfung
+// attestationStatement): bei „packed“ genau die beiden Einträge alg (Zahl)
+// und sig (Bytes) – also kein x5c (das wäre eine Attestierung mit
+// Zertifikat) und kein ecdaaKeyId –, bei jedem anderen Format eine leere Map.
+// Ob das Format überhaupt erlaubt ist, sagt attestationFormat.
+func attStmtShapeOK(format string, st Value) bool {
+	if format != formatPacked {
+		return len(st.Pairs) == 0
+	}
+	if len(st.Pairs) != 2 {
+		return false
+	}
+	// Zwei Paare, doppelte Schlüssel lehnt der Leser ab: Sind beide Namen
+	// da, gibt es keinen weiteren.
+	_, okAlg := packedAlg(st)
+	_, okSig := packedSig(st)
+	return okAlg && okSig
+}
+
+// packedAlg liefert alg aus attStmt, wenn es eine Zahl ist, die in int passt.
+func packedAlg(st Value) (int, bool) {
+	v, ok := st.GetText("alg")
+	if !ok {
+		return 0, false
+	}
+	n, ok := v.Int()
+	if !ok || n < -1<<31 || n > 1<<31-1 {
+		return 0, false
+	}
+	return int(n), true
+}
+
+// packedSig liefert sig aus attStmt, wenn es Bytes sind.
+func packedSig(st Value) ([]byte, bool) {
+	v, ok := st.GetText("sig")
+	if !ok || v.Kind != KindBytes {
+		return nil, false
+	}
+	return v.Bytes, true
+}
+
+// selfAttestationOK prüft eine Selbstattestierung im Format „packed“
+// (WebAuthn §8.2 „Verification procedure“, Fall ohne x5c; Prüfung
+// selfAttestation): Die AAGUID ist 16 Nullbytes, alg ist der Algorithmus des
+// Schlüssels der Anlage, und sig ist mit genau diesem Schlüssel gültig über
+// authData ‖ SHA-256(clientDataJSON) – ES256 als ASN.1-DER, RS256 als
+// PKCS #1 v1.5, dieselbe Prüfung wie bei der Anmeldung (PublicKey.Verify).
+// Liest alg und sig selbst (die Form prüft attestationStatement), damit die
+// Prüfung auch allein nichts durchlässt.
+func selfAttestationOK(s *regState) bool {
+	alg, okAlg := packedAlg(s.attStmt)
+	sig, okSig := packedSig(s.attStmt)
+	k := s.ad.key
+	if !okAlg || !okSig || k == nil || alg != k.Alg {
+		return false
+	}
+	if s.ad.aaguid != [aaguidLen]byte{} {
+		return false
+	}
+	cdHash := sha256.Sum256(s.in.ClientDataJSON)
+	signed := append(bytes.Clone(s.authData), cdHash[:]...)
+	return k.Verify(signed, sig)
 }
 
 // originOK: genau die erwartete Herkunft, Zeichen für Zeichen; eine leere

@@ -1,7 +1,8 @@
 // Package webauthntest ist ein Software-Authenticator für die Tests des
 // Pakets webauthn (Entwurf §14.1): Er baut mit selbst erzeugten Schlüsseln
 // (P-256, RSA-2048) die Antworten, die ein Browser bei der Anlage eines
-// Passkeys (clientDataJSON, attestationObject im Format „none“) und bei der
+// Passkeys (clientDataJSON, attestationObject im Format „none“ oder als
+// Selbstattestierung „packed“) und bei der
 // Anmeldung (clientDataJSON, authenticatorData, Signatur, Benutzer-Handle)
 // schickt, und lässt einen Test über eine Mutation genau einen Teil davon
 // verderben. Derselbe Authenticator legt an und meldet an: Register, dann
@@ -73,6 +74,10 @@ func New(alg int) *Authenticator {
 	return a
 }
 
+// NewSigner liefert einen frischen Schlüssel für alg – für Signaturen mit
+// einem Schlüssel, der nicht zum Passkey gehört.
+func NewSigner(alg int) crypto.Signer { return New(alg).key }
+
 // CredentialID liefert eine Kopie der Credential-ID.
 func (a *Authenticator) CredentialID() []byte { return bytes.Clone(a.credID) }
 
@@ -92,11 +97,13 @@ type Parts struct {
 	ClientDataJSON []byte
 
 	// authenticatorData: RPIDHash ‖ Flags ‖ SignCount, bei gesetztem
-	// FlagAT dazu AAGUID (16 Nullbytes) ‖ Länge ‖ CredID ‖ COSEKey, dann
-	// Trailing. Ist AuthData nicht nil, steht es stattdessen unverändert da.
+	// FlagAT dazu AAGUID ‖ Länge ‖ CredID ‖ COSEKey, dann Trailing. AAGUID
+	// nil = 16 Nullbytes (so schreiben es „none“ und die Selbstattestierung).
+	// Ist AuthData nicht nil, steht es stattdessen unverändert da.
 	RPIDHash  []byte
 	Flags     byte
 	SignCount uint32
+	AAGUID    []byte
 	CredID    []byte
 	COSEKey   cbortest.Map
 	Trailing  []byte
@@ -105,7 +112,8 @@ type Parts struct {
 	// Nur bei der Anmeldung (Assert): Die Credential-ID der Antwort ist
 	// CredID, der Benutzer-Handle UserHandle. Die Signatur über
 	// authenticatorData ‖ SHA-256(clientDataJSON) schreibt Signer (Assert
-	// setzt den eigenen Schlüssel); ist Signature nicht nil, steht sie
+	// und Register setzen den eigenen Schlüssel; Register braucht ihn nur
+	// für die Selbstattestierung); ist Signature nicht nil, steht sie
 	// stattdessen unverändert da.
 	UserHandle []byte
 	Signer     crypto.Signer
@@ -121,6 +129,26 @@ type Parts struct {
 	AttExtra    cbortest.Map
 	AttEdit     func(cbortest.Map) cbortest.Map
 	AttTrailing []byte
+
+	// Selbstattestierung (Format „packed“ ohne x5c, siehe Packed): Ist
+	// SelfAttest gesetzt, schreibt Register nach den Mutationen AttStmt =
+	// {"alg": Algorithmus des Authenticators, "sig": Signatur mit Signer
+	// über SelfSigned(authenticatorData, SHA-256(clientDataJSON))}; nil =
+	// beides hintereinander, wie die Spezifikation es verlangt. SelfSigEdit
+	// ändert die fertige Signatur, SelfStmtEdit die fertige Map.
+	SelfAttest   bool
+	SelfSigned   func(authData, clientDataHash []byte) []byte
+	SelfSigEdit  func([]byte) []byte
+	SelfStmtEdit func(cbortest.Map) cbortest.Map
+}
+
+// Packed macht aus einer Anlage eine Selbstattestierung im Format „packed“
+// (WebAuthn §8.2, ohne x5c): so, wie ein Authenticator ohne eigene
+// Attestierungs-Zertifikate sie schickt und der Browser sie bei
+// attestation:"none" stehen lässt (L3 §5.1.3 Schritt 22.3.1).
+func Packed(p *Parts) {
+	p.Fmt = "packed"
+	p.SelfAttest = true
 }
 
 // Mutation ändert die Teile einer Antwort, bevor sie zusammengesetzt wird.
@@ -143,6 +171,7 @@ func (a *Authenticator) Register(rp webauthn.RP, challenge string, mut ...Mutati
 		SignCount: a.counter,
 		CredID:    bytes.Clone(a.credID),
 		COSEKey:   a.coseKey(),
+		Signer:    a.key,
 		Fmt:       "none",
 		AttStmt:   cbortest.Map{},
 	}
@@ -151,6 +180,22 @@ func (a *Authenticator) Register(rp webauthn.RP, challenge string, mut ...Mutati
 	}
 
 	cdj, ad := p.clientDataJSON(), p.authData()
+	if p.SelfAttest {
+		cdHash := sha256.Sum256(cdj)
+		signed := append(bytes.Clone(ad), cdHash[:]...)
+		if p.SelfSigned != nil {
+			signed = p.SelfSigned(bytes.Clone(ad), cdHash[:])
+		}
+		sig := sign(p.Signer, signed)
+		if p.SelfSigEdit != nil {
+			sig = p.SelfSigEdit(sig)
+		}
+		st := cbortest.Map{{"alg", a.alg}, {"sig", sig}}
+		if p.SelfStmtEdit != nil {
+			st = p.SelfStmtEdit(st)
+		}
+		p.AttStmt = st
+	}
 	att := cbortest.Map{{"fmt", p.Fmt}, {"attStmt", p.AttStmt}, {"authData", ad}}
 	att = append(att, p.AttExtra...)
 	if p.AttEdit != nil {
@@ -192,14 +237,7 @@ func (a *Authenticator) Assert(rp webauthn.RP, challenge string, handle []byte, 
 	sig := p.Signature
 	if sig == nil {
 		cdHash := sha256.Sum256(cdj)
-		digest := sha256.Sum256(append(bytes.Clone(ad), cdHash[:]...))
-		// ECDSA schreibt ASN.1-DER, RSA mit crypto.SHA256 PKCS#1 v1.5 –
-		// genau die Formen von ES256 und RS256 in WebAuthn.
-		var err error
-		sig, err = p.Signer.Sign(rand.Reader, digest[:], crypto.SHA256)
-		if err != nil {
-			panic(err)
-		}
+		sig = sign(p.Signer, append(bytes.Clone(ad), cdHash[:]...))
 	}
 	return webauthn.AssertionInput{
 		CredentialID:      p.CredID,
@@ -208,6 +246,18 @@ func (a *Authenticator) Assert(rp webauthn.RP, challenge string, handle []byte, 
 		Signature:         sig,
 		UserHandle:        p.UserHandle,
 	}
+}
+
+// sign signiert data mit SHA-256: ECDSA schreibt ASN.1-DER, RSA mit
+// crypto.SHA256 PKCS#1 v1.5 – genau die Formen von ES256 und RS256 in
+// WebAuthn (Anmeldung und Selbstattestierung).
+func sign(s crypto.Signer, data []byte) []byte {
+	digest := sha256.Sum256(data)
+	sig, err := s.Sign(rand.Reader, digest[:], crypto.SHA256)
+	if err != nil {
+		panic(err)
+	}
+	return sig
 }
 
 // clientDataJSON ist ClientDataJSON, sonst ClientData im Format von Chrome.
@@ -226,7 +276,11 @@ func (p *Parts) authData() []byte {
 	ad := append(bytes.Clone(p.RPIDHash), p.Flags)
 	ad = binary.BigEndian.AppendUint32(ad, p.SignCount)
 	if p.Flags&FlagAT != 0 {
-		ad = append(ad, make([]byte, 16)...)
+		aaguid := p.AAGUID
+		if aaguid == nil {
+			aaguid = make([]byte, 16)
+		}
+		ad = append(ad, aaguid...)
 		ad = binary.BigEndian.AppendUint16(ad, uint16(len(p.CredID)))
 		ad = append(ad, p.CredID...)
 		ad = append(ad, cbortest.Encode(p.COSEKey)...)
