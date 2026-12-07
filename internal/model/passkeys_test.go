@@ -17,6 +17,10 @@ func b64n(n int, seed byte) string {
 	return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{seed}, n))
 }
 
+// spelledOther: dieselben Bytes in einer anderen Schreibweise – mit
+// Zeilenumbrüchen, die base64.RawURLEncoding.Strict() überginge.
+func spelledOther(s string) string { return s[:4] + "\n" + s[4:] + "\r" }
+
 // samplePasskey: ein gültiger Eintrag; id und Credential-ID aus nr.
 func samplePasskey(nr int, role string) Passkey {
 	return Passkey{
@@ -87,6 +91,9 @@ func TestDecodePasskeysStrict(t *testing.T) {
 	if _, err := DecodePasskeys([]byte(`{"schema":1,"accounts":{},"entries":null}`)); err == nil {
 		t.Error("null für entries angenommen")
 	}
+	if _, err := DecodePasskeys([]byte(`{"schema":1,"accounts":null,"entries":[]}`)); err == nil {
+		t.Error("null für accounts angenommen")
+	}
 	// Der Inhalt wird geprüft wie vor dem Sichern.
 	if _, err := DecodePasskeys([]byte(strings.Replace(text, `"alg":-7`, `"alg":-8`, 1))); err == nil {
 		t.Error("ungültiger Inhalt angenommen")
@@ -145,6 +152,15 @@ func TestPasskeysValidate(t *testing.T) {
 		{"Handle 33 Bytes", "Handle", func(p *Passkeys) { p.Accounts["admin"] = PasskeyAccount{Handle: b64n(33, 'A')} }},
 		{"Handle kein base64url", "Handle", func(p *Passkeys) { p.Accounts["admin"] = PasskeyAccount{Handle: strings.Repeat("+", 43)} }},
 		{"Konto unbekannt", "unbekannt", func(p *Passkeys) { p.Accounts["root"] = PasskeyAccount{Handle: b64n(32, 'X')} }},
+		// base64url nur in der einen kanonischen Schreibweise: Zeilenumbrüche
+		// überginge der Decoder, dieselben Bytes hätten dann zwei Texte.
+		{"Credential mit Zeilenumbruch", "credential_id", func(p *Passkeys) { p.Entries[0].CredentialID = spelledOther(p.Entries[0].CredentialID) }},
+		{"Credential doppelt in anderer Schreibweise", "credential_id", func(p *Passkeys) { p.Entries[2].CredentialID = spelledOther(p.Entries[0].CredentialID) }},
+		{"Handle mit Zeilenumbruch", "Handle", func(p *Passkeys) { p.Accounts["admin"] = PasskeyAccount{Handle: spelledOther(b64n(32, 'A'))} }},
+		{"Schlüssel mit Zeilenumbruch", "public_key", func(p *Passkeys) { p.Entries[0].PublicKey = spelledOther(p.Entries[0].PublicKey) }},
+		{"Attestierung mit Zeilenumbruch", "attestation_object", func(p *Passkeys) { p.Entries[0].AttestationObject = spelledOther(p.Entries[0].AttestationObject) }},
+		{"clientDataJSON mit Zeilenumbruch", "client_data_json", func(p *Passkeys) { p.Entries[0].ClientDataJSON = spelledOther(p.Entries[0].ClientDataJSON) }},
+		{"clientDataJSON nur Zeilenumbruch", "client_data_json", func(p *Passkeys) { p.Entries[0].ClientDataJSON = "\r\n" }},
 	}
 	for _, c := range bad {
 		p := samplePasskeys()
@@ -199,6 +215,13 @@ func TestPasskeysAdd(t *testing.T) {
 		t.Errorf("Credential doppelt: %v", err)
 	}
 	unchanged("doppelt", before)
+	// Dieselben Bytes in anderer Schreibweise sind kein neuer Passkey.
+	other := samplePasskey(51, "readonly")
+	other.CredentialID = spelledOther(p.Entries[0].CredentialID)
+	if err := p.Add(other); err == nil {
+		t.Error("Credential in anderer Schreibweise angenommen")
+	}
+	unchanged("andere Schreibweise", before)
 
 	for i := len(p.Entries); i < MaxPasskeysPerAccount+1; i++ {
 		if err := p.Add(samplePasskey(10+i, "admin")); err != nil {

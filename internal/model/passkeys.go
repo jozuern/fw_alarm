@@ -78,10 +78,23 @@ const (
 	handleLen          = 32
 )
 
-// b64url: base64url ohne Füllzeichen, streng (keine gesetzten Restbits) –
-// so hat jeder Wert genau eine Schreibweise, und ein Vergleich der Texte
-// ist ein Vergleich der Bytes.
+// b64url: base64url ohne Füllzeichen, streng (keine gesetzten Restbits).
+// Allein genügt das nicht für eine Schreibweise je Wert: Der Decoder
+// übergeht CR und LF. Gelesen wird deshalb nur über decodeCanonical.
 var b64url = base64.RawURLEncoding.Strict()
+
+// decodeCanonical liest s als base64url und nimmt es nur in der einen
+// kanonischen Schreibweise an (s == Kodierung der Bytes). So ist ein
+// Vergleich der Texte ein Vergleich der Bytes – die Prüfungen auf doppelte
+// Credentials und ByCredential sehen dieselben Bytes nie unter zwei Texten,
+// und kein Zeilenumbruch gelangt über MaskCredential in den Verlauf.
+func decodeCanonical(s string) ([]byte, bool) {
+	b, err := b64url.DecodeString(s)
+	if err != nil || b64url.EncodeToString(b) != s {
+		return nil, false
+	}
+	return b, true
+}
 
 var passkeyIDPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
@@ -135,7 +148,7 @@ func (p *Passkeys) Validate() error {
 		if !passkeyRole(role) {
 			return fmt.Errorf("Konto %q unbekannt", role)
 		}
-		if b, err := b64url.DecodeString(a.Handle); err != nil || len(b) != handleLen {
+		if b, ok := decodeCanonical(a.Handle); !ok || len(b) != handleLen {
 			return fmt.Errorf("Konto %s: Handle ist nicht base64url aus %d Bytes", role, handleLen)
 		}
 	}
@@ -185,16 +198,16 @@ func (e Passkey) validate() error {
 	case e.CreatedAt < 0 || e.LastUsedAt < 0:
 		return errors.New("Zeit vor 1970")
 	}
-	if b, err := b64url.DecodeString(e.CredentialID); err != nil || len(b) < minCredentialIDLen || len(b) > maxCredentialIDLen {
+	if b, ok := decodeCanonical(e.CredentialID); !ok || len(b) < minCredentialIDLen || len(b) > maxCredentialIDLen {
 		return fmt.Errorf("credential_id ist nicht base64url aus %d bis %d Bytes", minCredentialIDLen, maxCredentialIDLen)
 	}
-	if b, err := b64url.DecodeString(e.PublicKey); err != nil || len(b) == 0 {
+	if b, ok := decodeCanonical(e.PublicKey); !ok || len(b) == 0 {
 		return errors.New("public_key leer oder nicht base64url")
 	}
-	if _, err := b64url.DecodeString(e.AttestationObject); err != nil {
+	if _, ok := decodeCanonical(e.AttestationObject); !ok {
 		return errors.New("attestation_object nicht base64url")
 	}
-	if _, err := b64url.DecodeString(e.ClientDataJSON); err != nil {
+	if _, ok := decodeCanonical(e.ClientDataJSON); !ok {
 		return errors.New("client_data_json nicht base64url")
 	}
 	return nil
