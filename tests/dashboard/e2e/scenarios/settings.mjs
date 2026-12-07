@@ -3,8 +3,8 @@
 // Detailseite mit Segment/Auswahl und „Probe senden“), „Ruhezeit &
 // Allgemein“, „Automatisch wieder laut nach“, Demo-Modus samt Band auf jeder
 // Seite, Box-Details mit aufklappbaren Erklärungen, Design (Hell/Dunkel),
-// „Hinweis im Browser bei Störung“ (Notification-Attrappe), Konto, PC-Breite
-// und Lese-Rolle.
+// „Hinweis im Browser bei Störung“ (Notification-Attrappe), Konto (samt
+// Passkeys – hier ohne public_base_url, also aus), PC-Breite und Lese-Rolle.
 // Jeder Lauf startet mit leeren Daten: Meldungs- und App-Einstellungen werden
 // trotzdem als Datei gesichert und am Ende zurückgeschrieben; die eigenen
 // Empfänger (Keys „seta…“/„setb…“) löscht das Szenario wieder, Demo aus.
@@ -160,9 +160,11 @@ export default async function ({ browser, base, backend, assert, shot }) {
     assert(await pressedSeg(page, '#set-theme') === 'Dunkel', 'Design: Dunkel gewählt');
     assert(await page.eval(`!!document.querySelector('#set-alert .switch')`), 'Hinweis im Browser (Chrome kann Notification)');
     assert((await text(page, '#set-account')).includes('admin'), 'Konto: admin');
-    // Konto: nur noch Anmeldung und Abmelden - keine „Alte Ansicht“ mehr.
+    // Konto: Anmeldung, Passkeys und Abmelden - keine „Alte Ansicht“ mehr.
     const accountRows = await page.eval(`Array.from(document.querySelectorAll('.set-g-account .row')).map((r) => r.id)`);
-    assert(JSON.stringify(accountRows) === JSON.stringify(['set-account', 'set-logout']), 'Konto-Zeilen: ' + JSON.stringify(accountRows));
+    assert(JSON.stringify(accountRows) === JSON.stringify(['set-account', 'set-passkeys', 'set-logout']), 'Konto-Zeilen: ' + JSON.stringify(accountRows));
+    await page.waitFor(`(document.querySelector('#set-passkeys .row-value')?.textContent || '').trim() === 'aus'`, 5000);
+    assert(await page.eval(`!!document.querySelector('#set-passkeys a[href="#/einstellungen/passkeys"]')`), 'Passkeys verlinkt');
     assert(await page.eval(`!document.querySelector('a[href="classic.php"]') && !/alte Ansicht/i.test(document.querySelector('main').textContent)`), 'kein Link auf die alte Ansicht');
     const heads = await page.eval(`Array.from(document.querySelectorAll('main .group-head')).map((h) => h.textContent.trim())`);
     assert(JSON.stringify(heads) === JSON.stringify(['Empfänger', 'Box', 'Dieses Gerät', 'Konto']), 'Gruppen: ' + JSON.stringify(heads));
@@ -171,6 +173,14 @@ export default async function ({ browser, base, backend, assert, shot }) {
       const h = await hitHeight(page, sel);
       assert(h >= 44, `Tippfläche ${sel}: ${h} px`);
     }
+    // Passkeys aus (keine public_base_url): Satz statt Liste, kein Hinzufügen.
+    await go(page, '#/einstellungen/passkeys');
+    await page.waitFor(`!!document.querySelector('.pk-off')`, 5000);
+    assert(await text(page, 'main h1') === 'Passkeys', 'Titel Passkeys');
+    assert((await text(page, '.pk-off')).includes('Passkeys sind auf diesem Server gerade nicht möglich.'), 'Passkeys aus: Satz');
+    assert(await page.eval(`!document.querySelector('#pk-add') && !document.querySelector('#pk-list')`), 'Passkeys aus: keine Liste, kein Hinzufügen');
+    await go(page, '#/einstellungen');
+    await page.waitFor(`!!document.querySelector('#set-logout')`, 5000);
     // Abmelden schickt das versteckte Formular ab (hier abgefangen).
     await page.eval(`document.getElementById('logout-form').submit = () => { window.__loggedOut = true; }`);
     await page.click('#set-logout button');
@@ -537,6 +547,12 @@ export default async function ({ browser, base, backend, assert, shot }) {
     await shot(page, 'readonly');
     await go(page, '#/einstellungen/meldungen');
     await page.waitFor(`location.hash === '#/einstellungen'`, 5000);
+    // Passkeys: auch für das Lese-Konto (eigene Seite, kein Zurückspringen).
+    await page.waitFor(`(document.querySelector('#set-passkeys .row-value')?.textContent || '').trim() === 'aus'`, 5000);
+    await go(page, '#/einstellungen/passkeys');
+    await page.waitFor(`!!document.querySelector('.pk-off')`, 5000);
+    await sleep(500);
+    assert(await page.eval(`location.hash`) === '#/einstellungen/passkeys', 'Lese-Konto bleibt auf Passkeys');
     await go(page, '#/einstellungen/box');
     await page.waitFor(`document.querySelectorAll('.box-row').length === 14`, 8000);
     assert(adminReads.length === 0, 'Lese-Rolle fragt notify_list/settings_list nicht ab: ' + adminReads.join(', '));

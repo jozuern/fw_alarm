@@ -93,6 +93,10 @@
       settings: null,
       settingsError: '',
       settingsFailed: false,
+      // Passkeys des Kontos (beim Admin beider Konten): list null = noch nie
+      // geladen, enabled null = unbekannt; error: letzter Abruf gescheitert
+      // (ein geladener Stand bleibt dann stehen). Keine Abfrage im Takt.
+      passkeys: { list: null, enabled: null, limit: 0, error: '' },
       busyCount: 0,
       alarmInFlight: false,
       keyTestInFlight: false,
@@ -108,7 +112,7 @@
       browserAlert: false,
       // Revision je Bereich: steigt, wenn eine Änderung NICHT gespeichert
       // wurde (Bedienelemente auf den Stand des Servers zurücksetzen).
-      rev: { keys: 0, notify: 0, settings: 0 },
+      rev: { keys: 0, notify: 0, settings: 0, passkeys: 0 },
       nowMs: Date.now()
     };
   }
@@ -269,19 +273,23 @@
   const wantsLog = (s) => section(s) === 'verlauf';
   const wantsRecent = (s) => section(s) === 'uebersicht' && s.wide;
   const wantsSettings = (s) => section(s) === 'einstellungen' && !s.readOnly;
+  // Passkeys: die Liste der Einstellungen (Anzahl) und ihre eigene Seite -
+  // beide Rollen.
+  const PASSKEY_ROUTES = ['einstellungen', 'einstellungen/passkeys'];
 
   // Verlauf und „Letzte Ereignisse“ getrennt betrachten: Am PC braucht die
   // Übersicht schon den Verlauf-Poller - der Wechsel in den Verlauf muss
   // trotzdem sofort laden (sonst stünde bis zu 30 s der Stand vom letzten
   // Besuch da, als wäre er frisch).
   function setRoute(route, wide) {
-    const before = { log: wantsLog(state), recent: wantsRecent(state), settings: wantsSettings(state) };
+    const before = { log: wantsLog(state), recent: wantsRecent(state), settings: wantsSettings(state), route: state.route };
     set({ route: routePath(route) || 'uebersicht', wide: wide === undefined ? state.wide : !!wide });
     if ((!before.log && wantsLog(state)) || (!before.recent && wantsRecent(state))) refreshLog();
     if (!before.settings && wantsSettings(state)) {
       refreshNotify();
       refreshSettings();
     }
+    if (state.route !== before.route && PASSKEY_ROUTES.includes(state.route)) loadPasskeys();
   }
 
   // ---- Demo-Zustand --------------------------------------------------------
@@ -526,6 +534,27 @@
   }
   const refreshNotify = adminPoller('notify_list', 'notify', (data) => data);
   const refreshSettings = adminPoller('settings_list', 'settings', (data) => data.settings || null);
+
+  // Passkeys: geladen beim Betreten (setRoute) und nach jeder Änderung -
+  // bewusst KEIN Takt (Passkey-Spec §12). makePoller nur als „läuft
+  // noch“-Schutz: Ein Aufruf während eines Abrufs folgt einmal hinterher.
+  const PASSKEYS_LOAD_ERROR = 'Passkeys konnten nicht geladen werden.';
+  const setPasskeys = (patch) => set({ passkeys: Object.assign({}, state.passkeys, patch) });
+  const loadPasskeys = api.makePoller(async () => {
+    if (state.authLost) return;
+    try {
+      const data = await api.get('passkey_list', {}, api.TIMEOUT.POLL);
+      if (!data.ok || !Array.isArray(data.passkeys)) throw new api.ApiError('http', '', 200, data);
+      setPasskeys({
+        list: keep(state.passkeys.list, data.passkeys),
+        enabled: data.enabled === true,
+        limit: Number(data.limit) > 0 ? Number(data.limit) : 0,
+        error: ''
+      });
+    } catch (err) {
+      if (!isAuth(err)) setPasskeys({ error: PASSKEYS_LOAD_ERROR });
+    }
+  });
 
   function refreshAll() {
     return Promise.all([refreshStatus(), refreshKeys(), refreshAlarmInfo(), refreshLog(), refreshNotify(), refreshSettings()]);
@@ -1193,6 +1222,100 @@
       { slice: 'settings', after: [refreshSettings, refreshKeys, refreshLog] });
   }
 
+  // ---- Passkeys (Passkey-Spec §5.2–§5.5, §12) --------------------------------
+  // Sätze zu den codes der Ablehnungen, die nicht schon passkey.js kennt.
+  const PASSKEY_DELETE_TEXT = {
+    not_found: 'Diesen Passkey gibt es nicht mehr.',
+    passkey_off: 'Passkeys sind auf diesem Server gerade nicht möglich.'
+  };
+
+  // Ergebnis von FW.passkey.prepare/create als {ok, text, kind, code}. Ein
+  // Abbruch im Browser ist kein Fehler (kind info). Hat der Server
+  // abgelehnt, kann sich die Liste geändert haben (Höchstzahl, aus) -
+  // nachladen.
+  function passkeyOutcome(res, okText) {
+    if (res && res.ok) return outcome(true, okText, 'ok');
+    const code = res && typeof res.code === 'string' ? res.code : 'error';
+    const kind = code === 'browser' && res.error === 'NotAllowedError' ? 'info'
+      : (code === 'timeout' || code === 'network' ? 'warn' : 'error');
+    if (code !== 'browser' && code !== 'auth') loadPasskeys();
+    return Object.assign(outcome(false, (res && res.message) || 'Fehler.', kind), { code });
+  }
+
+  const passkeyMissing = () => Object.assign(outcome(false, 'Passkeys werden von dieser Seite nicht unterstützt – bitte neu laden.', 'error'), { code: 'error' });
+
+  // Schritt 1 der Anlage: Name und Passwort gehen nur durch - das Passwort
+  // landet nie im Zustand. Liefert zusätzlich publicKey für Schritt 2.
+  async function preparePasskey(label, password) {
+    if (!FW.passkey) return passkeyMissing();
+    const res = await FW.passkey.prepare(String(label || '').trim(), String(password || ''));
+    if (res && res.ok) return Object.assign(outcome(true, '', 'ok'), { publicKey: res.publicKey });
+    return passkeyOutcome(res, '');
+  }
+
+  // Schritt 2: MUSS direkt im Klick aufgerufen werden - create() des
+  // Browsers läuft noch in diesem Aufruf (kein await davor).
+  function createPasskey(publicKey, label) {
+    if (!FW.passkey) return Promise.resolve(passkeyMissing());
+    const name = String(label || '').trim();
+    return FW.passkey.create(publicKey, name).then((res) => {
+      const out = passkeyOutcome(res, `Passkey „${name}“ angelegt.`);
+      if (out.ok) {
+        loadPasskeys();
+        refreshLog();
+      }
+      return out;
+    });
+  }
+
+  // Löschen: erst die Rückfrage (rot, ohne Halten, Fokus auf „Abbrechen“ -
+  // ui.ConfirmSheet), aus dem Stand der geladenen Liste. Liefert die id der
+  // Bestätigung (null: unbekannter Passkey). onResult bekommt das Ergebnis
+  // {ok, text, kind}. War es der Passkey dieser Sitzung, ist sie danach
+  // beendet: derselbe Weg wie bei einer 401 (handleAuthLoss).
+  function deletePasskey(id, onResult) {
+    const list = Array.isArray(state.passkeys.list) ? state.passkeys.list : [];
+    const entry = list.find((e) => e && String(e.id) === String(id));
+    if (!entry || state.authLost) return null;
+    const q = L.passkeyDeleteQuestion(entry, !state.readOnly);
+    const run = () => removePasskey(entry).then((res) => {
+      if (typeof onResult === 'function') {
+        try { onResult(res); } catch (err) { report(err); }
+      }
+      return res;
+    });
+    return openConfirm({ title: q.title, text: q.text, confirmLabel: 'Ja, löschen', hold: false, onConfirm: run });
+  }
+
+  async function removePasskey(entry) {
+    let failed = true;
+    busyUp();
+    try {
+      const data = await api.post({ action: 'passkey_delete', id: String(entry.id) });
+      if (!data.ok) return outcome(false, data.message || PASSKEY_DELETE_TEXT[data.code] || 'Fehler.', 'error');
+      failed = false;
+      if (data.ended_own_session === true) {
+        handleAuthLoss();
+        return outcome(true, `Passkey „${entry.label}“ gelöscht – du bist abgemeldet.`, 'ok');
+      }
+      return outcome(true, `Passkey „${entry.label}“ gelöscht.`, 'ok');
+    } catch (err) {
+      const data = err instanceof api.ApiError ? err.data : null;
+      const code = data && typeof data.code === 'string' ? data.code : '';
+      if (err instanceof api.ApiError && err.kind === 'http' && (PASSKEY_DELETE_TEXT[code] || err.message)) {
+        return outcome(false, PASSKEY_DELETE_TEXT[code] || err.message, 'error');
+      }
+      return outcome(false, api.errorText(err), api.errorKind(err));
+    } finally {
+      busyDown();
+      if (failed) freshen('passkeys');
+      if (!state.authLost) {
+        loadPasskeys();
+        refreshLog();
+      }
+    }
+  }
+
   // ---- Verlauf -------------------------------------------------------------
   // opts.clearQuery: die Suche leeren (Filter aus der Adresse, z.B. über
   // „Letzter Alarm“ - eine alte Suche würde die Alarme sonst verstecken);
@@ -1281,6 +1404,7 @@
     enqueueTest, enqueueBoxAlarm, cancelCommand, sendNasAlarm, clearResult, dismissResult,
     demoSet, keyAdd, keyDelete, keyMute, keyPermanent, keyVolume, keyTest, keyRename, keyReplace, keyPhone, keyNewLinks,
     notifySet, notifyTest, settingsSet, forgetDevice,
+    loadPasskeys, preparePasskey, createPasskey, deletePasskey,
     setLogFilter, setLogQuery, loadMoreLog, verifyInLog,
     setBrowserAlert, onTransition
   };

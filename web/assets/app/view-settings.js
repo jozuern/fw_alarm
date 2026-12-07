@@ -11,9 +11,10 @@
   // ==== Einstellungen (Spec §6.5) ===========================================
   // Adressen: #/einstellungen (Liste), …/meldungen, …/meldungen/<art>,
   // …/allgemein (Ruhezeit & Allgemein), …/demo, …/stumm („Automatisch wieder
-  // laut nach“), …/box (Details & Diagnose). Die Lese-Rolle sieht nur Box,
-  // „Dieses Gerät“ und Konto - Meldungen/Einstellungen fragt der Store für sie
-  // gar nicht erst ab (der Server sperrt sie ohnehin).
+  // laut nach“), …/box (Details & Diagnose), …/passkeys (Konto → Passkeys,
+  // beide Rollen). Die Lese-Rolle sieht nur Box, „Dieses Gerät“ und Konto -
+  // Meldungen/Einstellungen fragt der Store für sie gar nicht erst ab (der
+  // Server sperrt sie ohnehin).
   // Bedienelemente mit eigenem Zustand sind auf state.rev[bereich]
   // geschlüsselt: Scheitert eine Speicherung, zeigen sie wieder den Stand des
   // Servers. Arten, Beschriftungen und ALLE Möglichkeiten kommen vom Server
@@ -57,6 +58,8 @@
   // Eine Bestätigung, die zu DIESER Stelle gehört: Sie schließt sich, wenn
   // sich der Stand ändert, auf den sich ihre Frage bezieht (dep - z.B. eine
   // andere Sitzung hat die Meldung schon abgeschaltet), oder die Ansicht geht.
+  // opts: Optionen für store.openConfirm - oder eine Funktion, die selbst
+  // eine Bestätigung des Stores öffnet und deren id liefert.
   function useOwnConfirm(dep) {
     const id = useRef(null);
     useEffect(() => () => {
@@ -64,7 +67,7 @@
       id.current = null;
     }, [dep]);
     return (opts) => {
-      id.current = store.openConfirm(opts);
+      id.current = typeof opts === 'function' ? opts() : store.openConfirm(opts);
       return id.current;
     };
   }
@@ -246,10 +249,19 @@
     </${ui.Group}>`;
   }
 
+  // Wert der Zeile „Passkeys“: Anzahl der sichtbaren (beim Admin beider
+  // Konten), „aus“, solange der Server keine Passkeys anbietet.
+  function passkeyCount(p) {
+    if (p.enabled === false) return 'aus';
+    if (!Array.isArray(p.list)) return p.error ? 'nicht geladen' : '…';
+    return String(p.list.length);
+  }
+
   // Abmelden: während eines Versands abgelehnt (ui.logout) - der Grund steht an der Zeile.
   function AccountGroup() {
     const user = store.useStore((s) => s.user);
     const readOnly = store.useStore((s) => s.readOnly);
+    const passkeys = store.useStore((s) => passkeyCount(s.passkeys));
     const [msg, setMsg] = useState(null);
     const show = useShow(setMsg);
     const out = () => {
@@ -258,6 +270,7 @@
     };
     return html`<${ui.Group} header="Konto" class="set-g-account">
       <${ui.Row} id="set-account" label="Angemeldet als" value=${`${user || '–'} · ${readOnly ? 'nur lesen' : 'Admin'}`}/>
+      <${ui.Row} id="set-passkeys" label="Passkeys" value=${passkeys} href="#/einstellungen/passkeys"/>
       <${ui.Row} id="set-logout" class="set-action" label="Abmelden" chevron=${false} onClick=${out}>
         <${ui.Msg} msg=${msg} class="set-msg"/>
       </${ui.Row}>
@@ -702,6 +715,178 @@
     </${ui.Page}>`;
   }
 
+  // ==== Konto → Passkeys (Passkey-Spec §5.2, §5.3, §12) ================================
+  // Liste (Name, beim Admin das Konto, angelegt/zuletzt benutzt, Pillen
+  // „diese Sitzung“ und rot „ungültig (Passwort geändert)“), Löschen über die
+  // Rückfrage des Stores, Hinzufügen in zwei Schritten: Name und Passwort →
+  // „Weiter“ (prepare) → „Passkey anlegen“ ruft create() des Browsers direkt
+  // im Klick (Safari verlangt die Nutzer-Geste). Geladen wird beim Betreten
+  // und nach jeder Änderung (Store), nie im Takt.
+  const PK_OFF = 'Passkeys sind auf diesem Server gerade nicht möglich.';
+  const PK_UNSUPPORTED = 'Dieser Browser kann keine Passkeys anlegen. Liste und Löschen gehen trotzdem – zum Hinzufügen das Dashboard auf einem Gerät mit Face ID, Touch ID oder Windows Hello öffnen.';
+  function pkSupported() {
+    try {
+      return !!(FW.passkey && FW.passkey.supported());
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // onClear: alte Rückmeldung weg, bevor eine neue Frage aufgeht; onResult:
+  // Ergebnis des Löschens (steht unter der Liste - die Zeile ist danach fort).
+  function PasskeyRow({ e, showAccount, now, onClear, onResult }) {
+    const ask = useOwnConfirm(e.id);
+    const labelId = ui.useId('pk-label');
+    const d = L.passkeyDates(e, now);
+    const del = () => {
+      onClear();
+      ask(() => store.deletePasskey(e.id, onResult));
+    };
+    return html`<li class=${cx('row pk-row', !e.valid && 'is-invalid')} id=${`pk-${e.id}`}>
+      <div class="row-main pk-main">
+        <span class="row-text">
+          <span class="row-label" id=${labelId}>${e.label}</span>
+          ${showAccount ? html`<span class="row-sub pk-account">${L.passkeyAccount(e)}</span>` : null}
+          <span class="row-sub pk-dates">${d.created} · ${d.used}</span>
+          ${e.current || !e.valid ? html`<span class="pk-pills">
+            ${e.current ? html`<${ui.Pill} tone="info" class="pk-current">diese Sitzung</${ui.Pill}>` : null}
+            ${e.valid ? null : html`<${ui.Pill} tone="crit" class="pk-invalid">ungültig (Passwort geändert)</${ui.Pill}>`}
+          </span>` : null}
+        </span>
+        <button type="button" class="link-btn pk-del" id=${`pk-del-${e.id}`} aria-describedby=${labelId} onClick=${del}>Löschen</button>
+      </div>
+    </li>`;
+  }
+
+  // Das Blatt „Passkey hinzufügen“. Das Passwort steht nur im Feld und wird
+  // beim Absenden geleert - es geht an den Server, nie in den Store.
+  function AddPasskey({ onDone }) {
+    const user = store.useStore((s) => s.user);
+    const [label, setLabel] = useState('');
+    const [password, setPassword] = useState('');
+    const [step, setStep] = useState(null);   // nach „Weiter“: {publicKey, label}
+    const [busy, setBusy] = useState(false);
+    const [msg, setMsg] = useState(null);
+    const alive = useRef(true);
+    useEffect(() => () => { alive.current = false; }, []);
+    const createRef = useRef(null);
+    useEffect(() => { if (step && createRef.current) createRef.current.focus(); }, [step]);
+    const name = label.trim();
+    const valid = name.length > 0 && password !== '';
+
+    const next = (ev) => {
+      ev.preventDefault();
+      if (!valid || busy) return;
+      const pw = password;
+      setPassword('');
+      setMsg(null);
+      setBusy(true);
+      store.preparePasskey(name, pw).then((res) => {
+        if (!alive.current) return;
+        setBusy(false);
+        if (res.ok) setStep({ publicKey: res.publicKey, label: name });
+        else setMsg(res);
+      });
+    };
+    // create() des Browsers läuft noch in diesem Klick (store.createPasskey
+    // wartet vorher auf nichts). Abbruch im Browser: hier bleiben und noch
+    // einmal tippen; lehnt der Server ab, zurück zum Formular.
+    const create = () => {
+      if (busy || !step) return;
+      setMsg(null);
+      setBusy(true);
+      store.createPasskey(step.publicKey, step.label).then((res) => {
+        if (!alive.current) return;
+        setBusy(false);
+        if (res.ok) {
+          onDone(res);
+          return;
+        }
+        if (res.code !== 'browser') setStep(null);
+        setMsg(res);
+      });
+    };
+
+    if (step) {
+      return html`<div class="pk-step" id="pk-sheet">
+        <p class="pk-now">Jetzt mit Face ID / Windows Hello bestätigen</p>
+        <p class="pk-now-sub">Name: „${step.label}“</p>
+        <button type="button" id="pk-confirm-create" ref=${createRef} class="btn btn-block pk-create" disabled=${busy} onClick=${create}>Passkey anlegen</button>
+        <${ui.Msg} msg=${msg} class="pk-msg-add"/>
+        <button type="button" class="link-btn pk-back" disabled=${busy} onClick=${() => { setMsg(null); setStep(null); }}>Zurück</button>
+      </div>`;
+    }
+    return html`<form class="pk-form" id="pk-sheet" onSubmit=${next} novalidate>
+      <div class="pk-field">
+        <label class="pk-field-label" for="pk-label">Name</label>
+        <input id="pk-label" class="input" maxlength="40" required autocomplete="off" placeholder="z. B. iPhone"
+          data-autofocus value=${label} onInput=${(ev) => setLabel(ev.currentTarget.value)}/>
+        <p class="pk-field-hint">Woran du das Gerät in der Liste wiedererkennst.</p>
+      </div>
+      <input type="text" name="username" autocomplete="username" value=${user} readonly hidden/>
+      <div class="pk-field">
+        <label class="pk-field-label" for="pk-password">Aktuelles Passwort</label>
+        <input id="pk-password" class="input" type="password" required autocomplete="current-password"
+          value=${password} onInput=${(ev) => setPassword(ev.currentTarget.value)}/>
+        <p class="pk-field-hint">Das Passwort des Kontos ${user || ''} – so legt niemand mit einer offen gelassenen Sitzung einen Passkey an.</p>
+      </div>
+      <button type="submit" class="btn btn-block pk-next" disabled=${!valid || busy}>${busy ? 'Wird geprüft…' : 'Weiter'}</button>
+      <${ui.Msg} msg=${msg} class="pk-msg-add"/>
+    </form>`;
+  }
+
+  function PasskeysPage() {
+    const p = store.useStore((s) => s.passkeys);
+    const role = store.useStore((s) => s.role);
+    const readOnly = store.useStore((s) => s.readOnly);
+    const [adding, setAdding] = useState(false);
+    const [msg, setMsg] = useState(null);
+    const show = useShow(setMsg);
+    const s = store.getState();
+    const now = s.nowMs / 1000 + (s.serverOffset || 0);
+    const list = Array.isArray(p.list) ? p.list : null;
+    const own = list ? list.filter((e) => e.role === role).length : 0;
+    const full = !!(list && p.limit > 0 && own >= p.limit);
+    const supported = pkSupported();
+    const open = () => {
+      setMsg(null);
+      setAdding(true);
+    };
+    const done = (res) => {
+      setAdding(false);
+      show(res);
+    };
+
+    let add = null;
+    if (list && p.enabled === true) {
+      if (!supported) add = html`<p class="set-warn-note pk-unsupported"><span aria-hidden="true">! </span>${PK_UNSUPPORTED}</p>`;
+      else if (full) add = html`<p class="set-warn-note pk-full"><span aria-hidden="true">! </span>Höchstzahl erreicht (${p.limit} je Konto) – erst einen Passkey löschen.</p>`;
+      else add = html`<button type="button" id="pk-add" class="btn btn-block pk-add" onClick=${open}>Passkey hinzufügen</button>`;
+    }
+
+    return html`<${ui.Page} title="Passkeys" back=${BACK_MAIN} class="set set-passkeys-page page-narrow">
+      <p class="set-intro">Mit einem Passkey meldest du dich per Face ID, Touch ID oder Windows Hello an – ohne Passwort.
+        Er gilt für das Konto, mit dem du ihn anlegst.</p>
+      ${list && p.error ? html`<p class="stale-note" role="status"><${ui.Icon} name="clock"/><span>Nicht aktualisiert – angezeigt ist der letzte bekannte Stand.</span></p>` : null}
+      ${!list ? html`<${Loading} error=${p.error}/>` : null}
+      ${p.error ? html`<button type="button" class="link-btn pk-reload" onClick=${() => store.loadPasskeys()}>Erneut laden</button>` : null}
+      ${list && p.enabled === false ? html`<p class="set-warn-note pk-off"><span aria-hidden="true">! </span>${PK_OFF}</p>` : null}
+      ${list && p.enabled !== false ? html`<${ui.Group} id="pk-list" class="set-g-passkeys">
+        ${list.length
+          ? list.map((e) => html`<${PasskeyRow} key=${e.id} e=${e} showAccount=${!readOnly} now=${now}
+              onClear=${() => setMsg(null)} onResult=${show}/>`)
+          : html`<${ui.Item} class="set-empty pk-empty">Noch keine Passkeys angelegt.</${ui.Item}>`}
+      </${ui.Group}>` : null}
+      <${ui.Msg} msg=${msg} class="pk-msg"/>
+      ${add}
+      ${list && p.enabled === true ? html`<p class="set-foot pk-foot">Ändert sich das Passwort eines Kontos, werden seine Passkeys ungültig –
+        dann auf dem Gerät neu anlegen und den ungültigen löschen.${readOnly ? '' : ' Du siehst auch die Passkeys des Lese-Kontos: Löschen sperrt das Gerät eines einzelnen Kollegen aus, ohne das gemeinsame Passwort zu ändern.'}</p>` : null}
+      <${ui.Sheet} open=${adding} variant="sheet" class="pk-add-sheet" title="Passkey hinzufügen" onClose=${() => setAdding(false)}>
+        <${AddPasskey} onDone=${done}/>
+      </${ui.Sheet}>
+    </${ui.Page}>`;
+  }
+
   // ==== Seite: Unterseite nach der Adresse ==========================================
   // Unbekannte Unterseite bzw. (Lese-Rolle) eine Admin-Seite: zurück zur
   // Liste, ohne neuen Verlaufseintrag. „Ruhezeit & Allgemein“ erreicht man
@@ -713,13 +898,14 @@
     const key = p.join('/');
     const prev = useRef({ key: null, before: null });
     if (prev.current.key !== key) prev.current = { key, before: prev.current.key };
-    const known = page === '' || (page === 'box' && p.length === 1)
+    const known = page === '' || ((page === 'box' || page === 'passkeys') && p.length === 1)
       || (page === 'meldungen' && p.length <= 2) || (ADMIN_PAGES.includes(page) && p.length === 1);
     const allowed = known && !(readOnly && ADMIN_PAGES.includes(page));
     useEffect(() => { if (!allowed) root.location.replace('#/einstellungen'); }, [allowed, key]);
 
     if (!allowed || page === '') return html`<${MainList}/>`;
     if (page === 'box') return html`<${BoxPage}/>`;
+    if (page === 'passkeys') return html`<${PasskeysPage}/>`;
     if (page === 'meldungen') return p[1] ? html`<${TypePage} key=${p[1]} typeKey=${p[1]}/>` : html`<${NotifyPage}/>`;
     if (page === 'allgemein') {
       const from = String(prev.current.before || '').split('/')[0];

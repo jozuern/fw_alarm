@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { loadScripts, plain } from './helpers.mjs';
 
-const FILES = ['web/assets/app/logic.js', 'web/assets/app/api.js', 'web/assets/app/store.js'];
+const FILES = ['web/assets/app/logic.js', 'web/assets/app/api.js', 'web/assets/app/passkey.js', 'web/assets/app/store.js'];
 const T0 = 1800000000;   // Server-Zeit (s) der Attrappen
 
 function reply(status, body) {
@@ -164,7 +164,7 @@ function harness(opts = {}) {
     htmPreact: { useState() {}, useEffect() {}, useRef() {} },
     addEventListener(type, fn) { (winListeners[type] = winListeners[type] || []).push(fn); },
     __clock: clock
-  }, timers));
+  }, timers, opts.globals || {}));
   vm.runInContext('Date.now = function () { return __clock.now; };', ctx);
   const store = ctx.FW.store;
   return {
@@ -1838,4 +1838,227 @@ test('gemerkte Namen und Versand-Merker: Alter nach der Uhr des Geräts', async 
   h3.clock.now = h.clock.now + 13 * 3600 * 1000;
   h3.store.init(ADMIN);
   assert.equal(h3.s().unreached, null);
+});
+
+// ---- Passkeys (Einstellungen → Konto → Passkeys, Passkey-Spec §5.2–§5.5, §12) ----
+
+const PASSKEYS = (over = {}) => Object.assign({
+  ok: true,
+  enabled: true,
+  limit: 20,
+  passkeys: [
+    { id: 'pk1', role: 'admin', user: 'admin', label: 'iPhone', created_at: T0 - 86400, last_used_at: T0 - 60, valid: true, current: true },
+    { id: 'pk2', role: 'readonly', user: 'leser', label: 'iPad Wache', created_at: T0 - 172800, last_used_at: 0, valid: false, current: false }
+  ]
+}, over);
+
+function passkeyHarness(opts = {}) {
+  const h = harness(opts);
+  h.routes.passkey_list = () => reply(200, PASSKEYS());
+  return h;
+}
+
+test('Passkeys: geladen beim Betreten der Einstellungen und der Seite – ohne Poller', async () => {
+  const h = passkeyHarness();
+  h.store.init(ADMIN);
+  h.store.start();
+  await settle();
+  assert.equal(h.gets('passkey_list').length, 0, 'nicht auf der Übersicht');
+  assert.deepEqual(plain(h.s().passkeys), { list: null, enabled: null, limit: 0, error: '' });
+  const intervals = h.timers.intervals();
+  h.store.setRoute('einstellungen');
+  await settle();
+  assert.equal(h.gets('passkey_list').length, 1, 'Liste der Einstellungen (Anzahl in „Passkeys“)');
+  h.store.setRoute({ path: ['einstellungen', 'passkeys'], query: {} });
+  await settle();
+  assert.equal(h.gets('passkey_list').length, 2, 'die Seite lädt beim Betreten neu');
+  const pk = plain(h.s().passkeys);
+  assert.deepEqual(pk, { list: PASSKEYS().passkeys, enabled: true, limit: 20, error: '' });
+  assert.deepEqual(h.timers.intervals(), intervals, 'kein neuer Takt');
+  h.timers.advance(10 * 60000);
+  await settle();
+  assert.equal(h.gets('passkey_list').length, 2, 'keine Abfrage im Takt');
+  // Unverändert: dieselbe Referenz (offene Zeilen zeichnen nicht neu).
+  const list0 = h.s().passkeys.list;
+  await h.store.loadPasskeys();
+  assert.equal(h.s().passkeys.list, list0);
+  // Andere Einstellungs-Seiten laden keine Passkeys.
+  h.store.setRoute('einstellungen/meldungen');
+  await settle();
+  assert.equal(h.gets('passkey_list').length, 3);
+});
+
+test('Passkeys: Lese-Konto darf die Seite – die Liste wird geladen, Meldungen nicht', async () => {
+  const h = passkeyHarness();
+  h.routes.passkey_list = () => reply(200, PASSKEYS({ passkeys: [PASSKEYS().passkeys[1]] }));
+  h.store.init({ role: 'readonly', user: 'leser', csrf: 'x' });
+  h.store.setRoute('einstellungen/passkeys');
+  await settle();
+  assert.equal(h.gets('passkey_list').length, 1);
+  assert.equal(h.gets('notify_list').length, 0);
+  assert.equal(h.s().passkeys.list.length, 1);
+});
+
+test('Passkeys: Abruf gescheitert – Fehler, alter Stand bleibt; aus auf dem Server', async () => {
+  const h = passkeyHarness();
+  h.store.init(ADMIN);
+  h.routes.passkey_list = () => reply(500, 'kaputt');
+  await h.store.loadPasskeys();
+  assert.equal(h.s().passkeys.list, null);
+  assert.equal(h.s().passkeys.error, 'Passkeys konnten nicht geladen werden.');
+  h.routes.passkey_list = () => reply(200, PASSKEYS());
+  await h.store.loadPasskeys();
+  assert.equal(h.s().passkeys.error, '');
+  h.routes.passkey_list = () => { throw new TypeError('Failed to fetch'); };
+  await h.store.loadPasskeys();
+  assert.equal(h.s().passkeys.list.length, 2, 'der letzte Stand bleibt stehen');
+  assert.equal(h.s().passkeys.error, 'Passkeys konnten nicht geladen werden.');
+  h.routes.passkey_list = () => reply(200, { ok: true, enabled: false, limit: 20, passkeys: [] });
+  await h.store.loadPasskeys();
+  assert.deepEqual(plain(h.s().passkeys), { list: [], enabled: false, limit: 20, error: '' });
+});
+
+test('Passkey löschen: Rückfrage (rot, ohne Halten), dann POST – gescheitert erhöht rev.passkeys', async () => {
+  const h = passkeyHarness();
+  h.store.init(ADMIN);
+  await h.store.loadPasskeys();
+  const seen = [];
+  const id = h.store.deletePasskey('pk2', (r) => seen.push(plain(r)));
+  assert.ok(id);
+  const c = h.s().confirm;
+  assert.equal(c.hold, false);
+  assert.equal(c.title, 'Passkey löschen?');
+  assert.equal(c.confirmLabel, 'Ja, löschen');
+  assert.match(c.text, /„iPad Wache“ \(Lese-Konto leser\)/, 'der Admin sieht das Konto');
+  assert.doesNotMatch(c.text, /abgemeldet/);
+  assert.equal(h.posts('passkey_delete').length, 0, 'erst nach der Bestätigung');
+  const pk0 = h.s().passkeys;
+  h.routes.passkey_delete = () => reply(500, { ok: false, code: 'storage', message: 'Konnte nicht gespeichert werden.' });
+  const res = await h.store.confirmNow(id);
+  assert.deepEqual(plain(h.posts('passkey_delete')[0].fields), { action: 'passkey_delete', id: 'pk2' });
+  assert.equal(res.ok, false);
+  assert.equal(res.kind, 'error');
+  assert.equal(res.text, 'Konnte nicht gespeichert werden.');
+  assert.deepEqual(seen, [plain(res)]);
+  assert.equal(h.s().rev.passkeys, 1);
+  assert.notEqual(h.s().passkeys, pk0, 'neue Referenz');
+  // Unbekannt (inzwischen gelöscht) bzw. Passkeys aus: eigener Satz, Liste neu.
+  for (const [answer, text] of [
+    [[404, { ok: false, code: 'not_found' }], 'Diesen Passkey gibt es nicht mehr.'],
+    [[409, { ok: false, code: 'passkey_off' }], 'Passkeys sind auf diesem Server gerade nicht möglich.'],
+    [[200, { ok: false, code: 'emergency', message: 'Fehler: Notbetrieb – X.' }], 'Fehler: Notbetrieb – X.']
+  ]) {
+    h.routes.passkey_delete = () => reply(answer[0], answer[1]);
+    const before = h.gets('passkey_list').length;
+    const r = await h.store.confirmNow(h.store.deletePasskey('pk2'));
+    assert.deepEqual(plain(r), { ok: false, text, kind: 'error' });
+    await settle();
+    assert.equal(h.gets('passkey_list').length, before + 1);
+  }
+  assert.equal(h.s().rev.passkeys, 4);
+  // Gelungen: Satz, Liste neu, keine Revision.
+  h.routes.passkey_delete = () => reply(200, { ok: true, ended_own_session: false });
+  const ok = await h.store.confirmNow(h.store.deletePasskey('pk2'));
+  assert.deepEqual(plain(ok), { ok: true, text: 'Passkey „iPad Wache“ gelöscht.', kind: 'ok' });
+  assert.equal(h.s().rev.passkeys, 4);
+  assert.equal(h.s().authLost, false);
+  // Unbekannte id: keine Rückfrage.
+  assert.equal(h.store.deletePasskey('gibtesnicht'), null);
+});
+
+test('Passkey der eigenen Sitzung löschen: „Du wirst dabei abgemeldet.“, danach der Weg wie bei 401', async () => {
+  const h = passkeyHarness();
+  h.store.init(ADMIN);
+  h.store.start();
+  await h.store.loadPasskeys();
+  const id = h.store.deletePasskey('pk1');
+  assert.match(h.s().confirm.text, /Du wirst dabei abgemeldet\.$/);
+  assert.match(h.s().confirm.text, /„iPhone“ \(Admin-Konto admin\)/);
+  h.routes.passkey_delete = () => reply(200, { ok: true, ended_own_session: true });
+  const res = await h.store.confirmNow(id);
+  assert.equal(res.ok, true);
+  assert.equal(res.text, 'Passkey „iPhone“ gelöscht – du bist abgemeldet.');
+  assert.equal(h.s().authLost, true);
+  h.timers.advance(1500);
+  assert.equal(h.reloads.count, 1, 'zur Anmeldung');
+});
+
+test('Passkey löschen (Lese-Konto): die Frage nennt kein Konto', async () => {
+  const h = passkeyHarness();
+  h.routes.passkey_list = () => reply(200, PASSKEYS({ passkeys: [PASSKEYS().passkeys[1]] }));
+  h.store.init({ role: 'readonly', user: 'leser', csrf: 'x' });
+  await h.store.loadPasskeys();
+  h.store.deletePasskey('pk2');
+  assert.equal(h.s().confirm.text, 'Passkey „iPad Wache“ löschen? Das Gerät mit diesem Passkey kann sich danach nur noch mit Passwort anmelden; Sitzungen über diesen Passkey enden sofort.');
+});
+
+const CREATE_OPTIONS = {
+  rp: { id: 'alarm.example.org', name: 'Alarm-Wächter' },
+  user: { id: 'AAEC', name: 'admin', displayName: 'Alarm-Wächter (Admin)' },
+  challenge: 'AQID',
+  pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+  excludeCredentials: []
+};
+
+function webauthnGlobals(create) {
+  const calls = [];
+  return {
+    calls,
+    globals: {
+      PublicKeyCredential: function PublicKeyCredential() {},
+      navigator: { credentials: { get: () => Promise.resolve(null), create: (o) => { calls.push(o); return create(o); } } }
+    }
+  };
+}
+
+test('Passkey anlegen: prepare reicht das Passwort nur durch, create läuft noch im Aufruf, danach Liste neu', async () => {
+  const att = { rawId: Uint8Array.of(1).buffer, response: { clientDataJSON: Uint8Array.of(1, 2, 3).buffer, attestationObject: Uint8Array.of(0xa0).buffer } };
+  const wa = webauthnGlobals(() => Promise.resolve(att));
+  const h = passkeyHarness({ globals: wa.globals });
+  h.store.init(ADMIN);
+  h.routes.passkey_register_options = () => reply(200, { ok: true, publicKey: CREATE_OPTIONS });
+  const prep = await h.store.preparePasskey('iPhone', 'geheim');
+  assert.equal(prep.ok, true);
+  assert.deepEqual(plain(prep.publicKey), CREATE_OPTIONS);
+  assert.deepEqual(plain(h.posts('passkey_register_options')[0].fields), { action: 'passkey_register_options', label: 'iPhone', password: 'geheim' });
+  assert.doesNotMatch(JSON.stringify(h.s()), /geheim/, 'das Passwort steht nie im Zustand');
+
+  h.routes.passkey_register = () => reply(200, { ok: true, id: 'pk3' });
+  const run = h.store.createPasskey(prep.publicKey, 'iPhone');
+  assert.equal(wa.calls.length, 1, 'create() ohne Warten (Nutzer-Geste)');
+  const before = h.gets('passkey_list').length;
+  const res = await run;
+  assert.deepEqual(plain(res), { ok: true, text: 'Passkey „iPhone“ angelegt.', kind: 'ok' });
+  assert.equal(h.posts('passkey_register')[0].fields.label, 'iPhone');
+  await settle();
+  assert.equal(h.gets('passkey_list').length, before + 1);
+});
+
+test('Passkey anlegen: Ablehnungen – Passwort falsch, Abbruch im Browser, Server lehnt ab', async () => {
+  let answer = Promise.reject(Object.assign(new Error('x'), { name: 'NotAllowedError' }));
+  answer.catch(() => {});
+  const wa = webauthnGlobals(() => answer);
+  const h = passkeyHarness({ globals: wa.globals });
+  h.store.init(ADMIN);
+  h.routes.passkey_register_options = () => reply(403, { ok: false, code: 'password' });
+  const prep = await h.store.preparePasskey('iPhone', 'falsch');
+  assert.deepEqual(plain(prep), { ok: false, text: 'Passwort falsch.', kind: 'error', code: 'password' });
+
+  const cancelled = await h.store.createPasskey(CREATE_OPTIONS, 'iPhone');
+  assert.deepEqual(plain(cancelled), { ok: false, text: 'Abgebrochen – nichts angelegt.', kind: 'info', code: 'browser' });
+  assert.equal(h.posts('passkey_register').length, 0);
+
+  answer = Promise.reject(Object.assign(new Error('x'), { name: 'InvalidStateError' }));
+  answer.catch(() => {});
+  const here = await h.store.createPasskey(CREATE_OPTIONS, 'iPhone');
+  assert.deepEqual(plain(here), { ok: false, text: 'Auf diesem Gerät gibt es schon einen Passkey für dieses Konto.', kind: 'error', code: 'browser' });
+
+  const att = { rawId: Uint8Array.of(1).buffer, response: { clientDataJSON: Uint8Array.of(1).buffer, attestationObject: Uint8Array.of(2).buffer } };
+  answer = Promise.resolve(att);
+  h.routes.passkey_register = () => reply(409, { ok: false, code: 'passkey_limit' });
+  const before = h.gets('passkey_list').length;
+  const full = await h.store.createPasskey(CREATE_OPTIONS, 'iPhone');
+  assert.deepEqual(plain(full), { ok: false, text: 'Höchstzahl erreicht – erst einen Passkey löschen.', kind: 'error', code: 'passkey_limit' });
+  await settle();
+  assert.equal(h.gets('passkey_list').length, before + 1, 'Server-Ablehnung: Liste neu');
 });

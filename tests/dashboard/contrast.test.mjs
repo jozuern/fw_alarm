@@ -223,6 +223,15 @@ function pairs() {
       add(theme, 'page', `Einstellungen: Demo-Karte ${name}`, fg, ['--bg', '--surface']);
     }
     add(theme, 'page', 'Einstellungen: Demo beenden (Knopf)', '--crit-text', ['--bg', '--surface']);
+    // Konto → Passkeys: „Löschen“ rot in der Zeile, Pillen „diese Sitzung“
+    // und „ungültig“, Daten grau; im Blatt Bezeichnungen/Hinweise und die
+    // Knöpfe „Weiter“/„Passkey anlegen“.
+    add(theme, 'page', 'Passkeys: Löschen (rot in Zeile)', '--crit-text', CARD('page'));
+    add(theme, 'page', 'Passkeys: Pille diese Sitzung', '--info-text', [...CARD('page'), '--tint-info']);
+    add(theme, 'page', 'Passkeys: Pille ungültig', '--crit-text', [...CARD('page'), '--tint-crit']);
+    add(theme, 'page', 'Passkeys: Konto/Daten', '--text-2', CARD('page'));
+    add(theme, 'sheet', 'Passkeys: Feld-Bezeichnung/Hinweis', '--text-2', ['--sheet-bg']);
+    add(theme, 'sheet', 'Passkeys: Weiter/Passkey anlegen', '--accent-text', CARD('sheet'));
     // Anmeldeseite: Marke und Fuß auf der Seite, Felder in der Karte
     // (--surface), Fehlerzeile, roter Knopf, Fokusring ums Feld.
     add(theme, 'page', 'Anmeldung: Untertitel/Fuß', '--text-2', ['--bg']);

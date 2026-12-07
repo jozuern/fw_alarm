@@ -2945,6 +2945,92 @@ a.band-inner:focus-visible {
   color: var(--crit-text);
 }
 
+/* Konto → Passkeys: je Zeile Name, Konto (Admin), Daten und Pillen links,
+   „Löschen“ rechts (rot, 44-px-Tippfläche über .link-btn). Ein ungültiger
+   Passkey trägt die rote Pille - nie grün. */
+.pk-main {
+  align-items: flex-start;
+}
+
+.pk-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pk-del {
+  flex: none;
+  align-self: center;
+  margin-left: 4px;
+  color: var(--crit-text);
+  font-size: 15px;
+}
+
+.pk-reload {
+  margin: -12px 4px 20px;
+  font-size: 15px;
+}
+
+.pk-msg {
+  margin: -12px 4px 16px;
+}
+
+.pk-add {
+  margin-bottom: 24px;
+}
+
+.pk-foot {
+  margin-top: 0;
+}
+
+/* Blatt „Passkey hinzufügen“: Felder wie beim Empfänger, danach der
+   zweite Schritt mit dem Knopf, der create() im Klick ruft. */
+.pk-form,
+.pk-step {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 4px;
+}
+
+.pk-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pk-field-label {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.pk-field-hint,
+.pk-now-sub {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.pk-now {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.pk-now-sub {
+  margin-top: -10px;
+}
+
+.pk-form .msg,
+.pk-step .msg {
+  margin: 0 4px;
+}
+
+.pk-back {
+  align-self: center;
+}
+
 /* Box: Erklärung klappt unter der Zeile auf; Pfeil zeigt dann nach unten.
    Bezeichnungen brechen nur zwischen Wörtern um („Empfängerliste (Box)“),
    lange Werte dürfen mehrzeilig werden. */

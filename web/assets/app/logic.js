@@ -1357,6 +1357,34 @@
     return { title, text: `${who} sofort wieder laut und ${one ? 'bekommt' : 'bekommen'} eine Nachricht: ${impact.names.join(', ')}. „Dauerhaft stumm“ bleibt stumm.` };
   }
 
+  // ---- Passkeys (Einstellungen → Konto → Passkeys, Passkey-Spec §12) -------
+  // Konto eines Passkeys in Worten („Admin-Konto admin“) - nur der Admin
+  // sieht Passkeys beider Konten, nur ihm wird es gezeigt.
+  const passkeyAccount = (e) => `${e && e.role === 'admin' ? 'Admin-Konto' : 'Lese-Konto'}${e && e.user ? ` ${e.user}` : ''}`;
+
+  // Datum ohne Uhrzeit ("07.12.2026").
+  function fmtDate(epoch) {
+    return new Date(epoch * 1000).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: TZ });
+  }
+
+  // „angelegt am …“ und „zuletzt benutzt …“ einer Zeile der Liste.
+  function passkeyDates(e, now) {
+    const created = Number(e && e.created_at) > 0 ? `angelegt am ${fmtDate(Number(e.created_at))}` : 'angelegt: unbekannt';
+    const used = Number(e && e.last_used_at) > 0 ? `zuletzt benutzt ${fmtDayTime(Number(e.last_used_at), now)}` : 'noch nie benutzt';
+    return { created, used };
+  }
+
+  // Frage vor dem Löschen. showAccount: der Admin (sieht beide Konten). Der
+  // Passkey dieser Sitzung: Das Löschen meldet ab.
+  function passkeyDeleteQuestion(e, showAccount) {
+    const who = `„${e.label}“${showAccount ? ` (${passkeyAccount(e)})` : ''}`;
+    return {
+      title: 'Passkey löschen?',
+      text: `Passkey ${who} löschen? Das Gerät mit diesem Passkey kann sich danach nur noch mit Passwort anmelden; Sitzungen über diesen Passkey enden sofort.${
+        e.current ? ' Du wirst dabei abgemeldet.' : ''}`
+    };
+  }
+
   // Frist: mindestens 10 s, bei langen Fragen mehr (bis 25 s) - sonst lief die
   // Zeit ab, bevor man eine der längeren Fragen zu Ende gelesen hatte.
   const ARM_TIMEOUT_MIN_S = 10;
@@ -1408,6 +1436,7 @@
     describeLogEntry, LOG_FILTERS, LOG_STEP, LOG_MAX, LOG_EMPTY, logMatches,
     failReason, whatOf, UNREACHED_MAX_AGE_MS, validateUnreached, validateSendMarker, sendMarkerNote, buildUnreached,
     durationLabel, volWords, recipientView, muteQuestion, alarmQuestion, muteShortenImpact, muteShortenQuestion, armTimeoutFor, expectDemoOf,
-    browserAlertFor
+    browserAlertFor,
+    fmtDate, passkeyAccount, passkeyDates, passkeyDeleteQuestion
   };
 })(typeof window !== 'undefined' ? window : globalThis);
