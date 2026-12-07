@@ -25,7 +25,10 @@ beforeEach(async () => {
 });
 
 // Arten in der Reihenfolge der Oberfläche; outside_watcher nur mit Außen-Wächter.
-const OLD_TYPES = ['box_offline', 'nas_web', 'demo_reminder', 'mute_reminder', 'permanent_mute_reminder', 'login_lockout'];
+// OLD_TYPES: ab Werk an – die alten Arten und passkey_changed (neu, aber an:
+// selten und genau das, was ein Admin erfahren will, Passkey-Spec §11).
+const OLD_TYPES = ['box_offline', 'nas_web', 'demo_reminder', 'mute_reminder', 'permanent_mute_reminder', 'login_lockout',
+  'passkey_changed'];
 const NEW_TYPES = ['login_success', 'mute_changed', 'mute_expired', 'box_restart', 'box_health', 'weekly_report'];
 const LEVELS = ['passive', 'active', 'timeSensitive', 'critical'];
 const LEVEL_TEXT = {
@@ -76,7 +79,7 @@ describe('Liste der Meldungen (notify_list)', () => {
     }
   });
 
-  it('ab Werk: die neuen Arten sind aus, die übrigen an', async () => {
+  it('ab Werk: die neuen Arten sind aus (außer passkey_changed), die übrigen an', async () => {
     const res = await list();
     for (const key of OLD_TYPES) assert.equal(typeOf(res, key).enabled, true, key);
     for (const key of NEW_TYPES) assert.equal(typeOf(res, key).enabled, false, key);

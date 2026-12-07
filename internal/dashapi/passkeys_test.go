@@ -1,0 +1,713 @@
+package dashapi
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"fwalarm/internal/config"
+	"fwalarm/internal/model"
+	"fwalarm/internal/store/storetest"
+	"fwalarm/internal/web"
+	"fwalarm/internal/webauthn"
+	"fwalarm/internal/webauthn/webauthntest"
+)
+
+// Passkeys verwalten über dashboard_api.php (Passkey-Spec §5.2–§5.5, §11):
+// Liste, Optionen der Anlage (mit dem Passwort des eigenen Kontos), Anlage
+// und Löschen – Rolle und Konto immer aus der Sitzung, das Lese-Konto sieht
+// und löscht nur seine eigenen. Der Authenticator ist der aus webauthntest.
+
+const (
+	pkBase       = "https://alarm.example.org"
+	pkAdminPass  = "admin-pass"
+	pkReaderPass = "leser-pass"
+)
+
+var pkRP = webauthn.RP{ID: "alarm.example.org", Origin: pkBase}
+
+var b64 = base64.RawURLEncoding
+
+// pkHashes: bcrypt mit dem kleinsten Aufwand – schnell.
+var pkHashes = sync.OnceValues(func() (admin, reader string) {
+	hash := func(pw string) string {
+		h, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.MinCost)
+		if err != nil {
+			panic(err)
+		}
+		return string(h)
+	}
+	return hash(pkAdminPass), hash(pkReaderPass)
+})
+
+// pkBench: der Prüfstand mit brauchbarer RP und echten Passwort-Hashes –
+// vor dem ersten Anmelden (die Sitzung hängt an den Hashes).
+func pkBench(t *testing.T) *bench {
+	t.Helper()
+	return pkBenchOn(t, storetest.New())
+}
+
+func pkBenchOn(t *testing.T, f *storetest.FaultFS) *bench {
+	t.Helper()
+	b := newBenchOn(t, f)
+	admin, reader := pkHashes()
+	b.setCfg(func(c *config.Config) {
+		c.PublicBaseURL = pkBase
+		c.DashboardPasswordHash, c.DashboardReadonlyPasswordHash = admin, reader
+	})
+	return b
+}
+
+// pkAnswer: Status und gelesener Rumpf einer Antwort.
+type pkAnswer struct {
+	code int
+	raw  string
+	v    map[string]any
+}
+
+func (a pkAnswer) str(key string) string { s, _ := a.v[key].(string); return s }
+
+// pkDo: ein POST an dashboard_api.php; schläft die Aktion (1 s Pause nach
+// einem falschen Passwort), wird die gestellte Uhr weitergestellt.
+func (p person) pkDo(kv ...string) pkAnswer {
+	p.b.t.Helper()
+	form := url.Values{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		form.Set(kv[i], kv[i+1])
+	}
+	return p.b.pkServe(req("POST", "", form, p.cookie, [2]string{"X-CSRF-Token", p.csrf}))
+}
+
+func (b *bench) pkServe(r *http.Request) pkAnswer {
+	b.t.Helper()
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.h(rec, r)
+	}()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case <-done:
+			a := pkAnswer{code: rec.Code, raw: rec.Body.String()}
+			if err := json.Unmarshal(rec.Body.Bytes(), &a.v); err != nil {
+				b.t.Fatalf("keine JSON-Antwort: %d %s", rec.Code, a.raw)
+			}
+			return a
+		case <-deadline:
+			b.t.Fatal("dashboard_api.php antwortet nicht")
+		case <-time.After(time.Millisecond):
+			if b.clk.Pending() > 0 {
+				b.clk.Advance(time.Second)
+			}
+		}
+	}
+}
+
+// pkList: die Antwort von passkey_list.
+func (p person) pkList() pkAnswer {
+	p.b.t.Helper()
+	return p.b.pkServe(req("GET", "action=passkey_list", nil, p.cookie))
+}
+
+// pkListed: die Einträge von passkey_list.
+func (p person) pkListed() []map[string]any {
+	p.b.t.Helper()
+	a := p.pkList()
+	if a.code != 200 || a.v["ok"] != true {
+		p.b.t.Fatalf("passkey_list: %d %s", a.code, a.raw)
+	}
+	var out []map[string]any
+	for _, e := range a.v["passkeys"].([]any) {
+		out = append(out, e.(map[string]any))
+	}
+	return out
+}
+
+// pkOptions holt die Optionen der Anlage; liefert die Antwort und publicKey.
+func (p person) pkOptions(label, password string) (pkAnswer, map[string]any) {
+	p.b.t.Helper()
+	a := p.pkDo("action", "passkey_register_options", "label", label, "password", password)
+	pk, _ := a.v["publicKey"].(map[string]any)
+	return a, pk
+}
+
+// pkRegister schickt die Anlage mit auth für challenge.
+func (p person) pkRegister(auth *webauthntest.Authenticator, label, challenge string, mut ...webauthntest.Mutation) pkAnswer {
+	p.b.t.Helper()
+	in := auth.Register(pkRP, challenge, mut...)
+	return p.pkDo("action", "passkey_register", "label", label,
+		"client_data", b64.EncodeToString(in.ClientDataJSON), "attestation_object", b64.EncodeToString(in.AttestationObject))
+}
+
+// pkKey: ein angelegter Passkey – Authenticator, id und Handle des Kontos.
+type pkKey struct {
+	auth   *webauthntest.Authenticator
+	id     string
+	handle []byte
+}
+
+// pkAdd legt über Optionen und Anlage einen Passkey an.
+func (p person) pkAdd(label, password string) pkKey {
+	p.b.t.Helper()
+	a, pk := p.pkOptions(label, password)
+	if a.code != 200 || pk == nil {
+		p.b.t.Fatalf("Optionen: %d %s", a.code, a.raw)
+	}
+	handle, err := b64.DecodeString(pk["user"].(map[string]any)["id"].(string))
+	if err != nil {
+		p.b.t.Fatal(err)
+	}
+	auth := webauthntest.New(webauthn.AlgES256)
+	r := p.pkRegister(auth, label, pk["challenge"].(string))
+	if r.code != 200 || r.v["ok"] != true || r.str("id") == "" {
+		p.b.t.Fatalf("Anlage: %d %s", r.code, r.raw)
+	}
+	return pkKey{auth: auth, id: r.str("id"), handle: handle}
+}
+
+// pkLogin meldet über index.php mit dem Passkey k an und liefert die
+// Sitzung als person (CSRF aus dem Status).
+func (b *bench) pkLogin(k pkKey) person {
+	b.t.Helper()
+	index := web.SecurityHeaders(b.c, web.IndexHandler(b.c))
+	post := func(form url.Values) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/index.php", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.RemoteAddr = "192.0.2.9:40000"
+		rec := httptest.NewRecorder()
+		index(rec, r)
+		return rec
+	}
+	var opts struct {
+		PublicKey struct {
+			Challenge string `json:"challenge"`
+		} `json:"publicKey"`
+	}
+	rec := post(url.Values{"action": {"passkey_options"}})
+	if err := json.Unmarshal(rec.Body.Bytes(), &opts); rec.Code != 200 || err != nil {
+		b.t.Fatalf("Optionen der Anmeldung: %d %s", rec.Code, rec.Body.String())
+	}
+	in := k.auth.Assert(pkRP, opts.PublicKey.Challenge, k.handle)
+	rec = post(url.Values{"action": {"passkey_login"},
+		"id": {b64.EncodeToString(in.CredentialID)}, "client_data": {b64.EncodeToString(in.ClientDataJSON)},
+		"authenticator_data": {b64.EncodeToString(in.AuthenticatorData)}, "signature": {b64.EncodeToString(in.Signature)},
+		"user_handle": {b64.EncodeToString(in.UserHandle)}})
+	if rec.Code != 200 {
+		b.t.Fatalf("Anmeldung mit Passkey: %d %s", rec.Code, rec.Body.String())
+	}
+	cookie := ""
+	for _, ck := range rec.Result().Cookies() {
+		if ck.Name == "boss925_dashboard" {
+			cookie = ck.Value
+		}
+	}
+	var st struct {
+		CSRF string `json:"csrf"`
+	}
+	if err := json.Unmarshal([]byte(b.statusOf(cookie)), &st); err != nil || st.CSRF == "" {
+		b.t.Fatalf("Status der Passkey-Sitzung: %v", err)
+	}
+	return person{b, cookie, st.CSRF}
+}
+
+// alive: Die Sitzung gilt noch (status 200 statt 401).
+func (p person) alive() bool {
+	p.b.t.Helper()
+	return p.b.serve(req("GET", "action=status", nil, p.cookie)).Code == 200
+}
+
+// pkFill legt n Passkeys für role direkt in der Ablage an (gültig mit den
+// Zugangsdaten von jetzt, außer stale).
+func (b *bench) pkFill(role string, n int, stale bool) []model.Passkey {
+	b.t.Helper()
+	cfg := b.cfg.Load()
+	stamp := cfg.AuthStamp(role)
+	if stale {
+		stamp = "alter-stempel"
+	}
+	user := cfg.DashboardReadonlyUser
+	if role == "admin" {
+		user = cfg.DashboardUser
+	}
+	var made []model.Passkey
+	err := b.c.Store.UpdatePasskeys(b.t.Context(), func(d *model.Passkeys) error {
+		random := make([]byte, 32)
+		_, _ = rand.Read(random)
+		d.EnsureHandle(role, random)
+		for range n {
+			cred := make([]byte, 32)
+			_, _ = rand.Read(cred)
+			e := model.Passkey{ID: model.NewPasskeyID(), Role: role, User: user, Label: "Gerät",
+				CredentialID: b64.EncodeToString(cred), Alg: -7, PublicKey: b64.EncodeToString([]byte("spki")),
+				AuthStamp: stamp, CreatedAt: t0.Unix()}
+			if err := d.Add(e); err != nil {
+				return err
+			}
+			made = append(made, e)
+		}
+		return nil
+	}, nil)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return made
+}
+
+// stored: die gespeicherten Passkeys.
+func (b *bench) stored() []model.Passkey {
+	pks, _ := b.c.Store.Passkeys()
+	return pks.Entries
+}
+
+func (b *bench) loginTries() int {
+	return b.c.Store.Runtime().Throttle.Login["192.0.2.1"].Count
+}
+
+func wantCode(t *testing.T, a pkAnswer, status int, code string) {
+	t.Helper()
+	if a.code != status || a.v["ok"] != false || a.str("code") != code {
+		t.Errorf("Antwort %d %s, erwartet %d code=%s", a.code, a.raw, status, code)
+	}
+}
+
+// Die Optionen verlangen einen gültigen Namen (kostet keinen Versuch) und das
+// Passwort des eigenen Kontos (zählt in der Bremse login); falsch → 403,
+// gesperrt → 429. Angelegt wird dabei nichts außer dem Handle des Kontos.
+func TestPasskeyRegisterOptionsPassword(t *testing.T) {
+	b := pkBench(t)
+	b.setCfg(func(c *config.Config) { c.LoginMaxFailures = 2 })
+	admin := b.admin()
+
+	for _, label := range []string{"", strings.Repeat("x", 41), "a\x01b"} {
+		a, _ := admin.pkOptions(label, pkAdminPass)
+		wantCode(t, a, 400, "label")
+	}
+	if n := b.loginTries(); n != 0 {
+		t.Errorf("ungültiger Name zählt %d Versuche", n)
+	}
+
+	before := b.clk.Now()
+	a, _ := admin.pkOptions("iPhone", "falsch")
+	wantCode(t, a, 403, "password")
+	if b.loginTries() != 1 {
+		t.Errorf("falsches Passwort: %d gezählt", b.loginTries())
+	}
+	if got := b.clk.Now().Sub(before); got != time.Second {
+		t.Errorf("Pause %v", got)
+	}
+	// Das Passwort des anderen Kontos gilt nicht.
+	a, _ = admin.pkOptions("iPhone", pkReaderPass)
+	wantCode(t, a, 403, "password")
+	pks, _ := b.c.Store.Passkeys()
+	if len(pks.Accounts) != 0 || len(pks.Entries) != 0 {
+		t.Errorf("angelegt: %+v", pks)
+	}
+	a, _ = admin.pkOptions("iPhone", pkAdminPass)
+	wantCode(t, a, 429, "blocked")
+}
+
+// Die Optionen der Anlage (§5.2): RP, Konto mit Handle, ES256 und RS256,
+// auffindbar und bestätigt, keine Attestierung; ausgeschlossen werden nur
+// die GÜLTIGEN Passkeys des eigenen Kontos. Der Handle bleibt.
+func TestPasskeyRegisterOptions(t *testing.T) {
+	b := pkBench(t)
+	valid := b.pkFill("admin", 1, false)[0]
+	b.pkFill("admin", 1, true)
+	pks, _ := b.c.Store.Passkeys()
+	handle := pks.Accounts["admin"].Handle
+
+	// Lese-Konto: Der Handle entsteht bei den ersten Optionen und bleibt;
+	// displayName „(Lese-Konto)“; nichts vom Admin ausgeschlossen.
+	reader := b.reader()
+	_, pk := reader.pkOptions("Handy", pkReaderPass)
+	user := pk["user"].(map[string]any)
+	if user["name"] != "leser" || user["displayName"] != "Alarm-Wächter (Lese-Konto)" {
+		t.Errorf("Lese-Konto: %v", user)
+	}
+	if ex := pk["excludeCredentials"].([]any); len(ex) != 0 {
+		t.Errorf("Lese-Konto schließt aus: %v", ex)
+	}
+	first := user["id"].(string)
+	_, pk = reader.pkOptions("Handy", pkReaderPass)
+	if pk["user"].(map[string]any)["id"] != first {
+		t.Error("Handle des Lese-Kontos gewechselt")
+	}
+	pks, _ = b.c.Store.Passkeys()
+	if pks.Accounts["readonly"].Handle != first || pks.Accounts["admin"].Handle != handle || len(pks.Entries) != 2 {
+		t.Errorf("Ablage: %+v", pks)
+	}
+	theirs := b.pkFill("readonly", 1, false)[0]
+	_, pk = reader.pkOptions("Handy", pkReaderPass)
+	if ex := pk["excludeCredentials"].([]any); len(ex) != 1 || ex[0].(map[string]any)["id"] != theirs.CredentialID {
+		t.Errorf("Lese-Konto schließt aus: %v", ex)
+	}
+
+	admin := b.admin()
+	a, pk := admin.pkOptions("iPhone", pkAdminPass)
+	if a.code != 200 || a.v["ok"] != true {
+		t.Fatalf("%d %s", a.code, a.raw)
+	}
+	challenge := pk["challenge"].(string)
+	want := `{"ok":true,"publicKey":{"rp":{"id":"alarm.example.org","name":"Alarm-Wächter"},` +
+		`"user":{"id":"` + handle + `","name":"admin","displayName":"Alarm-Wächter (Admin)"},` +
+		`"challenge":"` + challenge + `",` +
+		`"pubKeyCredParams":[{"type":"public-key","alg":-7},{"type":"public-key","alg":-257}],` +
+		`"timeout":120000,"excludeCredentials":[{"type":"public-key","id":"` + valid.CredentialID + `"}],` +
+		`"authenticatorSelection":{"residentKey":"required","requireResidentKey":true,"userVerification":"required"},` +
+		`"attestation":"none"}}`
+	if a.raw != phpText(want) {
+		t.Errorf("Optionen\n%s\nerwartet\n%s", a.raw, phpText(want))
+	}
+	if b.loginTries() != 0 {
+		t.Errorf("richtiges Passwort zählt %d", b.loginTries())
+	}
+}
+
+// Anlegen (ES256): gelistet, im Verlauf (nur für den Admin, Credential
+// maskiert) und als Meldung an den Admin; die Challenge gilt einmal.
+func TestPasskeyRegister(t *testing.T) {
+	b := pkBench(t)
+	admin := b.admin()
+	_, pk := admin.pkOptions("iPhone", pkAdminPass)
+	challenge := pk["challenge"].(string)
+	auth := webauthntest.New(webauthn.AlgES256)
+
+	// Eine gescheiterte Prüfung: 400, nichts gespeichert, die Challenge
+	// bleibt gültig.
+	a := admin.pkRegister(auth, "iPhone", challenge, func(p *webauthntest.Parts) { p.Flags &^= webauthntest.FlagUV })
+	wantCode(t, a, 400, "passkey_invalid")
+	a = admin.pkRegister(auth, "", challenge)
+	wantCode(t, a, 400, "label")
+	if len(b.stored()) != 0 {
+		t.Fatal("trotz Fehlschlag gespeichert")
+	}
+
+	in := auth.Register(pkRP, challenge)
+	form := []string{"action", "passkey_register", "label", "iPhone",
+		"client_data", b64.EncodeToString(in.ClientDataJSON), "attestation_object", b64.EncodeToString(in.AttestationObject)}
+	a = admin.pkDo(form...)
+	if a.code != 200 || a.v["ok"] != true || len(a.v) != 2 {
+		t.Fatalf("Anlage: %d %s", a.code, a.raw)
+	}
+	id := a.str("id")
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Meldung endet nicht")
+	}
+
+	st := b.stored()
+	cred := b64.EncodeToString(auth.CredentialID())
+	if len(st) != 1 || st[0].ID != id || st[0].Role != "admin" || st[0].User != "admin" || st[0].Label != "iPhone" ||
+		st[0].CredentialID != cred || st[0].Alg != -7 || st[0].AuthStamp != b.cfg.Load().AuthStamp("admin") ||
+		st[0].CreatedAt != t0.Unix() || st[0].LastUsedAt != 0 ||
+		st[0].ClientDataJSON != b64.EncodeToString(in.ClientDataJSON) ||
+		st[0].AttestationObject != b64.EncodeToString(in.AttestationObject) {
+		t.Errorf("gespeichert: %+v", st)
+	}
+
+	listed := admin.pkListed()
+	wantList := `{"ok":true,"enabled":true,"limit":20,"passkeys":[{"id":"` + id + `","role":"admin","user":"admin",` +
+		`"label":"iPhone","created_at":` + jsonInt(t0.Unix()) + `,"last_used_at":0,"valid":true,"current":false}]}`
+	if got := admin.pkList().raw; got != wantList || len(listed) != 1 {
+		t.Errorf("Liste\n%s\nerwartet\n%s", got, wantList)
+	}
+
+	ev := b.events(model.EvPasskeyAdded)
+	if len(ev) != 1 || ev[0].Str("by") != "admin" || ev[0].Str("account") != "admin" || ev[0].Str("label") != "iPhone" ||
+		ev[0].Str("credential") != cred[:6]+"…" {
+		t.Errorf("Verlauf: %v", ev)
+	}
+	for _, e := range ev {
+		raw, _ := json.Marshal(e)
+		for _, secret := range []string{cred, st[0].PublicKey, b64.EncodeToString(in.AttestationObject)} {
+			if strings.Contains(string(raw), secret) {
+				t.Errorf("Verlauf nennt %q", secret)
+			}
+		}
+	}
+	// Im Verlauf nur für den Admin.
+	logOf := func(p person) string {
+		return b.serve(req("GET", "action=log_view&filter=system", nil, p.cookie)).Body.String()
+	}
+	if got := logOf(admin); !strings.Contains(got, `"event":"passkey_added"`) || !strings.Contains(got, `"credential":"`+cred[:6]) {
+		t.Errorf("Verlauf des Admins: %s", got)
+	}
+	if got := logOf(b.reader()); strings.Contains(got, "passkey_") {
+		t.Errorf("Verlauf des Lese-Kontos: %s", got)
+	}
+
+	reqs := b.barkTake()
+	if len(reqs) != 1 || reqs[0].Key != "statuskey01" ||
+		!strings.HasSuffix(reqs[0].Fields.Get("body"), "Passkey 'iPhone' fuer Admin angelegt (von admin).") ||
+		reqs[0].Fields.Get("level") != "passive" {
+		t.Errorf("Bark: %+v", reqs)
+	}
+
+	// Dieselbe Anlage noch einmal: Die Challenge ist verbraucht.
+	wantCode(t, admin.pkDo(form...), 400, "passkey_invalid")
+	// Derselbe Authenticator mit neuer Challenge: schon vergeben.
+	_, pk = admin.pkOptions("iPhone", pkAdminPass)
+	wantCode(t, admin.pkRegister(auth, "iPhone 2", pk["challenge"].(string)), 409, "passkey_exists")
+	if len(b.stored()) != 1 {
+		t.Errorf("%d gespeichert", len(b.stored()))
+	}
+}
+
+func jsonInt(n int64) string {
+	raw, _ := json.Marshal(n)
+	return string(raw)
+}
+
+// Die Challenge der Anlage gehört zu EINER Sitzung (und Rolle): Eine aus einer
+// anderen Sitzung – auch desselben Kontos – oder eine der Anmeldung gilt
+// nicht (§13).
+func TestPasskeyRegisterChallengeBinding(t *testing.T) {
+	b := pkBench(t)
+	one, two, reader := b.admin(), b.admin(), b.reader()
+	_, pk := one.pkOptions("iPhone", pkAdminPass)
+	challenge := pk["challenge"].(string)
+	auth := webauthntest.New(webauthn.AlgES256)
+	wantCode(t, two.pkRegister(auth, "iPhone", challenge), 400, "passkey_invalid")
+	wantCode(t, reader.pkRegister(auth, "iPhone", challenge), 400, "passkey_invalid")
+	// Eine Challenge der Anmeldung (index.php) taugt nicht für die Anlage.
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/index.php", strings.NewReader("action=passkey_options"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	web.IndexHandler(b.c)(rec, r)
+	var opts struct {
+		PublicKey struct {
+			Challenge string `json:"challenge"`
+		} `json:"publicKey"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &opts); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, one.pkRegister(auth, "iPhone", opts.PublicKey.Challenge), 400, "passkey_invalid")
+	if len(b.stored()) != 0 {
+		t.Fatal("gespeichert")
+	}
+	// Mit der eigenen Sitzung gilt sie.
+	if a := one.pkRegister(auth, "iPhone", challenge); a.code != 200 {
+		t.Errorf("eigene Sitzung: %d %s", a.code, a.raw)
+	}
+}
+
+// Höchstens 20 Passkeys je Konto (§5.4): Die Optionen lehnen schon ab (vor
+// dem Passwort), und die Anlage noch einmal, wenn es inzwischen voll wurde.
+// Das andere Konto ist davon unberührt.
+func TestPasskeyLimit(t *testing.T) {
+	b := pkBench(t)
+	b.pkFill("admin", model.MaxPasskeysPerAccount-1, false)
+	admin := b.admin()
+	_, pk := admin.pkOptions("Nr. 20", pkAdminPass)
+	b.pkFill("admin", 1, true) // ungültige zählen mit
+	a, _ := admin.pkOptions("Nr. 21", pkAdminPass)
+	wantCode(t, a, 409, "passkey_limit")
+	wantCode(t, admin.pkRegister(webauthntest.New(webauthn.AlgES256), "Nr. 20", pk["challenge"].(string)), 409, "passkey_limit")
+	if n := len(b.stored()); n != model.MaxPasskeysPerAccount {
+		t.Errorf("%d gespeichert", n)
+	}
+	if b.loginTries() != 0 {
+		t.Errorf("%d Versuche gezählt", b.loginTries())
+	}
+	b.reader().pkAdd("Handy", pkReaderPass)
+}
+
+// Das Lese-Konto legt seine eigenen an, sieht und löscht nur diese; eine
+// fremde id ist wie eine unbekannte 404 (§5.3). Der Admin sieht beide Konten
+// und löscht auch die des Lese-Kontos – dessen Sitzungen mit diesem Passkey
+// enden.
+func TestPasskeyScope(t *testing.T) {
+	b := pkBench(t)
+	admin, reader := b.admin(), b.reader()
+	mine := admin.pkAdd("iPhone", pkAdminPass)
+	theirs := reader.pkAdd("Handy", pkReaderPass)
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Meldungen enden nicht")
+	}
+	b.barkTake()
+	if st := b.stored(); len(st) != 2 || st[1].Role != "readonly" || st[1].User != "leser" ||
+		st[1].AuthStamp != b.cfg.Load().AuthStamp("readonly") {
+		t.Fatalf("gespeichert: %+v", st)
+	}
+
+	ids := func(p person) []string {
+		var out []string
+		for _, e := range p.pkListed() {
+			out = append(out, e["id"].(string)+"/"+e["role"].(string))
+		}
+		return out
+	}
+	if got := ids(reader); !slices.Equal(got, []string{theirs.id + "/readonly"}) {
+		t.Errorf("Lese-Konto sieht %v", got)
+	}
+	if got := ids(admin); !slices.Equal(got, []string{mine.id + "/admin", theirs.id + "/readonly"}) {
+		t.Errorf("Admin sieht %v", got)
+	}
+
+	foreign := reader.pkDo("action", "passkey_delete", "id", mine.id)
+	unknown := reader.pkDo("action", "passkey_delete", "id", "0123456789abcdef")
+	wantCode(t, foreign, 404, "not_found")
+	if foreign.raw != unknown.raw || foreign.code != unknown.code {
+		t.Errorf("fremd %s, unbekannt %s", foreign.raw, unknown.raw)
+	}
+	if len(b.stored()) != 2 || len(b.events(model.EvPasskeyRemoved)) != 0 {
+		t.Fatal("fremder Passkey gelöscht")
+	}
+
+	// Eine Sitzung des Lese-Kontos mit seinem Passkey; der Admin löscht ihn.
+	session := b.pkLogin(theirs)
+	if got := session.pkListed(); len(got) != 1 || got[0]["current"] != true {
+		t.Errorf("current: %v", got)
+	}
+	a := admin.pkDo("action", "passkey_delete", "id", theirs.id)
+	if a.code != 200 || a.raw != `{"ok":true,"ended_own_session":false}` {
+		t.Errorf("Löschen: %d %s", a.code, a.raw)
+	}
+	if session.alive() {
+		t.Error("Sitzung des gelöschten Passkeys lebt")
+	}
+	if !reader.alive() || !admin.alive() {
+		t.Error("Passwort-Sitzungen beendet")
+	}
+	if !b.c.Bg.Wait(10 * time.Second) {
+		t.Fatal("Meldung endet nicht")
+	}
+	ev := b.events(model.EvPasskeyRemoved)
+	if len(ev) != 1 || ev[0].Str("by") != "admin" || ev[0].Str("account") != "readonly" || ev[0].Str("label") != "Handy" ||
+		ev[0].Str("credential") != b64.EncodeToString(theirs.auth.CredentialID())[:6]+"…" {
+		t.Errorf("Verlauf: %v", ev)
+	}
+	if reqs := b.barkTake(); len(reqs) != 1 ||
+		!strings.HasSuffix(reqs[0].Fields.Get("body"), "Passkey 'Handy' fuer Lese-Konto entfernt (von admin).") {
+		t.Errorf("Bark: %+v", reqs)
+	}
+	wantCode(t, admin.pkDo("action", "passkey_delete", "id", theirs.id), 404, "not_found")
+}
+
+// Wer den Passkey seiner eigenen Sitzung löscht, ist danach abgemeldet
+// (ended_own_session); das Lese-Konto darf seine eigenen löschen.
+func TestPasskeyDeleteOwn(t *testing.T) {
+	b := pkBench(t)
+	reader := b.reader()
+	k := reader.pkAdd("Handy", pkReaderPass)
+	session := b.pkLogin(k)
+	a := session.pkDo("action", "passkey_delete", "id", k.id)
+	if a.code != 200 || a.raw != `{"ok":true,"ended_own_session":true}` {
+		t.Errorf("%d %s", a.code, a.raw)
+	}
+	if session.alive() || len(b.stored()) != 0 {
+		t.Error("nicht gelöscht oder Sitzung lebt")
+	}
+	if !reader.alive() {
+		t.Error("Passwort-Sitzung beendet")
+	}
+}
+
+// Passkeys aus (keine brauchbare public_base_url): Liste leer mit
+// enabled=false, alles andere 409 passkey_off – nichts gezählt.
+func TestPasskeyActionsOff(t *testing.T) {
+	b := pkBench(t)
+	b.pkFill("admin", 1, false)
+	b.setCfg(func(c *config.Config) { c.PublicBaseURL = "http://192.0.2.5/" })
+	admin := b.admin()
+	if a := admin.pkList(); a.code != 200 || a.raw != `{"ok":true,"enabled":false,"limit":20,"passkeys":[]}` {
+		t.Errorf("Liste: %d %s", a.code, a.raw)
+	}
+	a, _ := admin.pkOptions("iPhone", pkAdminPass)
+	wantCode(t, a, 409, "passkey_off")
+	wantCode(t, admin.pkRegister(webauthntest.New(webauthn.AlgES256), "iPhone", strings.Repeat("A", 56)), 409, "passkey_off")
+	wantCode(t, admin.pkDo("action", "passkey_delete", "id", b.stored()[0].ID), 409, "passkey_off")
+	if b.loginTries() != 0 || len(b.stored()) != 1 {
+		t.Error("gezählt oder gelöscht")
+	}
+}
+
+// passkeys.json nicht lesbar: Passkeys aus für diesen Lauf – auch dann 409.
+func TestPasskeyActionsStoreOff(t *testing.T) {
+	f := storetest.New()
+	f.Put(filepath.Join(benchDir, "passkeys.json"), []byte("{kaputt"))
+	b := pkBenchOn(t, f)
+	admin := b.admin()
+	if a := admin.pkList(); a.raw != `{"ok":true,"enabled":false,"limit":20,"passkeys":[]}` {
+		t.Errorf("Liste: %s", a.raw)
+	}
+	a, _ := admin.pkOptions("iPhone", pkAdminPass)
+	wantCode(t, a, 409, "passkey_off")
+}
+
+// Notbetrieb: Die Liste bleibt lesbar; anlegen und löschen gehen nicht –
+// die Antwort ist die bekannte des Notbetriebs, kein Versuch gezählt.
+func TestPasskeyActionsEmergency(t *testing.T) {
+	f := storetest.New()
+	f.Put(filepath.Join(benchDir, "state.json"), []byte("{kaputt"))
+	b := pkBenchOn(t, f)
+	if !b.c.Store.Emergency() {
+		t.Fatal("kein Notbetrieb")
+	}
+	admin := b.admin()
+	if a := admin.pkList(); a.raw != `{"ok":true,"enabled":true,"limit":20,"passkeys":[]}` {
+		t.Errorf("Liste: %s", a.raw)
+	}
+	emergency := phpText(`{"ok":false,"message":"Fehler: Notbetrieb – die Empfängerliste ist nicht lesbar, Änderungen sind gerade nicht möglich. Ausweg: Sicherung zurückspielen (server/README.md)."}`)
+	for _, a := range []pkAnswer{
+		admin.pkDo("action", "passkey_register_options", "label", "iPhone", "password", pkAdminPass),
+		admin.pkRegister(webauthntest.New(webauthn.AlgES256), "iPhone", strings.Repeat("A", 56)),
+		admin.pkDo("action", "passkey_delete", "id", "0123456789abcdef"),
+	} {
+		if a.code != 200 || a.raw != emergency {
+			t.Errorf("%d %s", a.code, a.raw)
+		}
+	}
+	if b.loginTries() != 0 {
+		t.Errorf("%d gezählt", b.loginTries())
+	}
+}
+
+// Eine abgelehnte Anlage steht mit dem Namen der Prüfung im Journal – nie
+// mit Schlüssel oder Credential.
+func TestPasskeyRegisterJournal(t *testing.T) {
+	b := pkBench(t)
+	var journal bytes.Buffer
+	var mu sync.Mutex
+	b.c.Log = slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return journal.Write(p)
+	}), nil))
+	admin := b.admin()
+	_, pk := admin.pkOptions("iPhone", pkAdminPass)
+	auth := webauthntest.New(webauthn.AlgES256)
+	wantCode(t, admin.pkRegister(auth, "iPhone", pk["challenge"].(string), func(p *webauthntest.Parts) {
+		p.ClientData["origin"] = "https://evil.example.org"
+	}), 400, "passkey_invalid")
+	wantCode(t, admin.pkDo("action", "passkey_register", "label", "iPhone", "client_data", "a=", "attestation_object", "AA"),
+		400, "passkey_invalid")
+	mu.Lock()
+	got := journal.String()
+	mu.Unlock()
+	if !strings.Contains(got, "pruefung=origin") || !strings.Contains(got, "pruefung=formField") {
+		t.Errorf("Journal: %s", got)
+	}
+	if strings.Contains(got, b64.EncodeToString(auth.CredentialID())) {
+		t.Error("Journal nennt die Credential")
+	}
+}
+
+type writerFunc func(p []byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

@@ -1001,6 +1001,17 @@
           : mk(`Meldungen an den Admin, ${entry.label} – ${entry.option}: ${entry.value}${who}`, '', 'settings');
       case 'setting_changed':
         return mk(`Einstellung „${entry.label}“: ${entry.value}${who}`, '', 'settings');
+      case 'passkey_added':
+      case 'passkey_removed': {
+        // Passkeys zum Anmelden (nur der Admin sieht sie im Verlauf); account
+        // ist das Konto, dem der Passkey gehört, by wer ihn angelegt bzw.
+        // gelöscht hat.
+        const admin = entry.account === 'admin';
+        const by = entry.by ? ` (von ${entry.by})` : '';
+        return entry.event === 'passkey_added'
+          ? mk(`Passkey „${entry.label}“ für ${admin ? 'Admin' : 'das Lese-Konto'} angelegt${by}`, 'ok', 'add')
+          : mk(`Passkey „${entry.label}“ ${admin ? 'des Admins' : 'des Lese-Kontos'} entfernt${by}`, '', 'remove');
+      }
       // *_started wird VOR dem Versand geschrieben: Steht danach kein
       // Abschluss-Eintrag (nas_alarm/false_alarm) im Verlauf, ist der Versand
       // abgebrochen - wichtig nach einer "Antwort unklar"-Meldung.

@@ -31,7 +31,8 @@ func TestCommandFields(t *testing.T) {
 	}
 }
 
-// Eine Konstante je Ereignis der PHP-Fassung (34), plus die zwei neuen.
+// Eine Konstante je Ereignis der PHP-Fassung (34), plus die zwei neuen des
+// Go-Servers und die zwei der Passkeys.
 func TestEvents(t *testing.T) {
 	seen := map[string]bool{}
 	for _, ev := range AllEvents {
@@ -40,10 +41,10 @@ func TestEvents(t *testing.T) {
 		}
 		seen[ev] = true
 	}
-	if len(AllEvents) != 36 {
-		t.Errorf("%d Ereignisse statt 34 + 2", len(AllEvents))
+	if len(AllEvents) != 38 {
+		t.Errorf("%d Ereignisse statt 34 + 2 + 2", len(AllEvents))
 	}
-	if !seen[EvStateRewound] || !seen[EvSendInterrupted] {
+	if !seen[EvStateRewound] || !seen[EvSendInterrupted] || !seen[EvPasskeyAdded] || !seen[EvPasskeyRemoved] {
 		t.Error("die neuen Ereignisse fehlen")
 	}
 }

@@ -16,6 +16,7 @@ func TestActionTable(t *testing.T) {
 		{"log_view", false, false, false},
 		{"notify_list", false, false, true},
 		{"settings_list", false, false, true},
+		{"passkey_list", false, false, false},
 		{"enqueue", true, true, true},
 		{"cancel", true, true, true},
 		{"demo_set", true, true, true},
@@ -34,9 +35,12 @@ func TestActionTable(t *testing.T) {
 		{"notify_test", true, true, true},
 		{"alarm", true, true, true},
 		{"false_alarm", true, true, true},
+		{"passkey_register_options", true, true, false},
+		{"passkey_register", true, true, false},
+		{"passkey_delete", true, true, false},
 	}
-	if len(table) != 23 || len(want) != 23 {
-		t.Fatalf("%d Aktionen in der Tabelle, erwartet 23", len(table))
+	if len(table) != 27 || len(want) != 27 {
+		t.Fatalf("%d Aktionen in der Tabelle, erwartet 27", len(table))
 	}
 	for i, w := range want {
 		if table[i] != w {

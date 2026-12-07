@@ -168,4 +168,17 @@ var Events = map[string]Event{
 	model.EvSendInterrupted: {Cat: catAlarm, Core: true, Fields: []Field{
 		str("kind", "kind"), num("started_at", "started_at"), optional(flag("demo", "demo")),
 	}},
+
+	// Passkeys (Passkey-Spec §11) – nur für den Admin: wer (by), welches
+	// Konto (admin | readonly), Name und die Credential-ID nur maskiert
+	// (model.MaskCredential); nie Handle oder Schlüssel.
+	model.EvPasskeyAdded:   passkey(),
+	model.EvPasskeyRemoved: passkey(),
+}
+
+// passkey: ein Passkey wurde angelegt oder entfernt.
+func passkey() Event {
+	return Event{Cat: catSystem, Admin: true, Fields: []Field{
+		fieldBy, str("account", "account"), fieldLabel, str("credential", "credential"),
+	}}
 }

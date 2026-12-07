@@ -978,5 +978,77 @@
         "default": null
       }
     ]
+  },
+  {
+    "event": "passkey_added",
+    "cat": "system",
+    "core": false,
+    "admin": true,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "account",
+        "type": "str",
+        "path": "account",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "credential",
+        "type": "str",
+        "path": "credential",
+        "optional": false,
+        "default": null
+      }
+    ]
+  },
+  {
+    "event": "passkey_removed",
+    "cat": "system",
+    "core": false,
+    "admin": true,
+    "fields": [
+      {
+        "name": "by",
+        "type": "str",
+        "path": "by",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "account",
+        "type": "str",
+        "path": "account",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "label",
+        "type": "str",
+        "path": "label",
+        "optional": false,
+        "default": null
+      },
+      {
+        "name": "credential",
+        "type": "str",
+        "path": "credential",
+        "optional": false,
+        "default": null
+      }
+    ]
   }
 ]

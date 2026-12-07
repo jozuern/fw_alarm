@@ -22,6 +22,11 @@ import (
 // des Browsers und meldet an – mit demselben Schluss wie das Passwort
 // (finishLogin). Antworten sind JSON; abgelehnte nennen nur den code (§5.5),
 // nie die Prüfung, ein Konto oder einen Passkey.
+//
+// Dazu die Bausteine der Anlage für dashboard_api.php (Passkey-Spec §5.2):
+// Optionen (RegisterOptions), Felder (RegistrationFields) und die an die
+// Sitzung gebundene Challenge (RegisterChallengeOK,
+// ConsumeRegisterChallenge).
 
 // Codes der Antworten (Passkey-Spec §5.5).
 const (
@@ -65,13 +70,13 @@ var passkeyFields = []struct {
 // war – dann wird nichts geschrieben.
 var errPasskeyGone = errors.New("Passkey inzwischen gelöscht")
 
-// passkeysOn: Passkeys sind möglich – die RP aus public_base_url der
+// PasskeysOn: Passkeys sind möglich – die RP aus public_base_url der
 // Fassung cfg ist brauchbar (Passkey-Spec §9) UND passkeys.json war beim
 // Start lesbar (§8.1). Liefert die RP und den Schnappschuss der Passkeys.
 // Auch im Notbetrieb an (Anmelden geht, nur gesichert wird nichts). Der
 // Aufrufer gibt die Fassung mit, damit RP, Gültigkeit der Einträge und
 // Sitzung aus EINER Fassung kommen.
-func passkeysOn(c *core.Core, cfg *config.Config) (config.PasskeyRP, *model.Passkeys, bool) {
+func PasskeysOn(c *core.Core, cfg *config.Config) (config.PasskeyRP, *model.Passkeys, bool) {
 	rp, ok := cfg.PasskeyRP()
 	if !ok {
 		return config.PasskeyRP{}, nil, false
@@ -96,7 +101,7 @@ func passkeyRefused(w http.ResponseWriter, status int, code string) {
 // 429, damit die Seite es gleich sagt.
 func PasskeyOptions(c *core.Core, w http.ResponseWriter, r *http.Request) {
 	cfg := c.Cfg()
-	rp, _, on := passkeysOn(c, cfg)
+	rp, _, on := PasskeysOn(c, cfg)
 	if !on {
 		passkeyRefused(w, http.StatusNotFound, codePasskeyOff)
 		return
@@ -146,7 +151,7 @@ func PasskeyOptions(c *core.Core, w http.ResponseWriter, r *http.Request) {
 // Signaturprüfung, keine Argon2-Rechnung.
 func PasskeyLogin(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form) {
 	cfg := c.Cfg() // eine Fassung für RP, Grenzen, Prüfung und Sitzung
-	rp, pks, on := passkeysOn(c, cfg)
+	rp, pks, on := PasskeysOn(c, cfg)
 	if !on {
 		passkeyRefused(w, http.StatusNotFound, codePasskeyOff)
 		return
@@ -180,7 +185,7 @@ func PasskeyLogin(c *core.Core, w http.ResponseWriter, r *http.Request, f *Form)
 		passkeyRefused(w, http.StatusUnauthorized, codePasskey)
 		return
 	}
-	finishLogin(c, w, r, cfg, accountUser(cfg, entry.Role), entry.Role, ip, who, hit, devicePassesOf(c, r, cfg), entry.ID)
+	finishLogin(c, w, r, cfg, AccountUser(cfg, entry.Role), entry.Role, ip, who, hit, devicePassesOf(c, r, cfg), entry.ID)
 	touchPasskey(c, entry.ID, a, c.Clock.Now().Unix())
 	JSON(w, http.StatusOK, Object{{"ok", true}, {"redirect", "index.php"}})
 }
@@ -191,8 +196,8 @@ func loginLimits(cfg *config.Config) (limit int, window time.Duration, windowSec
 	return max(1, cfg.LoginMaxFailures), time.Duration(windowSeconds) * time.Second, windowSeconds
 }
 
-// accountUser: der Benutzer des Kontos role in cfg.
-func accountUser(cfg *config.Config, role string) string {
+// AccountUser: der Benutzer des Kontos role in cfg.
+func AccountUser(cfg *config.Config, role string) string {
 	if role == "admin" {
 		return cfg.DashboardUser
 	}
@@ -245,37 +250,125 @@ func verifyPasskeyLogin(c *core.Core, cfg *config.Config, rp config.PasskeyRP, p
 func storedCredential(cfg *config.Config, pks *model.Passkeys, e model.Passkey) webauthn.StoredCredential {
 	spki, _ := base64.RawURLEncoding.DecodeString(e.PublicKey)
 	handle, _ := base64.RawURLEncoding.DecodeString(pks.Accounts[e.Role].Handle)
-	stamp := cfg.AuthStamp(e.Role)
 	return webauthn.StoredCredential{
 		Alg:            e.Alg,
 		PublicKeySPKI:  spki,
 		SignCount:      uint32(e.SignCount), // Validate: 0 bis 2^32-1
 		BackupEligible: e.BackupEligible,
 		UserHandle:     handle,
-		Valid:          stamp != "" && hmac.Equal([]byte(stamp), []byte(e.AuthStamp)),
+		Valid:          PasskeyValid(cfg, e),
 	}
 }
 
-// passkeyAssertionInput liest die fünf Felder: jedes muss als Text da sein,
-// in der einen kanonischen Schreibweise von base64url ohne Auffüllung (der
-// Dekodierer überginge CR und LF – deshalb der Vergleich mit der
-// Neukodierung) und dekodiert innerhalb seiner Grenze. Die Länge zählt
-// zuerst: Ein zu langes Feld wird gar nicht erst dekodiert.
+// PasskeyValid: Der Passkey e gilt mit den Zugangsdaten aus cfg – sein
+// auth_stamp ist der seines Kontos (ein Passwort- oder Namenswechsel
+// entwertet ihn), und das Konto hat überhaupt Zugangsdaten.
+func PasskeyValid(cfg *config.Config, e model.Passkey) bool {
+	stamp := cfg.AuthStamp(e.Role)
+	return stamp != "" && hmac.Equal([]byte(stamp), []byte(e.AuthStamp))
+}
+
+// passkeyAssertionInput liest die fünf Felder der Anmeldung (passkeyField).
 func passkeyAssertionInput(f *Form) (webauthn.AssertionInput, bool) {
 	var b [5][]byte
 	for i, fd := range passkeyFields {
-		s := f.Get(fd.name)
-		if !f.Has(fd.name) || len(s) > base64.RawURLEncoding.EncodedLen(fd.max) {
-			return webauthn.AssertionInput{}, false
-		}
-		v, err := base64.RawURLEncoding.Strict().DecodeString(s)
-		if err != nil || len(v) > fd.max || base64.RawURLEncoding.EncodeToString(v) != s {
+		v, ok := passkeyField(f, fd.name, fd.max)
+		if !ok {
 			return webauthn.AssertionInput{}, false
 		}
 		b[i] = v
 	}
 	return webauthn.AssertionInput{CredentialID: b[0], ClientDataJSON: b[1], AuthenticatorData: b[2],
 		Signature: b[3], UserHandle: b[4]}, true
+}
+
+// passkeyField liest das Feld name: Es muss als Text da sein, in der einen
+// kanonischen Schreibweise von base64url ohne Auffüllung (der Dekodierer
+// überginge CR und LF – deshalb der Vergleich mit der Neukodierung) und
+// dekodiert höchstens limit Bytes lang. Die Länge zählt zuerst: Ein zu
+// langes Feld wird gar nicht erst dekodiert.
+func passkeyField(f *Form, name string, limit int) ([]byte, bool) {
+	s := f.Get(name)
+	if !f.Has(name) || len(s) > base64.RawURLEncoding.EncodedLen(limit) {
+		return nil, false
+	}
+	v, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	if err != nil || len(v) > limit || base64.RawURLEncoding.EncodeToString(v) != s {
+		return nil, false
+	}
+	return v, true
+}
+
+// RegistrationFields liest die Felder einer Anlage (Passkey-Spec §5.2,
+// Grenzen §13): client_data höchstens 4 096, attestation_object höchstens
+// 8 192 Bytes, beide wie bei der Anmeldung streng als base64url.
+func RegistrationFields(f *Form) (webauthn.RegistrationInput, bool) {
+	cd, ok := passkeyField(f, "client_data", 4096)
+	if !ok {
+		return webauthn.RegistrationInput{}, false
+	}
+	att, ok := passkeyField(f, "attestation_object", 8192)
+	if !ok {
+		return webauthn.RegistrationInput{}, false
+	}
+	return webauthn.RegistrationInput{ClientDataJSON: cd, AttestationObject: att}, true
+}
+
+// Werte der Optionen einer Anlage (Passkey-Spec §5.2).
+const passkeyRPName = "Alarm-Wächter"
+
+// RegisterOptions sind die Optionen für navigator.credentials.create() einer
+// angemeldeten Sitzung s (Passkey-Spec §5.2): RP aus rp, das Konto der
+// Sitzung mit seinem Handle (base64url) und dem Benutzer aus cfg, eine neue
+// Challenge der Anlage – gebunden an diese Sitzung und Rolle –, ES256 und
+// RS256, auffindbar und bestätigt, keine Attestierung. excludeCredentials:
+// die GÜLTIGEN Passkeys des eigenen Kontos in pks (ein ungültiger darf
+// ersetzt werden – so legt ein iPhone nach einem Passwortwechsel neu an).
+func RegisterOptions(c *core.Core, cfg *config.Config, s *Session, pks *model.Passkeys, rp config.PasskeyRP, handle string) Object {
+	role := sessionRole(s.Role)
+	display := passkeyRPName + " (Lese-Konto)"
+	if role == "admin" {
+		display = passkeyRPName + " (Admin)"
+	}
+	exclude := []any{} // [] – nie null
+	for _, e := range pks.Entries {
+		if e.Role == role && PasskeyValid(cfg, e) {
+			exclude = append(exclude, Object{{"type", "public-key"}, {"id", e.CredentialID}})
+		}
+	}
+	return Object{
+		{"rp", Object{{"id", rp.ID}, {"name", passkeyRPName}}},
+		{"user", Object{{"id", handle}, {"name", AccountUser(cfg, role)}, {"displayName", display}}},
+		{"challenge", challengesFor(c).issue(purposeRegister, registrationBinding(s.Key, role), c.Clock.Now())},
+		{"pubKeyCredParams", []any{
+			Object{{"type", "public-key"}, {"alg", webauthn.AlgES256}},
+			Object{{"type", "public-key"}, {"alg", webauthn.AlgRS256}},
+		}},
+		{"timeout", passkeyTimeoutMS},
+		{"excludeCredentials", exclude},
+		{"authenticatorSelection", Object{{"residentKey", "required"}, {"requireResidentKey", true},
+			{"userVerification", passkeyUserVerification}}},
+		{"attestation", "none"},
+	}
+}
+
+// RegisterChallengeOK prüft für webauthn.VerifyRegistration, ob ein Token
+// eine gültige, unverbrauchte Challenge der Anlage für GENAU diese Sitzung
+// und Rolle ist – eine aus einer anderen Sitzung gilt nie (Passkey-Spec
+// §13). Verbraucht nichts.
+func RegisterChallengeOK(c *core.Core, s *Session) func(string) bool {
+	binding := registrationBinding(s.Key, sessionRole(s.Role))
+	return func(token string) bool {
+		return challengesFor(c).valid(token, purposeRegister, binding, c.Clock.Now())
+	}
+}
+
+// ConsumeRegisterChallenge verbraucht die Challenge der Anlage token dieser
+// Sitzung – nach der bestandenen Prüfung, vor dem Sichern. false (schon
+// verbraucht, auch von einer gleichzeitigen Wiederholung, oder ungültig):
+// Die Anlage scheitert, nichts wird gesichert.
+func ConsumeRegisterChallenge(c *core.Core, s *Session, token string) bool {
+	return challengesFor(c).consume(token, purposeRegister, registrationBinding(s.Key, sessionRole(s.Role)), c.Clock.Now())
 }
 
 // touchPasskey sichert nebenher (Core.Bg) die Nutzung des Passkeys id:

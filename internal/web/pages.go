@@ -54,7 +54,7 @@ var appScripts = []string{
 type headAssets struct{ Favicon, TouchIcon, ThemeBoot, CSS string }
 
 // loginData: Error = Meldung des letzten Versuchs ("" = keine), User =
-// stehen gebliebener Benutzername; Passkey = Passkeys möglich (passkeysOn),
+// stehen gebliebener Benutzername; Passkey = Passkeys möglich (PasskeysOn),
 // dann mit dem Knopf und PasskeyScript (passkey.js mit ?v=).
 type loginData struct {
 	Head          headAssets
@@ -177,11 +177,11 @@ func redirectToIndex(w http.ResponseWriter) {
 
 // renderLogin schreibt die Anmeldeseite (PHP: render_login_page); errText
 // "" = keine Meldung, user = stehen gebliebener Benutzername. Sind Passkeys
-// möglich (passkeysOn), trägt sie meta passkey=1, passkey.js und den Knopf;
+// möglich (PasskeysOn), trägt sie meta passkey=1, passkey.js und den Knopf;
 // sonst ist sie die Seite ohne Passkeys.
 func renderLogin(c *core.Core, w http.ResponseWriter, status int, errText, user string) {
 	head, _ := pageAssets()
-	_, _, on := passkeysOn(c, c.Cfg())
+	_, _, on := PasskeysOn(c, c.Cfg())
 	data := loginData{Head: head, Error: errText, User: user, Passkey: on}
 	if on {
 		data.PasskeyScript = passkeyScript()

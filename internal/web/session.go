@@ -267,10 +267,7 @@ func sessionLive(s model.Session, cfg *config.Config, pks *model.Passkeys, pksOK
 			return false
 		}
 	}
-	name := cfg.DashboardReadonlyUser
-	if role == "admin" {
-		name = cfg.DashboardUser
-	}
+	name := AccountUser(cfg, role)
 	stamp := cfg.AuthStamp(role)
 	return stamp != "" && s.User == name &&
 		subtle.ConstantTimeCompare([]byte(stamp), []byte(s.AuthStamp)) == 1

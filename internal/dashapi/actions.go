@@ -40,9 +40,9 @@ type rule struct {
 }
 
 // table: alle Aktionen mit ihren Regeln – an EINER Stelle, in der
-// Reihenfolge von DASHBOARD_ACTIONS in dashboard_api.php (TestActionTable
-// liest sie dort nach). Eine Aktion, die hier fehlt, ist gesperrt: eine neue
-// Aktion = eine neue Zeile.
+// Reihenfolge von DASHBOARD_ACTIONS in dashboard_api.php, die Passkeys dazu
+// (TestActionTable hält sie fest). Eine Aktion, die hier fehlt, ist
+// gesperrt: eine neue Aktion = eine neue Zeile.
 var table = []rule{
 	// Lesen (auch per GET)
 	{"status", false, false, false},
@@ -52,6 +52,9 @@ var table = []rule{
 	// Lese-Rolle nichts an
 	{"notify_list", false, false, true},
 	{"settings_list", false, false, true},
+	// Passkeys: beide Rollen – jede sieht und ändert nur, was ihr zusteht
+	// (passkeys.go: das Lese-Konto nur seine eigenen)
+	{"passkey_list", false, false, false},
 	// Ändern/Auslösen
 	{"enqueue", true, true, true},
 	{"cancel", true, true, true},
@@ -71,6 +74,10 @@ var table = []rule{
 	{"notify_test", true, true, true},
 	{"alarm", true, true, true},
 	{"false_alarm", true, true, true},
+	// Passkeys anlegen und löschen (beide Rollen, siehe oben)
+	{"passkey_register_options", true, true, false},
+	{"passkey_register", true, true, false},
+	{"passkey_delete", true, true, false},
 }
 
 // registry hält zu jeder Zeile der Tabelle ihre Regeln und ihren Handler

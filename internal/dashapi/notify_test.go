@@ -75,7 +75,7 @@ func TestNotifyList(t *testing.T) {
 		}
 	}
 	want := []string{"box_offline", "nas_web", "demo_reminder", "mute_reminder", "permanent_mute_reminder",
-		"login_lockout", "login_success", "mute_changed", "mute_expired", "box_restart", "box_health", "weekly_report"}
+		"login_lockout", "passkey_changed", "login_success", "mute_changed", "mute_expired", "box_restart", "box_health", "weekly_report"}
 	if !slices.Equal(keys, want) {
 		t.Errorf("Arten: %v", keys)
 	}

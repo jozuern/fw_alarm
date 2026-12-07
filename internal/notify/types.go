@@ -265,6 +265,14 @@ func typesFor(cfg *config.Config) []TypeDef {
 			Hint:           "Wenn eine Adresse nach zu vielen falschen Anmeldeversuchen gesperrt wurde.",
 			DefaultEnabled: true,
 		},
+		// Neu, aber ab Werk an (Passkey-Spec §11): selten, und genau das,
+		// was ein Admin erfahren will.
+		{
+			Key:            KindPasskeyChanged,
+			Label:          "Passkey angelegt oder entfernt",
+			Hint:           "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird.",
+			DefaultEnabled: true,
+		},
 		// ---- ab hier: neue, zunächst abgeschaltete Arten --------------------
 		{
 			Key:   KindLoginSuccess,

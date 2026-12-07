@@ -9,7 +9,7 @@ test('every known log event has a text', () => {
     'key_added','key_removed','key_muted','key_unmuted','key_mute_volume','key_mute_permanent','key_test','notify_changed',
     'nas_alarm_started','false_alarm_started','nas_alarm','false_alarm','relay_alarm','box_offline','box_recovered','box_restart',
     'nas_web_failed','nas_web_recovered','watcher_silent','watcher_recovered','key_renamed','key_replaced','key_phone_changed','key_token_renewed','setting_changed',
-    'state_rewound','send_interrupted'])
+    'state_rewound','send_interrupted','passkey_added','passkey_removed'])
     assert.notEqual(L.describeLogEntry({ event: ev, label: 'A', old_label: 'B', id: 1, type: 'TEST' }).text, ev);
   assert.equal(L.describeLogEntry({ event: 'relay_alarm', source: 'relay', info: '[13.11. 21:42] x' }).tone, 'alarm');
   assert.ok(L.logMatches({ event: 'key_added', label: 'Anna', key: 'ab…cd' }, 'anna'));
@@ -22,6 +22,22 @@ test('new events', () => {
   assert.equal(d({ event: 'key_phone_changed', label: 'A', by: 'x' }).text, 'Telefonnummer von "A" geändert – von x');
   assert.equal(d({ event: 'key_token_renewed', label: 'A', by: 'x' }).text, 'Neue Kurzbefehl-Links für "A" erzeugt (die alten gelten nicht mehr) – von x');
   assert.equal(d({ event: 'setting_changed', label: 'Ruhezeit', value: 'aus', by: 'x' }).text, 'Einstellung „Ruhezeit“: aus – von x');
+});
+
+// Passkeys (Passkey-Spec §11): wer, welches Konto, welcher Name.
+test('Passkey angelegt und entfernt', () => {
+  const d = (o) => L.describeLogEntry(o);
+  const added = d({ event: 'passkey_added', by: 'admin', account: 'admin', label: 'iPhone', credential: 'AbCdEf…' });
+  assert.equal(added.text, 'Passkey „iPhone“ für Admin angelegt (von admin)');
+  assert.equal(added.icon, 'add');
+  assert.equal(d({ event: 'passkey_added', by: 'leser', account: 'readonly', label: 'Handy' }).text,
+    'Passkey „Handy“ für das Lese-Konto angelegt (von leser)');
+  const removed = d({ event: 'passkey_removed', by: 'admin', account: 'readonly', label: 'iPhone', credential: 'AbCdEf…' });
+  assert.equal(removed.text, 'Passkey „iPhone“ des Lese-Kontos entfernt (von admin)');
+  assert.equal(removed.icon, 'remove');
+  assert.equal(d({ event: 'passkey_removed', by: 'admin', account: 'admin', label: 'PC' }).text,
+    'Passkey „PC“ des Admins entfernt (von admin)');
+  assert.ok(L.logMatches({ event: 'passkey_added', account: 'admin', label: 'iPhone', by: 'admin' }, 'iphone'));
 });
 
 // Zwei Ereignisse schreibt nur der Go-Server (die Texte stimmen für beide

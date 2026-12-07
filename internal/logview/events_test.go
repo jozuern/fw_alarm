@@ -70,7 +70,8 @@ func TestEventTableComplete(t *testing.T) {
 		}
 	}
 	slices.Sort(admin)
-	if want := []string{model.EvNotifyChanged, model.EvSettingChanged, model.EvStateRewound}; !slices.Equal(admin, want) {
+	if want := []string{model.EvNotifyChanged, model.EvPasskeyAdded, model.EvPasskeyRemoved, model.EvSettingChanged,
+		model.EvStateRewound}; !slices.Equal(admin, want) {
 		t.Errorf("nur für den Admin: %v, erwartet %v", admin, want)
 	}
 	// Die Versand-Ereignisse – genau diese.

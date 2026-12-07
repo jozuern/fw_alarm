@@ -265,7 +265,7 @@ export const WATCH_MARKS = new Set(MARK_KINDS.keys());
 // Schlüssel der Sperrfrist nach gescheitertem Versand (ageRetry).
 export const ADMIN_KINDS = new Set([
   'box_offline', 'nas_web', 'outside_watcher', 'demo_reminder', 'mute_reminder', 'permanent_mute_reminder',
-  'login_lockout', 'login_success', 'mute_changed', 'mute_expired', 'box_restart', 'box_health', 'weekly_report',
+  'login_lockout', 'passkey_changed', 'login_success', 'mute_changed', 'mute_expired', 'box_restart', 'box_health', 'weekly_report',
 ]);
 // Felder des laufenden Befehls (model.Command).
 export const COMMAND_FIELDS = new Map([

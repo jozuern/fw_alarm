@@ -67,22 +67,29 @@ const FIELDS = {
   notify_test: { type: 'box_offline' },
   alarm: { expect_demo: '0' },
   false_alarm: { expect_demo: '0' },
+  passkey_register_options: { label: 'Eindringling', password: 'falsch' },
+  passkey_register: { label: 'Eindringling', client_data: 'e30', attestation_object: 'oA' },
+  passkey_delete: { id: '0123456789abcdef' },
 };
 // Die gelesene Tabelle darf die Tests nicht selbst bestätigen: Welche
 // Aktionen ohne POST gehen und welche die Lese-Rolle darf, steht hier fest -
 // eine abgeschwächte Zeile in actions.go (etwa ein Ändern per GET oder ohne
 // Admin) lässt diesen Test scheitern. Jede ändernde Aktion braucht hier
 // Felder, mit denen sie etwas täte - sonst bewiese "nichts geschehen" nichts.
-const READ_ACTIONS = ['status', 'keys_list', 'log_view', 'notify_list', 'settings_list'];
-const OPEN_TO_READER = ['status', 'keys_list', 'log_view'];
+// Die Passkey-Aktionen stehen beiden Rollen offen (jede verwaltet nur, was
+// ihr zusteht - Passkey-Spec §5.3); ihre Regeln prüfen die Go-Tests in
+// internal/dashapi/passkeys_test.go.
+const READ_ACTIONS = ['status', 'keys_list', 'log_view', 'notify_list', 'settings_list', 'passkey_list'];
+const PASSKEY_CHANGES = ['passkey_register_options', 'passkey_register', 'passkey_delete'];
+const OPEN_TO_READER = ['status', 'keys_list', 'log_view', 'passkey_list', ...PASSKEY_CHANGES];
 describe('Zugangstabelle (aus internal/dashapi/actions.go)', () => {
-  it('nur die fünf Lese-Aktionen ohne POST, nur drei davon für die Lese-Rolle; alles andere POST + CSRF + Admin', () => {
+  it('nur die sechs Lese-Aktionen ohne POST, vier davon für die Lese-Rolle; die Passkey-Änderungen POST + CSRF; alles andere POST + CSRF + Admin', () => {
     assert.ok(NAMES.length >= 20, `nur ${NAMES.length} Aktionen gelesen`);
     assert.deepEqual(NAMES.filter((n) => !ACTIONS[n].post), READ_ACTIONS);
     assert.deepEqual(NAMES.filter((n) => !ACTIONS[n].csrf), READ_ACTIONS);
     assert.deepEqual(NAMES.filter((n) => !ACTIONS[n].admin), OPEN_TO_READER);
     for (const name of NAMES.filter((n) => !READ_ACTIONS.includes(n))) {
-      assert.deepEqual(ACTIONS[name], { post: true, csrf: true, admin: true }, name);
+      assert.deepEqual(ACTIONS[name], { post: true, csrf: true, admin: !PASSKEY_CHANGES.includes(name) }, name);
       if (name !== 'cancel') assert.ok(FIELDS[name], `Felder für ${name} fehlen in FIELDS`);
     }
   });
@@ -176,12 +183,18 @@ describe('CSRF-Token', () => {
     assert.ok(token, 'CSRF-Token der Lese-Rolle');
     const asField = (action, csrf) => postForm(`${backend.base}/dashboard_api.php`,
       { action, ...FIELDS[action], csrf }, { cookie: reader.cookie });
-    for (const action of NAMES.filter((a) => ACTIONS[a].csrf)) {
+    for (const action of NAMES.filter((a) => ACTIONS[a].csrf && ACTIONS[a].admin)) {
       // Richtiges Token im Feld: die CSRF-Prüfung ist bestanden, es scheitert erst an der Rolle.
       assertRejected(await asField(action, token), 403, 'readonly', `${action} (Feld)`);
       // Dasselbe als Kopfzeile.
       assertRejected(await postAs(reader.cookie, action, { 'x-csrf-token': token }), 403, 'readonly', `${action} (Kopfzeile)`);
       // Falsches Token im Feld: weiter "csrf".
+      assertRejected(await asField(action, 'falsch'), 403, 'csrf', `${action} (falsches Feld)`);
+    }
+    // Die Passkey-Änderungen darf die Lese-Rolle: Mit dem Token im Feld
+    // kommt sie bis zur Aktion (hier ohne public_base_url: Passkeys aus).
+    for (const action of PASSKEY_CHANGES) {
+      assertRejected(await asField(action, token), 409, 'passkey_off', `${action} (Feld)`);
       assertRejected(await asField(action, 'falsch'), 403, 'csrf', `${action} (falsches Feld)`);
     }
     await assertNothingHappened();

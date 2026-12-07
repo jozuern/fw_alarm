@@ -607,6 +607,53 @@
     ]
    },
    {
+    "key": "passkey_changed",
+    "label": "Passkey angelegt oder entfernt",
+    "hint": "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird.",
+    "important": false,
+    "default_enabled": true,
+    "options": [
+     {
+      "key": "level",
+      "label": "Dringlichkeit",
+      "default": "passive",
+      "choices": [
+       [
+        "passive",
+        "leise (nur in der Mitteilungszentrale)"
+       ],
+       [
+        "active",
+        "normal (mit Ton)"
+       ],
+       [
+        "timeSensitive",
+        "dringend (durchbricht Fokus)"
+       ],
+       [
+        "critical",
+        "kritisch (durchbricht auch den Stummschalter)"
+       ]
+      ]
+     },
+     {
+      "key": "ignore_quiet",
+      "label": "In der Ruhezeit",
+      "default": "0",
+      "choices": [
+       [
+        "0",
+        "nur leise zustellen"
+       ],
+       [
+        "1",
+        "wie eingestellt (auch nachts)"
+       ]
+      ]
+     }
+    ]
+   },
+   {
     "key": "login_success",
     "label": "Anmeldung am Dashboard",
     "hint": "Jedes Mal, wenn sich jemand erfolgreich am Dashboard anmeldet (mit Adresse).",
@@ -1921,6 +1968,53 @@
     ]
    },
    {
+    "key": "passkey_changed",
+    "label": "Passkey angelegt oder entfernt",
+    "hint": "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird.",
+    "important": false,
+    "default_enabled": true,
+    "options": [
+     {
+      "key": "level",
+      "label": "Dringlichkeit",
+      "default": "passive",
+      "choices": [
+       [
+        "passive",
+        "leise (nur in der Mitteilungszentrale)"
+       ],
+       [
+        "active",
+        "normal (mit Ton)"
+       ],
+       [
+        "timeSensitive",
+        "dringend (durchbricht Fokus)"
+       ],
+       [
+        "critical",
+        "kritisch (durchbricht auch den Stummschalter)"
+       ]
+      ]
+     },
+     {
+      "key": "ignore_quiet",
+      "label": "In der Ruhezeit",
+      "default": "0",
+      "choices": [
+       [
+        "0",
+        "nur leise zustellen"
+       ],
+       [
+        "1",
+        "wie eingestellt (auch nachts)"
+       ]
+      ]
+     }
+    ]
+   },
+   {
     "key": "login_success",
     "label": "Anmeldung am Dashboard",
     "hint": "Jedes Mal, wenn sich jemand erfolgreich am Dashboard anmeldet (mit Adresse).",
@@ -3183,6 +3277,53 @@
     "key": "login_lockout",
     "label": "Login gesperrt",
     "hint": "Wenn eine Adresse nach zu vielen falschen Anmeldeversuchen gesperrt wurde.",
+    "important": false,
+    "default_enabled": true,
+    "options": [
+     {
+      "key": "level",
+      "label": "Dringlichkeit",
+      "default": "passive",
+      "choices": [
+       [
+        "passive",
+        "leise (nur in der Mitteilungszentrale)"
+       ],
+       [
+        "active",
+        "normal (mit Ton)"
+       ],
+       [
+        "timeSensitive",
+        "dringend (durchbricht Fokus)"
+       ],
+       [
+        "critical",
+        "kritisch (durchbricht auch den Stummschalter)"
+       ]
+      ]
+     },
+     {
+      "key": "ignore_quiet",
+      "label": "In der Ruhezeit",
+      "default": "0",
+      "choices": [
+       [
+        "0",
+        "nur leise zustellen"
+       ],
+       [
+        "1",
+        "wie eingestellt (auch nachts)"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "key": "passkey_changed",
+    "label": "Passkey angelegt oder entfernt",
+    "hint": "Wenn für das Admin- oder das Lese-Konto ein Passkey zum Anmelden angelegt oder gelöscht wird.",
     "important": false,
     "default_enabled": true,
     "options": [

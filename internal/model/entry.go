@@ -65,10 +65,7 @@ const (
 	EvStateRewound    = "state_rewound"
 	EvSendInterrupted = "send_interrupted"
 
-	// Passkeys (Spec §11). Noch NICHT in AllEvents: Sie kommen dorthin
-	// zusammen mit ihrer Zeile in internal/logview/events.go und dem Text in
-	// web/assets/app/logic.js (Aufgabe 14) – ein Ereignis braucht alle drei
-	// Stellen auf einmal.
+	// Passkeys (Passkey-Spec §11): angelegt, entfernt.
 	EvPasskeyAdded   = "passkey_added"
 	EvPasskeyRemoved = "passkey_removed"
 )
@@ -84,6 +81,7 @@ var AllEvents = []string{
 	EvNasAlarmStarted, EvFalseAlarmStarted, EvNasAlarm, EvFalseAlarm, EvRelayAlarm,
 	EvBoxOffline, EvBoxRecovered, EvNasWebRecovered, EvWatcherSilent, EvWatcherRecovered, EvNasWebFailed,
 	EvStateRewound, EvSendInterrupted,
+	EvPasskeyAdded, EvPasskeyRemoved,
 }
 
 // NewEntry baut einen Verlaufseintrag – der einzige Weg dazu. Er setzt event,
