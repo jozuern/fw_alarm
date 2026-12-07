@@ -333,7 +333,7 @@ Rückgabe 0 nur, wenn der Server gesund ist. Die Zeilen:
 | `running=1` | der Server antwortet (`running=0`: er läuft nicht – `systemctl status fw-alarm`) |
 | `version=<sha>` | laufender Git-Stand |
 | `state=normal` | `emergency` = **Notbetrieb**: Empfängerliste nicht lesbar, ein Alarm geht an die Not-Kopie bzw. die Not-Liste der Konfiguration – Sicherung zurückspielen |
-| `save_ok=1` | `0`: Speichern scheitert gerade (Platz, Rechte von `/var/lib/fw-alarm`) |
+| `save_ok=1` | `0`: Speichern scheitert gerade (Platz, Rechte von `/var/lib/fw-alarm`) – das gilt auch für `passkeys.json`; der Prüf-Lauf versucht es von selbst wieder |
 | `config_ok=1` | `0`: `config.toml` ist fehlerhaft, es gilt die letzte gültige – `sudo fw-alarm check-config` |
 | `alarm_mode=live` / `demo` | an wen ein Alarm vom Dashboard JETZT ginge … |
 | `alarm_source=list` | … aus welcher Liste (`rescue` = Not-Kopie, `config` = Not-Liste aus `config.toml`) … |
@@ -431,6 +431,14 @@ offenes Dashboard fragt alle paar Sekunden, sie läuft dann nie ab).
      jeder seinen Passkey neu an und löscht den alten auf dem Gerät.
   3. `sudo systemctl restart fw-alarm`, dann
      `sudo -u fwalarm fw-alarm health` – jetzt `passkeys=<Zahl>`.
+- **Anmeldeseite sagt „Gerade zu viele Anmeldungen mit Passkey“:** In 5
+  Minuten gab es über 10 000 Anmeldungen mit Passkey – praktisch nur, wenn
+  jemand mit einem gültigen Passkey im Takt anmeldet (ein Skript). Gezählt
+  wird dabei nichts, niemand wird gesperrt, das Passwort geht; nach
+  höchstens 5 Minuten geht es wieder. Im Journal: `journalctl -u fw-alarm |
+  grep "Challenges voll"`. Kommt es wieder: in der Liste der Passkeys
+  nachsehen, welcher gerade benutzt wurde („zuletzt benutzt“), und ihn
+  löschen.
 - **Uhr der VM:** Lief die Uhr der VM einmal weit vor und wurde in der Zeit
   ein Passkey benutzt, kann das Anmelden mit Passkey danach scheitern, bis
   die Uhr diesen Zeitpunkt wieder erreicht. Abhilfe:

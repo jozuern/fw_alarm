@@ -174,7 +174,10 @@ Go-Code.
   (`internal/store/passkeys.go`, Passkey-Entwurf §8): fest, aber mit
   EIGENEM Schreiber (`Store.UpdatePasskeys`, Frist 5 s, `ErrLate`/
   `ErrStorage`/`ErrDropped`/`ErrInvalid` wie `Store.Update` – ein hängendes
-  Sichern der einen Datei hält die andere nicht auf), ohne Vorfassung;
+  Sichern der einen Datei hält die andere nicht auf; scheitert nur das
+  fsync des Ordners, gilt die Änderung wie bei `state.json` als nicht
+  dauerhaft gesichert – `SaveHealth.Passkeys`, Selbsttest „save“,
+  `save_ok=0` – und `Resave` sichert sie nach), ohne Vorfassung;
   Verlaufszeilen dazu nach dem Sichern über `Store.Log`. Fehlt sie: keine
   Passkeys; nicht lesbar, kaputt oder neueres Schema: Datei unberührt (nie
   beiseitegelegt, nie geschrieben), Passkeys für diesen Lauf aus, Passwort
@@ -244,7 +247,9 @@ Go-Code.
   dazu, das immer geht. RP allein aus `public_base_url` (`cfg.PasskeyRP()`:
   `https://<Name>[:port]` oder `http://localhost[:port]`, nie eine IP, nie
   der `Host` der Anfrage; sonst aus, `check-config` nennt eine gesetzte,
-  unbrauchbare Adresse; eine andere Adresse entwertet alle Passkeys).
+  unbrauchbare Adresse – als eine Zeile, `textde.OneLine`, denn der Hinweis
+  landet auch im Journal und in `health`; eine andere Adresse entwertet
+  alle Passkeys).
   Möglich (`web.PasskeysOn`, EINE Fassung der Konfiguration je Anfrage für
   RP, Gültigkeit und Sitzung) nur mit brauchbarer RP und lesbarer
   `passkeys.json`, auch im Notbetrieb. `internal/webauthn`: ES256 (−7) und
@@ -259,9 +264,14 @@ Go-Code.
   unterschriebene 42-Byte-Tokens (Zweck, Ablauf 300 s, MAC mit einem
   Schlüssel nur im Speicher – ein Neustart macht alle ungültig; die der
   Anlage an Sitzung und Rolle gebunden), kein Zustand je Ausgabe; verbraucht
-  erst nach bestandener Prüfung (`consume` prüft alles selbst, `false` =
-  Fehlschlag), höchstens 10 000, Weggeräumtes gilt auch nach einem
-  Rücksprung der Uhr nie wieder. `index.php` `action=passkey_options`/
+  erst nach bestandener Prüfung (`consume` prüft alles selbst:
+  `consumeRefused` = Fehlschlag, auch bei voller Menge), höchstens 10 000 –
+  ist die Menge voll (`consumeFull`), ist das die Last des Servers, kein
+  Fehlversuch: Anmeldung und Anlage 503 `busy`, der Versuch der Bremse wird
+  zurückgenommen (keine Pause, kein `OnLockout`), Journal über
+  `web.ChallengesFull` (sonst sperrte ein Lese-Passkey im Takt alle samt
+  Passwort aus); Weggeräumtes gilt auch nach einem Rücksprung der Uhr nie
+  wieder. `index.php` `action=passkey_options`/
   `passkey_login` (`internal/web/passkey.go`): aus → 404 `passkey_off`;
   fremde Seite (`Sec-Fetch-Site` wie beim Passwort) → 403 `forbidden`, auch
   für die Optionen; gesperrt → 429 `blocked`; der Versuch zählt in der
@@ -275,12 +285,16 @@ Go-Code.
   zurück, Sitzung mit `passkey_id`, Geräte-Ausweis, `OnLogin` „per
   Passkey“), Rolle aus dem Eintrag, nie aus der Anfrage; Zähler,
   `backup_state` und `last_used_at` sichert `Core.Bg` danach (die Antwort
-  wartet nie). Ein Passkey gilt nur, solange sein `auth_stamp` =
+  wartet nie; ändert sich nur `last_used_at` – Zähler 0 und 0, gleicher
+  `backup_state` –, höchstens einmal je Minute und nie, solange ein Sichern
+  für diesen Passkey unterwegs ist: `touchNeeded`). Ein Passkey gilt nur, solange sein `auth_stamp` =
   `cfg.AuthStamp(role)` ist (Passwortwechsel entwertet alle des Kontos; sie
   bleiben rot sichtbar); eine Sitzung mit `passkey_id` lebt nur, solange es
   ihn mit derselben Rolle gibt (Löschen beendet NUR die Sitzungen, die mit
-  ihm begannen – eine Passwort-Sitzung desselben Geräts lebt weiter; bei
-  unlesbarer `passkeys.json` leben sie weiter). Verwalten
+  ihm begannen – eine Passwort-Sitzung desselben Geräts lebt weiter – und
+  nimmt sie gleich aus `sessions.json`, `web.EndPasskeySessions`; bei
+  unlesbarer `passkeys.json` leben die übrigen weiter, die eines gelöschten
+  so nie wieder). Verwalten
   (`internal/dashapi/passkeys.go`, beide Rollen, Konto IMMER aus der
   Sitzung; Admin sieht und löscht die Passkeys BEIDER Konten, das
   Lese-Konto nur seine – fremd = 404 `not_found`): `passkey_list` (GET; nie
@@ -292,9 +306,13 @@ Go-Code.
   Versuch zurück → Handle des Kontos anlegen; `excludeCredentials` = die
   gültigen des Kontos), `passkey_register` (Prüfung, Challenge verbrauchen,
   erst sichern, dann gelten; 400 `passkey_invalid`, 409 `passkey_exists`,
-  Ablehnung im Journal), `passkey_delete` (`ended_own_session`) – die drei
+  Ablehnung im Journal über `Core.WarnRarely` je Prüfung und Konto),
+  `passkey_delete` (`ended_own_session`) – die drei
   POST+CSRF; alle vier als Zeilen der EINEN Tabelle in `actions.go`, keine
-  nur für den Admin; im Notbetrieb die bekannte Antwort plus `code:
+  nur für den Admin; Optionen und Anlage binden an den Stempel, gegen den
+  `web.Resume` die Sitzung prüfte (`Session.AuthStamp`/`StampCurrent`) –
+  passt die im Handler gelesene Fassung nicht mehr (Passwort dazwischen
+  geändert), 401 `{ok:false}` wie ohne Sitzung; im Notbetrieb die bekannte Antwort plus `code:
   "emergency"` (`web.EmergencyError`). Verlauf `passkey_added`/`passkey_removed`
   (`system`, nur Admin, `by`, `account`, `label`, `credential` maskiert),
   Meldungsart `passkey_changed` (`notify.PasskeyNotice`, ab Werk an, leise).

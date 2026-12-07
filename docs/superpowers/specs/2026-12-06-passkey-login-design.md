@@ -170,13 +170,16 @@ Reihenfolge im Server (`web.PasskeyLogin`):
    Passkeys und die geltende Konfiguration. Kein Platz aus den
    Passwort-Reihen: Die Prüfung kostet eine Signaturprüfung (unter 1 ms),
    keine Argon2-Rechnung.
-5. Challenge verbrauchen (§7) – war sie schon verbraucht: Fehlschlag.
+5. Challenge verbrauchen (§7) – war sie schon verbraucht: Fehlschlag. Ist
+   nur die Menge „verbraucht“ voll, ist das die Last des Servers, kein
+   Fehlversuch: Versuch zurückgenommen, keine Pause, kein `OnLockout`,
+   Journal-Zeile, 503 `{ok:false, code:"busy"}`.
 6. Erfolg: derselbe Schluss wie beim Passwort (`finishLogin`): Admin setzt
    den Zähler des Absenders zurück, das Lese-Konto nimmt nur seinen Versuch
    zurück; neue Sitzung mit `passkey_id`; Geräte-Ausweis, wenn keiner für
    die Rolle da ist; `OnLogin` (Text „… per Passkey angemeldet“).
    Nebenher (Core.Bg): `sign_count`, `backup_state` und `last_used_at`
-   werden gesichert (§8.2).
+   werden gesichert (§8.1).
 7. Fehlschlag: Hat er die Sperre ausgelöst, `OnLockout`; 1 s Pause; 401
    `{ok:false, code:"passkey"}`. Die Antwort sagt nie, welche Prüfung
    scheiterte; das Journal nennt den Namen der Prüfung (nie Schlüssel oder
@@ -253,6 +256,8 @@ nicht mehr (§10) – nur sie, nicht die mit dem Passwort.
 | Anmeldung gescheitert (jede Prüfung) | 401 | `passkey` |
 | Passwort falsch beim Anlegen | 403 | `password` |
 | kein Platz für die Passwortprüfung beim Anlegen | 503 | `busy` (Satz der Anmeldeseite) |
+| Menge der verbrauchten Challenges voll (§7; Anmeldung und Anlage, nicht gezählt) | 503 | `busy` (eigener Satz, §12) |
+| Sitzung gilt mit der gelesenen Fassung nicht mehr (Passwort zwischen Prüfung der Sitzung und Anlage geändert) | 401 | – (`{ok:false}` wie ohne Sitzung) |
 | Anlage gescheitert (jede Prüfung) | 400 | `passkey_invalid` |
 | Credential-ID schon vergeben | 409 | `passkey_exists` |
 | Höchstzahl erreicht | 409 | `passkey_limit` |
@@ -357,8 +362,13 @@ Anmeldung nichts.
   So kann niemand die Menge ohne gültigen Passkey füllen; ein Fehlversuch
   mit demselben Token ist harmlos (er scheitert an der Signatur). Ab 10 000
   Einträgen wird nichts mehr verbraucht – dann scheitert jeder Erfolg
-  (Fehlschlag in die sichere Richtung; erreichbar nur mit gültigen
-  Passkeys).
+  (sichere Richtung; erreichbar nur mit gültigen Passkeys). Das ist die
+  Last des Servers, kein Fehlversuch: Anmeldung und Anlage antworten 503
+  `busy`, die Anmeldung nimmt ihren gezählten Versuch zurück (keine Pause,
+  kein `OnLockout`), das Journal sagt es höchstens einmal je Minute. Sonst
+  könnte ein Kollege, der mit seinem Lese-Passkey die Menge füllt, über die
+  Bremse alle anderen samt Passwort aussperren. Ein schon verbrauchtes
+  Token bleibt auch bei voller Menge ein gezählter Fehlschlag.
 - **Neustart:** Der Schlüssel ist neu, alle offenen Challenges sind
   ungültig – man tippt noch einmal.
 - Kein Zustand je Aufruf der Optionen: Ein Angreifer kann nichts füllen und
@@ -394,7 +404,8 @@ Regeln (strenges Lesen wie alle Dokumente, `model.DecodePasskeys`):
 - **Fehlt** die Datei → keine Passkeys (erster Start).
 - **Nicht lesbar, kaputt oder neueres Schema** → die Datei bleibt
   **unberührt**, Passkeys sind für diesen Lauf aus (keine Anmeldung damit,
-  keine Anlage, Liste mit `code:"passkey_off"`), Journal-Zeile,
+  keine Anlage, die Liste antwortet `{ok:true, enabled:false, passkeys:[]}`,
+  §5.3), Journal-Zeile,
   `fw-alarm health` nennt es (`passkeys=unreadable`, `hint=…`). Das Passwort
   geht weiter. Sitzungen mit `passkey_id` bleiben gültig (nicht ausgesperrt
   zu werden wiegt hier mehr als das Entziehen). Heraus: Datei aus einer
@@ -405,12 +416,21 @@ Regeln (strenges Lesen wie alle Dokumente, `model.DecodePasskeys`):
   **eigenem** Schreiber (eine hängende Sicherung von `passkeys.json` hält
   keine Änderung an `state.json` auf und umgekehrt) und der Frist der
   Oberfläche (5 s). `ErrLate`/`ErrStorage`/`ErrDropped`/`ErrInvalid` wie bei
-  `Store.Update`. Eine Vorfassung (`.prev`) gibt es nicht – eine kaputte
+  `Store.Update`. Scheitert nach dem Umbenennen nur der Ordner-`fsync`,
+  gilt die Änderung, aber wie bei `state.json` als nicht dauerhaft
+  gesichert (`SaveHealth`, Selbsttest „save“, `save_ok=0`); `Resave` über
+  den Prüf-Lauf sichert die unveränderten Passkeys samt Ordner wieder –
+  sonst käme ein gelöschter Passkey nach einem Absturz vielleicht zurück.
+  Eine Vorfassung (`.prev`) gibt es nicht – eine kaputte
   Datei schaltet Passkeys ab, sie verliert keine Alarme.
 - **Nutzungsdaten** (`sign_count`, `backup_state`, `last_used_at`) laufen
   nach einer Anmeldung **nebenher** (Core.Bg) als feste Änderung mit eigener
   Frist; die Anmeldung wartet nie darauf. Gibt es den Eintrag nicht mehr,
-  geschieht nichts. Kein zweiter Schreib-Weg für dieselbe Datei.
+  geschieht nichts. Kein zweiter Schreib-Weg für dieselbe Datei. Ändert
+  eine Anmeldung nur `last_used_at` (Zähler 0 und 0, `backup_state`
+  gleich), wird das höchstens einmal je Minute gesichert und nicht, solange
+  ein Sichern für diesen Passkey unterwegs ist; Zähler und `backup_state`
+  immer.
 - **Notbetrieb** (`state.json` nicht lesbar): `passkeys.json` wird gelesen,
   Anmelden mit Passkey geht (aus dem Speicher), aber nichts wird
   geschrieben – Anlegen und Löschen antworten `emergency`, Nutzungsdaten
@@ -475,7 +495,10 @@ Herkunft aus `public_base_url`:
 
 Sonst sind Passkeys aus. `check-config` nennt einen Hinweis, wenn
 `public_base_url` gesetzt, aber unbrauchbar ist (leer = kein Hinweis: der
-Prüfstand und frische Installationen setzen ihn nicht). Die Erklärung zu
+Prüfstand und frische Installationen setzen ihn nicht); er nennt die
+Adresse als eine Zeile (`textde.OneLine` – Steuer- und Bidi-Zeichen
+werden Leerzeichen, denn der Hinweis landet auch im Journal und in
+`health`). Die Erklärung zu
 `public_base_url` in `config.Write` (und damit in
 `server/config.example.toml`) sagt, dass Passkeys an genau dieser Adresse
 hängen: Wer sie ändert, entwertet alle Passkeys (andere RP-ID).
@@ -488,8 +511,14 @@ hängen: Wer sie ändert, entwertet alle Passkeys (andere RP-ID).
 - **Gültigkeit:** `sessionLive` prüft zusätzlich: Trägt die Sitzung eine
   `passkey_id` und ist die Passkey-Ablage lesbar, muss es den Eintrag noch
   geben, mit derselben Rolle. Löschen beendet so jede Sitzung, die mit ihm
-  begann – ohne eigenen Aufräum-Schritt. Ein Passwortwechsel beendet sie
-  ohnehin (Stempel).
+  begann; zusätzlich nimmt es sie gleich aus `sessions.json` (nur sie) –
+  sonst lebten sie nach einem Neustart mit unlesbarer `passkeys.json`
+  wieder auf. Ein Passwortwechsel beendet sie ohnehin (Stempel).
+- **Stempel bei der Anlage:** Die Anlage bindet den Passkey an den Stempel,
+  gegen den die Sitzung geprüft wurde. Wurde das Passwort zwischen der
+  Prüfung der Sitzung und dem Lesen der Konfiguration geändert, antworten
+  Optionen und Anlage 401 wie ohne Sitzung – kein Passkey bekommt den
+  Stempel des neuen Passworts.
 - **Bremse:** dieselbe (`login`), gezählt vor der Prüfung; Sperre gilt für
   Passwort und Passkey zusammen; `OnLockout` einmal je Sperre.
 - **Reihe „bekannte Geräte zuerst“:** gilt unverändert für jede
@@ -537,6 +566,10 @@ hängen: Wer sie ändert, entwertet alle Passkeys (andere RP-ID).
   - 401: „Anmeldung mit Passkey fehlgeschlagen – bitte mit Passwort
     anmelden.“
   - 429/403: die Sätze der Passwort-Anmeldung.
+  - 503 `busy` (Menge der verbrauchten Challenges voll): „Gerade zu viele
+    Anmeldungen mit Passkey – bitte in ein paar Minuten noch einmal
+    versuchen oder mit Passwort anmelden.“ (beim Anlegen: „… – nichts
+    angelegt; bitte in ein paar Minuten noch einmal versuchen.“)
   - Netz/Server: „Server nicht erreichbar – bitte noch einmal versuchen.“
 - **Einstellungen → Konto:** neue Zeile „Passkeys“ (Wert: Anzahl) →
   Seite `#/einstellungen/passkeys` für beide Rollen. Liste (Name, beim
@@ -681,7 +714,7 @@ nennen weder Konten noch Passkeys.
 
 | Text oben | Gebaut | Grund |
 |---|---|---|
-| `consume(token, now)` bzw. `ConsumeChallenge(c, token)` | `consume(token, Zweck, Bindung, jetzt)` prüft alles noch einmal selbst; `false` (schon verbraucht – auch von einer gleichzeitigen Wiederholung – oder Menge voll) ist ein Fehlschlag; was beim Aufräumen fortfiel, gilt über eine Hochwassermarke auch nach einem Rücksprung der Uhr nie wieder | zwei gleichzeitige Wiederholungen könnten sonst beide `valid` bestehen |
+| `consume(token, now)` bzw. `ConsumeChallenge(c, token)` | `consume(token, Zweck, Bindung, jetzt)` prüft alles noch einmal selbst; `consumeRefused` (ungültig oder schon verbraucht – auch von einer gleichzeitigen Wiederholung) ist ein Fehlschlag; `consumeFull` (gültig, aber die Menge ist voll) ist die Last des Servers: 503 `busy`, nicht gezählt (§7); was beim Aufräumen fortfiel, gilt über eine Hochwassermarke auch nach einem Rücksprung der Uhr nie wieder | zwei gleichzeitige Wiederholungen könnten sonst beide `valid` bestehen; eine volle Menge darf niemanden über die Bremse aussperren |
 | Passkeys möglich, Konfiguration je Schritt | `web.PasskeysOn(c, cfg)` mit EINER Fassung der Konfiguration je Anfrage – RP, Gültigkeit der Einträge und Sitzung kommen aus ihr | ein Neuladen mitten in der Anfrage mischt keine zwei Fassungen |
 | Optionen der Anmeldung ohne Prüfung der Seite | von einer fremden Seite 403 `forbidden` wie die Anmeldung | eine fremde Seite braucht keine Optionen |
 | Versuch zählen, dann prüfen | auch ein kaputtes Formular (Feld fehlt, kein kanonisches base64url, zu lang) zählt als Versuch | wer probiert, zahlt mit einem Versuch |
@@ -689,6 +722,10 @@ nennen weder Konten noch Passkeys.
 | Passwortprüfung beim Anlegen „wie die Anmeldung“ | `web.CheckAccountPassword` nimmt bei Erfolg seinen eigenen Versuch zurück (nie `ThrottleClear` – Fehlversuche davor bleiben) | richtige Prüfungen allein (etwa nach einem abgebrochenen Anlegen) sperren nie; jede Sperre entsteht durch einen Fehlschlag samt `OnLockout` |
 | Den Handle legt die erste Anlage an (§5.2) | ihn legt `passkey_register_options` an (erst gesichert, dann gilt er), wenn das Konto noch keinen hat | `user.id` steht schon in den Optionen |
 | Anmeldeseite trägt `meta passkey` | meta, `passkey.js` und Knopf stehen nur auf der Seite, wenn Passkeys möglich sind; sonst ist sie Byte für Byte die Seite ohne Passkeys | nichts Neues, wo es nichts nützt |
-| Journal nennt die Prüfung | Ablehnungen der Anmeldung über `Core.WarnRarely` (höchstens eine Zeile je Prüfung und Minute), der Anlage mit Prüfung und Konto; zusätzliche Namen außerhalb von `internal/webauthn`: `formField`, `challengeUsed`, bei der Anlage auch `accountHandle` | viele Absender füllen das Journal nicht; nie Schlüssel, Handle oder Credential |
+| Journal nennt die Prüfung | Ablehnungen der Anmeldung über `Core.WarnRarely` (höchstens eine Zeile je Prüfung und Minute), der Anlage ebenso mit Prüfung und Konto (eine Zeile je Prüfung, Konto und Minute); zusätzliche Namen außerhalb von `internal/webauthn`: `formField`, `challengeUsed`, bei der Anlage auch `accountHandle` | viele Absender füllen das Journal nicht; nie Schlüssel, Handle oder Credential |
 | Notbetrieb `emergency` | die bekannte Antwort plus `code:"emergency"` (`web.EmergencyError`), nur für die Passkey-Aktionen | §5.5; die übrigen Aktionen bleiben, wie sie sind |
 | Reihenfolge der Prüfungen = Tabellen (§6) | Lese-Schritte vor ihren Lesern, `inputSize` zuerst, `credentialKnown` vor `userHandle`, eine Zeile `authDataParse` in §6.1 | §6, Sicherheit unverändert |
+| Nutzungsdaten nach jeder Anmeldung sichern (§8.1) | ohne Zähler (0 und 0) und mit gleichem `backup_state` höchstens einmal je Minute und nicht, solange ein Sichern für diesen Passkey unterwegs ist | wer im Takt anmeldet, schreibt `passkeys.json` nicht im Takt; der Zähler (Schutz vor Klonen) wird immer gesichert |
+| `auth_stamp` aus derselben Fassung (§10) | die Sitzung trägt den Stempel, gegen den `Resume` sie prüfte (`Session.AuthStamp`); passt die im Handler gelesene Fassung nicht mehr (`StampCurrent`), antworten Optionen und Anlage 401 `{ok:false}` wie ohne Sitzung | ein Passwortwechsel zwischen `Resume` und `c.Cfg()` gäbe dem neuen Passkey sonst den Stempel des NEUEN Passworts |
+| Löschen beendet Sitzungen „ohne eigenen Aufräum-Schritt“ (§10) | das `after` des Löschens nimmt die Sitzungen mit dieser `passkey_id` gleich aus `sessions.json` (`web.EndPasskeySessions`) | bei unlesbarer `passkeys.json` nach einem Neustart lebten sie sonst wieder auf |
+| Ordner-`fsync` von `passkeys.json` (§8.1) | gescheitert: die Änderung gilt, `SaveHealth.Passkeys` false (Selbsttest „save“, `save_ok=0`), `Resave` sichert nach – dieselbe Regel wie bei `state.json` | ein gelöschter Passkey könnte sonst nach einem Absturz zurückkommen |
